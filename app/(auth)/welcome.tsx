@@ -27,9 +27,9 @@ const HAVE_READY: readonly { icon: LucideIcon; label: string }[] = [
  *
  * The welcome offer (issue report 0B4E7B07) — "Keep 100% for your first 7
  * days" — appears only when the API says the commission-free week is switched
- * on. That is a Super Admin setting, off in production until turned on, and
- * today the API tells only a signed-in phone (`GET /settings` answers 401
- * signed-out), so until it makes that flag public the offer stays hidden
+ * on. That is a Super Admin setting, off in production until turned on, read
+ * signed-out from the public `GET /rider-commission-free`; off, an error, an
+ * older API without that route, or no connection all keep the offer hidden
  * rather than promise money GRIDGO is not giving. Under review and Approved
  * say it from `GET /me/rider-commission-free`.
  */

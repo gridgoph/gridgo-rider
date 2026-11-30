@@ -34,22 +34,38 @@ describe("Welcome: the commission-free offer", () => {
   });
 
   it("says it when the API says the week is switched on", async () => {
-    fetchMock.mockReturnValue(answer(200, { settings: { riderCommissionFreeEnabled: true } }));
+    fetchMock.mockReturnValue(answer(200, { riderCommissionFreeEnabled: true }));
     await render(<WelcomeScreen />);
     expect(await screen.findByText(OFFER)).toBeTruthy();
     expect(screen.getByText(LINE)).toBeTruthy();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/settings$/);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/rider-commission-free$/);
+    const init = fetchMock.mock.calls[0]?.[1] as { headers?: Record<string, string> } | undefined;
+    expect(init?.headers?.Authorization).toBeUndefined();
   });
 
   it("stays silent while it is off", async () => {
-    fetchMock.mockReturnValue(answer(200, { settings: { riderCommissionFreeEnabled: false } }));
+    fetchMock.mockReturnValue(answer(200, { riderCommissionFreeEnabled: false }));
     await render(<WelcomeScreen />);
     expect(await screen.findByText("Ride with GRIDGO.")).toBeTruthy();
     expect(screen.queryByText(OFFER)).toBeNull();
   });
 
-  it("stays silent when the API will not tell a signed-out phone (401)", async () => {
-    fetchMock.mockReturnValue(answer(401, { error: "unauthorized" }));
+  it("stays silent when the flag is missing", async () => {
+    fetchMock.mockReturnValue(answer(200, {}));
+    await render(<WelcomeScreen />);
+    expect(await screen.findByText("Start sign-up")).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+  });
+
+  it("stays silent on a server error", async () => {
+    fetchMock.mockReturnValue(answer(500, { error: "internal" }));
+    await render(<WelcomeScreen />);
+    expect(await screen.findByText("Start sign-up")).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+  });
+
+  it("stays silent on an older API without the route (404)", async () => {
+    fetchMock.mockReturnValue(answer(404, { error: "not_found" }));
     await render(<WelcomeScreen />);
     expect(await screen.findByText("Start sign-up")).toBeTruthy();
     expect(screen.queryByText(OFFER)).toBeNull();
