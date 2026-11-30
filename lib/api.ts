@@ -1951,17 +1951,18 @@ export type OperatingStatus = {
 
 /**
  * Whether the commission-free week is switched on, read without a session for
- * the Welcome offer. Today `GET /settings` answers 401 to a signed-out phone,
- * so this is false until the API makes that one flag public; any failure is
- * false, because an app must never advertise money GRIDGO is not giving. Its
- * own `fetch`, so a 401 here cannot touch a session.
+ * the Welcome offer from the public `GET /rider-commission-free` (gridgo-api
+ * `docs/RIDER_COMMISSION_FREE_API.md`), which carries only that one flag. Any
+ * failure is false — an older API without the route answers 404 — because an
+ * app must never advertise money GRIDGO is not giving. Its own `fetch`, with
+ * no bearer, so a failure here cannot touch a session.
  */
 export async function getCommissionFreeOfferEnabled(signal?: AbortSignal): Promise<boolean> {
   try {
-    const res = await fetch(`${getApiBase()}/settings`, { signal, headers: { Accept: "application/json", ...appHeaders() } });
+    const res = await fetch(`${getApiBase()}/rider-commission-free`, { signal, headers: { Accept: "application/json", ...appHeaders() } });
     if (!res.ok) return false;
-    const data = (await res.json()) as { settings?: { riderCommissionFreeEnabled?: unknown } } | null;
-    return data?.settings?.riderCommissionFreeEnabled === true;
+    const data = (await res.json()) as { riderCommissionFreeEnabled?: unknown } | null;
+    return data?.riderCommissionFreeEnabled === true;
   } catch {
     return false;
   }
