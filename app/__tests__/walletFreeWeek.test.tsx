@@ -132,8 +132,8 @@ describe("Wallet: the commission-free week", () => {
     expect(screen.getByText("Your 7 days start on your first delivery.")).toBeTruthy();
   });
 
-  it("switched off: no card and no note, even for a rider with dates", async () => {
-    api.getRiderWallet.mockResolvedValue(walletRead({ ...active, enabled: false, riderCommissionBps: 8_000 }, []));
+  it("switched off: no card, no note and no share line, even for a delivery that was free", async () => {
+    api.getRiderWallet.mockResolvedValue(walletRead({ ...active, enabled: false, riderCommissionBps: 8_000 }, [freeRow]));
     await render(<WalletScreen />);
     expect(await screen.findByText("Sample Print Shop")).toBeTruthy();
     expect(screen.queryByText("COMMISSION-FREE")).toBeNull();

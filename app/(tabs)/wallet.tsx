@@ -35,7 +35,7 @@ import { useSession } from "@/store/session";
  * While a Super Admin has the commission-free week on, its card leads
  * (`CommissionFreeCard`, gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`) and a
  * delivery the server marked free shows its fee and GRIDGO's share of it,
- * which is zero. Switched off, none of it shows.
+ * which is zero. Switched off, none of it shows, past free deliveries included.
  *
  * The demo backend has no payouts endpoint, so every earnings figure is derived
  * from the rider's own delivered orders. The footnote says exactly that rather
@@ -129,7 +129,12 @@ export default function WalletScreen() {
     [orders, user?.id],
   );
   const freeCard = approval.canWork ? freeWeekCard(wallet?.wallet.commissionFree) : null;
-  const freeRows = useMemo(() => freeDeliveriesByOrder(wallet?.deliveries), [wallet?.deliveries]);
+  const freeOn = freeCard !== null;
+  // Switched off, a delivery that was free keeps its 100% payout but stops naming the week.
+  const freeRows = useMemo(
+    () => freeDeliveriesByOrder(freeOn ? wallet?.deliveries : null),
+    [freeOn, wallet?.deliveries],
+  );
   const freeNote = approval.canWork ? afterFreeWeekNote(wallet?.wallet.commissionFree, normalShareBps) : null;
 
   return (
