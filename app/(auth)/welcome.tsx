@@ -1,5 +1,6 @@
 import { Redirect, useRouter } from "expo-router";
 import { Bike, FileText, FileUser, IdCard, RectangleHorizontal, type LucideIcon } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 
 import { GridgoLogo } from "@/components/GridgoLogo";
@@ -8,6 +9,7 @@ import { Screen } from "@/components/Screen";
 import { SessionWait } from "@/components/SessionWait";
 import { useThemeColors } from "@/hooks/useTheme";
 import { useRiderAuthHold } from "@/hooks/useRiderAuthHold";
+import { getCommissionFreeOfferEnabled } from "@/lib/api";
 import { useSession } from "@/store/session";
 
 /** What to have in hand before starting — the five things the steps ask for. */
@@ -23,17 +25,29 @@ const HAVE_READY: readonly { icon: LucideIcon; label: string }[] = [
  * First screen a rider sees (issue report 3D146B7C): the invitation and the
  * five things to have ready, on the inverse panel in both themes.
  *
- * The report's welcome offer — "Keep 100% for your first 7 days" — is not on
- * this screen yet. Whether that period is on is a Super Admin setting the API
- * only tells a signed-in rider (`GET /me/rider-commission-free`), and it is
- * off in production until turned on; a signed-out screen cannot know, so it
- * does not promise. Under review and Approved say it when the API does.
+ * The welcome offer (issue report 0B4E7B07) — "Keep 100% for your first 7
+ * days" — appears only when the API says the commission-free week is switched
+ * on. That is a Super Admin setting, off in production until turned on, and
+ * today the API tells only a signed-in phone (`GET /settings` answers 401
+ * signed-out), so until it makes that flag public the offer stays hidden
+ * rather than promise money GRIDGO is not giving. Under review and Approved
+ * say it from `GET /me/rider-commission-free`.
  */
 export default function WelcomeScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const user = useSession((state) => state.user);
   const hold = useRiderAuthHold();
+  const [offer, setOffer] = useState(false);
+
+  useEffect(() => {
+    if (user) return;
+    const controller = new AbortController();
+    void getCommissionFreeOfferEnabled(controller.signal).then((enabled) => {
+      if (!controller.signal.aborted) setOffer(enabled);
+    });
+    return () => controller.abort();
+  }, [user]);
 
   if (user) return <Redirect href="/(tabs)/map" />;
   if (hold) return <SessionWait tone={hold} role="rider" />;
@@ -46,6 +60,14 @@ export default function WelcomeScreen() {
           <Text className="text-display text-inverse-ink" accessibilityRole="header">
             Ride with GRIDGO.
           </Text>
+          {offer ? (
+            <View className="-mt-3 gap-2">
+              <Text className="text-h2 text-inverse-label">Keep 100% for your first 7 days.</Text>
+              <Text className="text-body-lg text-inverse-ink-muted">
+                Your 7 days start on your first delivery, not on sign-up. Sign-up is free.
+              </Text>
+            </View>
+          ) : null}
           <View className="gap-4 rounded-card bg-inverse-raised p-5">
             <Text className="text-overline font-bold text-inverse-label">HAVE THESE READY · 5 MIN</Text>
             {HAVE_READY.map(({ icon: Icon, label }) => (

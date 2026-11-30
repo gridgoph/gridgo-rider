@@ -18,6 +18,7 @@ const read = {
     },
   ],
   incidents: [],
+  deliveries: [],
 };
 
 describe("WalletCard", () => {

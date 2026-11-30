@@ -286,6 +286,8 @@ export type CommissionFree = {
   commissionFreeEndDate: string | null;
   totalDays: number;
   day: number;
+  /** 10000 while the period runs; otherwise the configured normal rate. */
+  riderCommissionBps?: number;
 };
 
 /**

@@ -6,6 +6,7 @@ import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { ApprovalChip } from "@/components/ApprovalChip";
 import { ApprovalNotice } from "@/components/ApprovalNotice";
+import { CommissionFreeCard } from "@/components/CommissionFreeCard";
 import { EarningAmount } from "@/components/EarningAmount";
 import { EmptyState } from "@/components/EmptyState";
 import { WalletCard } from "@/components/WalletCard";
@@ -16,7 +17,8 @@ import { ScreenHeader } from "@/components/ScreenHeader";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import { approvalPresentation } from "@/lib/riderApproval";
-import { cashEnabled } from "@/lib/cash";
+import { cashEnabled, chipPesos } from "@/lib/cash";
+import { afterFreeWeekNote, freeDeliveriesByOrder, freeWeekCard } from "@/lib/commissionFree";
 import { earningsDayLabel, summariseEarnings } from "@/lib/riderEarnings";
 import { useSession } from "@/store/session";
 
@@ -29,6 +31,11 @@ import { useSession } from "@/store/session";
  * cash switched off, top-up and the cash wording go but the balance and its
  * history stay readable: money already in a wallet does not vanish with the
  * setting. Earnings stay below it as they were.
+ *
+ * While a Super Admin has the commission-free week on, its card leads
+ * (`CommissionFreeCard`, gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`) and a
+ * delivery the server marked free shows its fee and GRIDGO's share of it,
+ * which is zero. Switched off, none of it shows, past free deliveries included.
  *
  * The demo backend has no payouts endpoint, so every earnings figure is derived
  * from the rider's own delivered orders. The footnote says exactly that rather
@@ -48,6 +55,7 @@ export default function WalletScreen() {
   const [wallet, setWallet] = useState<Awaited<ReturnType<typeof api.getRiderWallet>> | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [cashOn, setCashOn] = useState(false);
+  const [normalShareBps, setNormalShareBps] = useState<number | null>(null);
   const beginWalletRead = useReadVersion();
   const canWork = approval.canWork;
 
@@ -58,7 +66,10 @@ export default function WalletScreen() {
     if (!canWork) return;
     const [settings, next] = await Promise.allSettled([api.getSettings(), api.getRiderWallet()]);
     if (!isCurrent()) return;
-    if (settings.status === "fulfilled") setCashOn(cashEnabled(settings.value));
+    if (settings.status === "fulfilled") {
+      setCashOn(cashEnabled(settings.value));
+      setNormalShareBps(settings.value.riderCommissionBps ?? null);
+    }
     if (next.status === "fulfilled") {
       setWallet(next.value);
       setWalletError(null);
@@ -117,6 +128,14 @@ export default function WalletScreen() {
     () => summariseEarnings(orders ?? [], user?.id ?? null),
     [orders, user?.id],
   );
+  const freeCard = approval.canWork ? freeWeekCard(wallet?.wallet.commissionFree) : null;
+  const freeOn = freeCard !== null;
+  // Switched off, a delivery that was free keeps its 100% payout but stops naming the week.
+  const freeRows = useMemo(
+    () => freeDeliveriesByOrder(freeOn ? wallet?.deliveries : null),
+    [freeOn, wallet?.deliveries],
+  );
+  const freeNote = approval.canWork ? afterFreeWeekNote(wallet?.wallet.commissionFree, normalShareBps) : null;
 
   return (
     <Screen edges={["top"]}>
@@ -138,6 +157,8 @@ export default function WalletScreen() {
         />
 
         {!approval.canWork ? <ApprovalNotice /> : null}
+
+        {freeCard ? <CommissionFreeCard card={freeCard} /> : null}
 
         {approval.canWork ? (
           <WalletCard
@@ -189,44 +210,61 @@ export default function WalletScreen() {
               <View className="gap-3">
                 <Text className="text-overline text-text-muted">DELIVERIES</Text>
                 <View className="gg-card-flush">
-                  {summary.entries.map((entry, index) => (
-                    <View
-                      key={entry.orderId}
-                      className={
-                        index === summary.entries.length - 1
-                          ? "min-h-14 flex-row items-start justify-between gap-4 p-4"
-                          : "min-h-14 flex-row items-start justify-between gap-4 border-b border-outline-subtle p-4"
-                      }
-                      accessibilityRole="text"
-                      accessibilityLabel={`${entry.title}, ${earningsDayLabel(entry.at)}, you earned ${api.formatPhp(entry.feeMinor)}${entry.detail ? `, ${entry.detail}` : ""}`}
-                    >
-                      <View className="min-w-0 flex-1 gap-0.5">
-                        <Text className="text-body-lg text-text-primary" numberOfLines={1}>
-                          {entry.title}
-                        </Text>
-                        <Text className="text-body text-text-secondary" numberOfLines={1}>
-                          {entry.dropoff}
-                        </Text>
-                        <Text className="text-caption text-text-muted">
-                          {earningsDayLabel(entry.at)}
-                        </Text>
-                      </View>
-                      <View className="items-end gap-0.5">
-                        <EarningAmount minor={entry.feeMinor} size="h3" />
-                        {entry.detail ? (
-                          <Text className="text-caption text-text-muted">
-                            {`of ${api.formatPhp(entry.deliveryFeeMinor)}`}
+                  {summary.entries.map((entry, index) => {
+                    const free = freeRows.get(entry.orderId);
+                    return (
+                      <View
+                        key={entry.orderId}
+                        className={
+                          index === summary.entries.length - 1
+                            ? "min-h-14 flex-row items-start justify-between gap-4 p-4"
+                            : "min-h-14 flex-row items-start justify-between gap-4 border-b border-outline-subtle p-4"
+                        }
+                        accessibilityRole="text"
+                        accessibilityLabel={`${entry.title}, ${earningsDayLabel(entry.at)}, you earned ${api.formatPhp(entry.feeMinor)}${
+                          free
+                            ? `, delivery fee ${chipPesos(free.deliveryFeeMinor)}, GRIDGO share ${chipPesos(free.gridgoDeliveryShareMinor)}`
+                            : entry.detail
+                              ? `, ${entry.detail}`
+                              : ""
+                        }`}
+                      >
+                        <View className="min-w-0 flex-1 gap-0.5">
+                          <Text className="text-body-lg text-text-primary" numberOfLines={1}>
+                            {entry.title}
                           </Text>
-                        ) : null}
+                          <Text className="text-body text-text-secondary" numberOfLines={1}>
+                            {entry.dropoff}
+                          </Text>
+                          <Text className="text-caption text-text-muted">
+                            {free
+                              ? `${earningsDayLabel(entry.at)} · Delivery fee ${chipPesos(free.deliveryFeeMinor)}`
+                              : earningsDayLabel(entry.at)}
+                          </Text>
+                        </View>
+                        <View className="items-end gap-0.5">
+                          <EarningAmount minor={entry.feeMinor} size="h3" />
+                          {free ? (
+                            <Text className="text-caption font-bold text-success">
+                              {`GRIDGO share ${chipPesos(free.gridgoDeliveryShareMinor)}`}
+                            </Text>
+                          ) : entry.detail ? (
+                            <Text className="text-caption text-text-muted">
+                              {`of ${api.formatPhp(entry.deliveryFeeMinor)}`}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
-                    </View>
-                  ))}
+                    );
+                  })}
                 </View>
                 <Text className="text-caption text-text-muted">
                   {`${api.formatPhp(summary.allTimeMinor)} across ${summary.entries.length} ${summary.entries.length === 1 ? "delivery" : "deliveries"} on this account${summary.split ? ", after GRIDGO's share of each delivery fee" : ""}. Operations settles the payout.`}
                 </Text>
               </View>
             ) : null}
+
+            {freeNote ? <Text className="text-body text-text-secondary">{freeNote}</Text> : null}
 
             {!summary.entries.length && !error ? (
               <EmptyState
