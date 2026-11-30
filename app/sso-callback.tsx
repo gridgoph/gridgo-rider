@@ -28,7 +28,7 @@ export default function SsoCallbackScreen() {
       return;
     }
     if (needsApplication) {
-      router.replace("/(auth)/signup");
+      router.replace("/apply/about");
     }
   }, [needsApplication, router, showErrorOnLogin, user]);
 

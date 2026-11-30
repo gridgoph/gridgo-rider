@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets, type Edge } from "react-native-safe-area-context";
 
+import type { ColorToken } from "@/constants/theme";
 import { useThemeColors } from "@/hooks/useTheme";
 
 const ALL_EDGES: readonly Edge[] = ["top", "right", "bottom", "left"];
@@ -21,10 +22,17 @@ const ALL_EDGES: readonly Edge[] = ["top", "right", "bottom", "left"];
  */
 export function Screen({
   edges = ALL_EDGES,
+  background = "canvas",
   children,
 }: {
   /** Which insets to apply. Omit for all four. */
   edges?: readonly Edge[];
+  /**
+   * The colour behind everything, insets included. Canvas everywhere but the
+   * two rider onboarding moments that are a colour of their own (Welcome and
+   * Approved).
+   */
+  background?: ColorToken;
   children: ReactNode;
 }) {
   const colors = useThemeColors();
@@ -34,7 +42,7 @@ export function Screen({
     <View
       style={{
         flex: 1,
-        backgroundColor: colors.canvas,
+        backgroundColor: colors[background],
         paddingTop: edges.includes("top") ? insets.top : 0,
         paddingRight: edges.includes("right") ? insets.right : 0,
         paddingBottom: edges.includes("bottom") ? insets.bottom : 0,

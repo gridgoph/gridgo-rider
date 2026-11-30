@@ -15,6 +15,7 @@ import { MIN_PASSWORD_LENGTH } from "@/lib/signup";
 import type { AcknowledgementReceipt } from "@/lib/acknowledgementReceipt";
 import type { HandoffReminderFields } from "@/lib/handoffReminder";
 import { parseGroupBackup, type GroupBackup } from "@/lib/groupOrder";
+import type { CommissionFree, RiderApplication } from "@/lib/riderOnboarding";
 
 /**
  * GRIDGO demo API client.
@@ -1234,6 +1235,58 @@ export async function me(options: { ignoreUnauthorized?: boolean } = {}): Promis
     ignoreUnauthorized: options.ignoreUnauthorized,
   });
   return sessionUser(result.user);
+}
+
+/* --------------------------------------------------------------------------
+   Rider document onboarding (gridgo-api `docs/RIDER_ONBOARDING_API.md`)
+
+   `/auth/me` says only `verificationStatus: "pending"` through intake, review
+   and re-upload alike. The rider projection says which of the three it is,
+   and carries the current documents and the consent wording to show.
+   -------------------------------------------------------------------------- */
+
+export async function getRiderApplication(): Promise<RiderApplication> {
+  const result = await request<Partial<RiderApplication>>("/auth/me/rider");
+  return {
+    approvalCase: result.approvalCase ?? null,
+    onboardingIncomplete: result.onboardingIncomplete === true,
+    documents: Array.isArray(result.documents) ? result.documents : [],
+    riderVerification: result.riderVerification ?? null,
+  };
+}
+
+/**
+ * Send the application (or send it again after a re-upload). The server
+ * records its own time and the exact consent wording; the body only says the
+ * box was ticked against version 1 of it.
+ */
+export async function submitRiderApplication(
+  expectedVersion: number,
+  consentVersion: number,
+  idempotencyKey: string,
+): Promise<void> {
+  await request("/me/approval-cases/rider/submit", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ expectedVersion, consent: { accepted: true, version: consentVersion } }),
+  });
+}
+
+/** Bind an uploaded `rider_verification_document` file to one document slot. */
+export async function attachRiderDocument(
+  fileId: string,
+  target: { riderDocumentType: string; expiresOn?: string; description?: string },
+): Promise<void> {
+  await request(`/files/${encodeURIComponent(fileId)}/attach`, {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
+}
+
+/** The commission-free week. Readable while approval is still pending. */
+export async function getRiderCommissionFree(): Promise<CommissionFree | null> {
+  const result = await request<{ commissionFree?: CommissionFree }>("/me/rider-commission-free");
+  return result.commissionFree ?? null;
 }
 
 /* --------------------------------------------------------------------------

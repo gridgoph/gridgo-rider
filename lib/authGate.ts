@@ -14,10 +14,44 @@ export type AuthRedirect =
   | "/"
   | "/(auth)/welcome"
   | "/(auth)/login"
-  | "/(auth)/signup"
   | "/(tabs)/map"
   | "/legal/review"
+  | "/apply"
+  | "/apply/about"
   | null;
+
+/**
+ * Where a signed-in rider stands with document onboarding (`lib/riderOnboarding.ts`).
+ *
+ * - `applying`: still filling in documents, under review, or asked to re-upload
+ *   one. Offers are closed, so the apply screens are home.
+ * - `approved_unseen`: approved after waiting on this phone, and the "You're
+ *   approved" screen has not been passed yet.
+ * - `unknown`: pending, and the review state is still being read.
+ * - `none`: nothing to say — approved, refused, suspended, or an account from
+ *   before document review.
+ */
+export type ApplyGate = "applying" | "approved_unseen" | "unknown" | "none";
+
+/** The two steps a person without a GRIDGO account yet can stand on. */
+const PUBLIC_APPLY_STEPS = new Set(["about", "vehicle"]);
+
+/** Open to a rider who is still applying: what they need to read or decide, and support. */
+export const APPLY_OPEN_ROOTS = new Set([
+  "apply",
+  "legal",
+  "privacy",
+  "delete-account",
+  "confirm",
+  "app-update",
+  "call",
+  "chat",
+  "settings",
+]);
+
+function onPublicApplyStep(segments: readonly string[]): boolean {
+  return segments[0] === "apply" && PUBLIC_APPLY_STEPS.has(segments[1] ?? "");
+}
 
 /** Identity wait to paint instead of Welcome. */
 export type RiderAuthHold = "in" | "out" | null;
@@ -136,6 +170,7 @@ export function canGateNavigate(input: {
  * @param showErrorOnLogin - a stored Clerk failure the login screen must render
  * @param needsApplication - Clerk knows this person; GRIDGO has no rider record
  * @param legal - this rider's terms, from `GET /me/legal/pending`
+ * @param apply - where document onboarding stands (`ApplyGate`)
  */
 export function resolveAuthRedirect(
   isSignedIn: boolean,
@@ -144,6 +179,7 @@ export function resolveAuthRedirect(
   needsApplication = false,
   sessionWait: "in" | "out" | null = null,
   legal: LegalGateStatus = "clear",
+  apply: ApplyGate = "none",
 ): AuthRedirect {
   const root = segments[0];
 
@@ -166,8 +202,7 @@ export function resolveAuthRedirect(
     and it outranks Signing you in so a finished adopt cannot leave them there.
   */
   if (!isSignedIn && needsApplication) {
-    const alreadyApplying = root === "(auth)" && segments[1] === "signup";
-    return alreadyApplying ? null : "/(auth)/signup";
+    return onPublicApplyStep(segments) ? null : "/apply/about";
   }
 
   // Google join stays put. Sign-out leaves the tabs — Welcome shows the wait.
@@ -181,6 +216,10 @@ export function resolveAuthRedirect(
   const inAuth = AUTH_ROOTS.has(root);
 
   if (!isSignedIn && (inProtected || onLegalReview(segments))) {
+    return "/(auth)/welcome";
+  }
+  // Documents, review and the status screens need an account to read.
+  if (!isSignedIn && root === "apply" && !onPublicApplyStep(segments)) {
     return "/(auth)/welcome";
   }
 
@@ -198,6 +237,12 @@ export function resolveAuthRedirect(
     // Not answered yet: wait on the launch screen rather than paint Active
     // and snatch it away. A deep link elsewhere is left where it landed.
     if (legal === "unknown" && (inAuth || root === "(tabs)")) return "/";
+    // Still applying, or approved and not yet told: the apply screens are home.
+    if (apply === "applying" || apply === "approved_unseen") {
+      return APPLY_OPEN_ROOTS.has(root) ? null : "/apply";
+    }
+    if (apply === "unknown" && (inAuth || root === "(tabs)")) return "/";
+    if (apply === "none" && root === "apply") return "/(tabs)/map";
     if (inAuth) return "/(tabs)/map";
   }
 
