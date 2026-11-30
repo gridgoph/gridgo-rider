@@ -157,7 +157,7 @@ describe("resolveAuthRedirect", () => {
 
   it("sends an unassigned Clerk identity to apply even while Signing you in", () => {
     expect(resolveAuthRedirect(false, ["(auth)", "welcome"], false, true, "in")).toBe(
-      "/(auth)/signup",
+      "/apply/about",
     );
   });
 
@@ -224,5 +224,50 @@ describe("shouldInvalidateSessionOnStatus", () => {
     expect(shouldInvalidateSessionOnStatus(403, "/orders")).toBe(false);
     expect(shouldInvalidateSessionOnStatus(500, "/orders")).toBe(false);
     expect(shouldInvalidateSessionOnStatus(200, "/orders")).toBe(false);
+  });
+});
+
+/**
+ * Rider document onboarding (issue report 3D146B7C): a rider still applying
+ * belongs on their application, never on the map, and a person with no
+ * account may stand only on the first two steps.
+ */
+describe("resolveAuthRedirect · applying riders", () => {
+  it("keeps a person with no account on the first two steps and off the rest", () => {
+    expect(resolveAuthRedirect(false, ["apply", "about"])).toBeNull();
+    expect(resolveAuthRedirect(false, ["apply", "vehicle"])).toBeNull();
+    expect(resolveAuthRedirect(false, ["apply", "documents"])).toBe("/(auth)/welcome");
+    expect(resolveAuthRedirect(false, ["apply", "status"])).toBe("/(auth)/welcome");
+  });
+
+  it("lets an unassigned Clerk identity finish both steps", () => {
+    expect(resolveAuthRedirect(false, ["apply", "vehicle"], false, true)).toBeNull();
+    expect(resolveAuthRedirect(false, ["(tabs)", "map"], false, true)).toBe("/apply/about");
+  });
+
+  it("sends a rider still applying from the map or the auth screens to the application", () => {
+    expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "applying")).toBe("/apply");
+    expect(resolveAuthRedirect(true, ["(auth)", "welcome"], false, false, null, "clear", "applying")).toBe("/apply");
+    expect(resolveAuthRedirect(true, ["apply", "status"], false, false, null, "clear", "applying")).toBeNull();
+    // Support, the documents and their own data stay open.
+    expect(resolveAuthRedirect(true, ["chat"], false, false, null, "clear", "applying")).toBeNull();
+    expect(resolveAuthRedirect(true, ["privacy"], false, false, null, "clear", "applying")).toBeNull();
+  });
+
+  it("shows Approved once, then lets the rider out to the map", () => {
+    expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "approved_unseen")).toBe("/apply");
+    expect(resolveAuthRedirect(true, ["apply", "approved"], false, false, null, "clear", "none")).toBe("/(tabs)/map");
+    expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "none")).toBeNull();
+  });
+
+  it("waits on the launch screen while the review state is read", () => {
+    expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "unknown")).toBe("/");
+    expect(resolveAuthRedirect(true, ["apply", "vehicle"], false, false, null, "clear", "unknown")).toBeNull();
+  });
+
+  it("puts terms waiting to be agreed before the application", () => {
+    expect(resolveAuthRedirect(true, ["apply", "status"], false, false, null, "blocked", "applying")).toBe(
+      "/legal/review",
+    );
   });
 });

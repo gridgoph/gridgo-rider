@@ -19,27 +19,28 @@ describe("public rider self-signup", () => {
     expect(pluginNames).toEqual(expect.arrayContaining(["@clerk/expo", "expo-secure-store"]));
   });
 
-  it("ships a public apply screen", () => {
-    expect(existsSync(join(ROOT, "app/(auth)/signup.tsx"))).toBe(true);
+  it("ships the four public apply steps", () => {
+    for (const step of ["about", "vehicle", "documents", "review"]) {
+      expect(existsSync(join(ROOT, `app/apply/${step}.tsx`))).toBe(true);
+    }
+    // The old one-page form is gone, not left reachable beside the steps.
+    expect(existsSync(join(ROOT, "app/(auth)/signup.tsx"))).toBe(false);
   });
 
-  it("makes public apply the welcome primary, with sign-in beside it", () => {
+  it("makes Start sign-up the welcome primary, with sign-in beside it", () => {
     const welcome = source("app/(auth)/welcome.tsx");
-    expect(welcome).toContain('label="Sign up"');
-    expect(welcome).toContain('label="Sign in"');
-    expect(welcome).toMatch(/label="Sign up"[\s\S]*size="large"/);
-    expect(welcome).toMatch(/label="Sign in"[\s\S]*size="large"/);
-    expect(welcome).toContain("/(auth)/signup");
+    expect(welcome).toContain('label="Start sign-up"');
+    expect(welcome).toMatch(/label="Start sign-up"[\s\S]*size="large"/);
+    expect(welcome).toContain("I already have an account");
+    expect(welcome).toContain("/apply/about");
     expect(welcome).toContain("/(auth)/login");
-    expect(welcome).toMatch(/approve/i);
     expect(welcome).not.toMatch(/Client accounts/i);
   });
 
   it("keeps invitation accept as a secondary path", () => {
-    const welcome = source("app/(auth)/welcome.tsx");
     const invitation = source("app/(auth)/accept-invitation.tsx");
-    expect(welcome).toContain("/(auth)/accept-invitation");
-    expect(welcome).not.toContain('label="Accept an invitation"');
+    const layout = source("app/_layout.tsx");
+    expect(layout).toContain('name="(auth)/accept-invitation"');
     expect(invitation).toContain("__clerk_ticket");
     expect(invitation).toContain("signUp.ticket");
   });
@@ -47,23 +48,23 @@ describe("public rider self-signup", () => {
   it("applies through Clerk enrollment, never the retired signup route", () => {
     // The API answers 404 on /auth/signup and /auth/login. A call site that
     // comes back is a dead end that reads to a rider as a rejected form.
-    const signup = source("app/(auth)/signup.tsx");
+    const vehicle = source("app/apply/vehicle.tsx");
+    const about = source("app/apply/about.tsx");
     const login = source("app/(auth)/login.tsx");
     const api = source("lib/api.ts");
 
     expect(api).toContain("/auth/clerk/enroll/rider");
     expect(api).toContain("Idempotency-Key");
-    expect(signup).toContain("enrollRider(");
-    expect(signup).toContain("signUp.password(");
-    expect(signup).toContain("leaveApplication()");
-    expect(signup).toContain('replace("/(auth)/login")');
+    expect(vehicle).toContain("enrollRider(");
+    expect(vehicle).toContain("signUp.password(");
+    expect(about).toContain("leaveApplication()");
 
     // No screen may reach for a retired route. The login screen calling
     // /auth/login and returning early on its 404 is the exact regression that
-    // made rider sign-in impossible, so both screens are pinned. The quoted
+    // made rider sign-in impossible, so the screens are pinned. The quoted
     // form is what a call site uses, so prose explaining the retirement stays
     // allowed.
-    for (const file of [signup, login]) {
+    for (const file of [about, vehicle, login]) {
       expect(file).not.toContain('"/auth/signup"');
       expect(file).not.toContain('"/auth/login"');
     }
@@ -82,17 +83,14 @@ describe("public rider self-signup", () => {
     expect(existsSync(join(ROOT, "components/AuthBackButton.tsx"))).toBe(false);
     const layout = source("app/_layout.tsx");
     for (const route of [
-      "(auth)/signup",
       "(auth)/login",
       "(auth)/accept-invitation",
       "(auth)/reset-password",
     ]) {
       expect(layout).toContain(`name="${route}"`);
     }
-    expect(layout).toMatch(/name="\(auth\)\/signup"[\s\S]*?multiOriginPushedScreenOptions/);
     expect(layout).toMatch(/name="\(auth\)\/login"[\s\S]*?multiOriginPushedScreenOptions/);
     const authFiles = [
-      "app/(auth)/signup.tsx",
       "app/(auth)/login.tsx",
       "app/(auth)/accept-invitation.tsx",
       "app/(auth)/reset-password.tsx",

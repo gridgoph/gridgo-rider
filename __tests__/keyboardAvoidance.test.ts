@@ -73,7 +73,8 @@ describe("a field a rider is typing into stays visible", () => {
     const offenders = withFields
       .filter((file) => !primitives.some((primitive) => file.endsWith(primitive)))
       .filter((file) => !overlays.some((overlay) => file.endsWith(overlay)))
-      .filter((file) => !/from "@\/components\/FormScroll"/.test(readFileSync(file, "utf8")));
+      // A sign-up step's fields sit inside StepFrame, which scrolls them in FormScroll.
+      .filter((file) => !/from "@\/components\/(FormScroll|apply\/StepFrame)"/.test(readFileSync(file, "utf8")));
 
     expect(offenders).toEqual([]);
   });

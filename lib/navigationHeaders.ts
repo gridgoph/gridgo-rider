@@ -113,3 +113,13 @@ export const callScreenOptions = {
   gestureEnabled: false,
   animation: "fade" as const,
 };
+
+/**
+ * A rider sign-up step (`app/apply/*`): headerless, because the step draws its
+ * own round back control beside the progress bar (`components/apply/StepFrame`).
+ * The back gesture still works.
+ */
+export const applyStepScreenOptions = {
+  headerShown: false,
+  gestureEnabled: true,
+};

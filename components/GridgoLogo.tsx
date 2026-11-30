@@ -129,10 +129,14 @@ export function gridgoLogoMetrics(size: number) {
 type MarkProps = {
   /** Rendered edge length in px. The grid scales with it. */
   size?: number;
+  /** On the inverse panel (rider Welcome): light ink in both themes. */
+  inverse?: boolean;
 };
 
-export function GridgoMark({ size = 28 }: MarkProps) {
+export function GridgoMark({ size = 28, inverse = false }: MarkProps) {
   const colors = useThemeColors();
+  const structural = inverse ? colors.inverseInk : colors.accent;
+  const quiet = inverse ? colors.inverseInkMuted : colors.textMuted;
 
   return (
     <Svg width={size} height={size} viewBox="0 0 100 100">
@@ -147,10 +151,10 @@ export function GridgoMark({ size = 28 }: MarkProps) {
             // the top-right dot holds yellow, and it holds it in both themes.
             fill={
               column < 2
-                ? colors.accent
+                ? structural
                 : row === 0
                   ? colors.brandLogo
-                  : colors.textMuted
+                  : quiet
             }
           />
         )),
@@ -176,6 +180,11 @@ type Props = {
    * same ink at a lighter cut, left-aligned with GRIDGO.
    */
   role?: GridgoLogoRole;
+  /**
+   * Set on the inverse panel (the rider Welcome), which is dark in both
+   * themes: the same lockup with its ink lightened, never redrawn.
+   */
+  inverse?: boolean;
 };
 
 /**
@@ -199,7 +208,7 @@ type Props = {
  *
  * The whole lockup is one accessible image node.
  */
-export function GridgoLogo({ size = 20, role = "client" }: Props) {
+export function GridgoLogo({ size = 20, role = "client", inverse = false }: Props) {
   const meta = ROLE_META[role];
   const metrics = gridgoLogoMetrics(size);
 
@@ -223,10 +232,11 @@ export function GridgoLogo({ size = 20, role = "client" }: Props) {
     >
       <GridgoMark
         size={meta.label ? metrics.textBlockHeight : metrics.soloMarkSize}
+        inverse={inverse}
       />
       <View className="min-w-0 shrink">
         <Text
-          className="font-brand text-text-primary"
+          className={inverse ? "font-brand text-inverse-ink" : "font-brand text-text-primary"}
           allowFontScaling={false}
           numberOfLines={1}
           style={{
@@ -234,14 +244,14 @@ export function GridgoLogo({ size = 20, role = "client" }: Props) {
             lineHeight: metrics.wordmarkLineHeight,
           }}
         >
-          GRID<Text className="text-brand">GO</Text>
+          GRID<Text className={inverse ? "text-inverse-label" : "text-brand"}>GO</Text>
         </Text>
         {meta.label ? (
           // Same ink as the wordmark, a lighter cut and ~0.6x the size. It is
           // part of the lockup, not metadata under it, so it does not take the
           // muted grey.
           <Text
-            className="font-normal text-text-primary"
+            className={inverse ? "font-normal text-inverse-ink" : "font-normal text-text-primary"}
             allowFontScaling={false}
             numberOfLines={1}
             style={{
