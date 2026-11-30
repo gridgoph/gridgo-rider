@@ -1459,6 +1459,23 @@ export type RiderWallet = {
   availableMinor: number;
   lowBalance: boolean;
   topupAmountsMinor: number[];
+  /** The commission-free week (gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`). Absent on an older API. */
+  commissionFree?: CommissionFree | null;
+};
+
+/** One completed trip on the wallet read, newest first. Amounts are the server's, never recomputed. */
+export type WalletDelivery = {
+  orderId: string;
+  /** Present on a paid redelivery leg, which is its own row. */
+  redeliveryId?: string;
+  completedAt: string;
+  deliveryFeeMinor: number;
+  riderCommissionBps: number;
+  riderPayoutMinor: number;
+  gridgoDeliveryShareMinor: number;
+  commissionFree: boolean;
+  serviceFeeCustodyMinor: number;
+  shopDeductionCustodyMinor: number;
 };
 
 export type WalletActivity = {
@@ -1487,11 +1504,20 @@ export async function getRiderWallet(): Promise<{
   wallet: RiderWallet;
   activity: WalletActivity[];
   incidents: WalletIncident[];
+  deliveries: WalletDelivery[];
 }> {
-  const result = await request<{ wallet: RiderWallet; activity?: WalletActivity[]; incidents?: WalletIncident[] }>(
-    "/me/rider-wallet",
-  );
-  return { wallet: result.wallet, activity: result.activity ?? [], incidents: result.incidents ?? [] };
+  const result = await request<{
+    wallet: RiderWallet;
+    activity?: WalletActivity[];
+    incidents?: WalletIncident[];
+    deliveries?: WalletDelivery[];
+  }>("/me/rider-wallet");
+  return {
+    wallet: result.wallet,
+    activity: result.activity ?? [],
+    incidents: result.incidents ?? [],
+    deliveries: result.deliveries ?? [],
+  };
 }
 
 /** A manual top-up: the rider paid GRIDGO's QR and sends the reference. Pending until Operations confirms. */
@@ -1905,6 +1931,10 @@ export type OperationalSettings = {
   cash?: { enabled: boolean; limitMinor: number; noShowWaitSeconds: number };
   /** GRIDGO's one receiving QR; `imageUrl` is a path on this API, absent until one is active. */
   paymentQr?: { method: string; caption: string; imageUrl?: string };
+  /** The rider's normal share of a delivery fee, in basis points. */
+  riderCommissionBps?: number;
+  /** The Super Admin switch for the commission-free week. Absent on an older API, which means off. */
+  riderCommissionFreeEnabled?: boolean;
 };
 
 /** The platform's operational settings. Read-only for a rider. */
@@ -1918,6 +1948,24 @@ export type OperatingStatus = {
   /** The next opening while closed. */
   scheduledReviewAt: string | null;
 };
+
+/**
+ * Whether the commission-free week is switched on, read without a session for
+ * the Welcome offer. Today `GET /settings` answers 401 to a signed-out phone,
+ * so this is false until the API makes that one flag public; any failure is
+ * false, because an app must never advertise money GRIDGO is not giving. Its
+ * own `fetch`, so a 401 here cannot touch a session.
+ */
+export async function getCommissionFreeOfferEnabled(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch(`${getApiBase()}/settings`, { signal, headers: { Accept: "application/json", ...appHeaders() } });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { settings?: { riderCommissionFreeEnabled?: unknown } } | null;
+    return data?.settings?.riderCommissionFreeEnabled === true;
+  } catch {
+    return false;
+  }
+}
 
 /** GRIDGO's live schedule, the one that decides whether new jobs are offered. Null from an API without it. */
 export async function getOperatingStatus(): Promise<OperatingStatus | null> {

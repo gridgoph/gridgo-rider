@@ -183,6 +183,7 @@ const TITLES: Record<string, { title: string; icon: WalletRow["icon"] }> = {
   no_show_repaid: { title: "Fare paid after the client repaid", icon: "credit" },
   voucher_funded: { title: "Voucher paid by GRIDGO", icon: "credit" },
   redelivery_settled: { title: "Redelivery fare", icon: "credit" },
+  commission_free_credit: { title: "Commission-free: GRIDGO's share returned", icon: "credit" },
   cash_incident_opened: { title: "Claim opened with the shop", icon: "claim" },
   cash_incident_resolution: { title: "Shop returned your cash", icon: "claim" },
 };
