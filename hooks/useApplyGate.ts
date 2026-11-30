@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { ApplyGate } from "@/lib/authGate";
 import { verificationStatusOf } from "@/lib/riderApproval";
@@ -37,13 +37,21 @@ export function useApplyGate(): ApplyGate {
  * Root-mounted: reads the review state whenever a pending rider signs in, and
  * forgets the application on sign-out.
  */
+function subscribeDraftHydration(onChange: () => void): () => void {
+  return useRiderApply.persist.onFinishHydration(onChange);
+}
+
+function draftHasHydrated(): boolean {
+  return useRiderApply.persist.hasHydrated();
+}
+
 export function useRiderApplyLoader(): void {
   const userId = useSession((s) => s.user?.id ?? null);
   const email = useSession((s) => s.user?.email ?? "");
   const pending = useSession((s) => (s.user ? verificationStatusOf(s.user) === "pending" : false));
-  const [draftHydrated, setDraftHydrated] = useState(() => useRiderApply.persist.hasHydrated());
-
-  useEffect(() => useRiderApply.persist.onFinishHydration(() => setDraftHydrated(true)), []);
+  // Re-read after subscribing, so a rehydration that lands between render and
+  // subscription is never missed.
+  const draftHydrated = useSyncExternalStore(subscribeDraftHydration, draftHasHydrated, draftHasHydrated);
 
   const previous = useRef<string | null>(null);
 

@@ -1,3 +1,4 @@
+import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Platform } from "react-native";
 
@@ -78,10 +79,25 @@ function fromImagePicker(result: ImagePicker.ImagePickerResult, kind: RiderDocum
   );
 }
 
+function fromDocumentPicker(result: DocumentPicker.DocumentPickerResult, kind: RiderDocumentKind): DocumentPick {
+  if (result.canceled || !result.assets?.length) return { ok: false, reason: "cancelled" };
+  const asset = result.assets[0]!;
+  return checked(
+    {
+      uri: asset.uri,
+      name: asset.name || `${kind}-${Date.now()}`,
+      mimeType: normalisedType(asset.mimeType, asset.name ?? ""),
+      size: asset.size ?? null,
+    },
+    kind,
+  );
+}
+
 /**
- * Take a photo now, or choose a file already on the phone. In a browser the
- * file dialog is the only picker there is, and it takes a PDF where the slot
- * allows one.
+ * Take a photo now, or choose a file already on the phone. A slot that takes
+ * a PDF (OR/CR, resume) chooses through the phone's document picker, which
+ * offers photos and PDFs alike; the photo-only slots choose from the photo
+ * library. In a browser the file dialog is the only picker there is.
  */
 export async function pickRiderDocument(
   kind: RiderDocumentKind,
@@ -106,6 +122,16 @@ export async function pickRiderDocument(
       if (!permission.granted) return { ok: false, reason: "permission_denied" };
       return fromImagePicker(
         await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.7, allowsEditing: false, exif: false }),
+        kind,
+      );
+    }
+    if (acceptsPdf(kind)) {
+      return fromDocumentPicker(
+        await DocumentPicker.getDocumentAsync({
+          type: acceptedTypes(kind),
+          copyToCacheDirectory: true,
+          multiple: false,
+        }),
         kind,
       );
     }
