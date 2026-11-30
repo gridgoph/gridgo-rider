@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ApplyGate } from "@/lib/authGate";
 import { verificationStatusOf } from "@/lib/riderApproval";
@@ -39,7 +39,11 @@ export function useApplyGate(): ApplyGate {
  */
 export function useRiderApplyLoader(): void {
   const userId = useSession((s) => s.user?.id ?? null);
+  const email = useSession((s) => s.user?.email ?? "");
   const pending = useSession((s) => (s.user ? verificationStatusOf(s.user) === "pending" : false));
+  const [draftHydrated, setDraftHydrated] = useState(() => useRiderApply.persist.hasHydrated());
+
+  useEffect(() => useRiderApply.persist.onFinishHydration(() => setDraftHydrated(true)), []);
 
   const previous = useRef<string | null>(null);
 
@@ -51,4 +55,11 @@ export function useRiderApplyLoader(): void {
     if (signedOut) useRiderApply.getState().reset();
     if (userId && pending) void useRiderApply.getState().load(userId);
   }, [userId, pending]);
+
+  // A draft left on this phone by someone else never reaches this account
+  // (including an account switch that skips signed-out). Checked once the
+  // stored draft is back, so a late rehydration cannot restore it.
+  useEffect(() => {
+    if (userId && draftHydrated) useRiderApply.getState().claimDraft({ id: userId, email });
+  }, [userId, email, draftHydrated]);
 }

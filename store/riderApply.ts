@@ -54,8 +54,28 @@ export type AskedDocument = { kind: RiderDocumentKind; reason: string };
 
 type LoadStatus = "idle" | "loading" | "ready" | "failed";
 
+/**
+ * Whether a signed-in account may keep the draft on this phone. Its own draft,
+ * yes; an anonymous one only when it was typed with this account's email —
+ * the person who just opened their account on step 2. Anything else is
+ * someone else's details and is cleared before this account sees it.
+ */
+export function keepsDraft(
+  draftOwner: string | null,
+  draftEmail: string,
+  user: { id: string; email: string },
+): boolean {
+  if (draftOwner !== null) return draftOwner === user.id;
+  const typed = draftEmail.trim().toLowerCase();
+  return typed === "" ? false : typed === user.email.trim().toLowerCase();
+}
+
 type RiderApplyState = {
   draft: ApplyDraft;
+  /** The account the draft belongs to; null while it is still anonymous. */
+  draftOwner: string | null;
+  /** Keep the draft for this account, or clear it if it is someone else's. */
+  claimDraft: (user: { id: string; email: string }) => void;
   /** Memory only. */
   password: string;
   application: RiderApplication | null;
@@ -106,6 +126,14 @@ export const useRiderApply = create<RiderApplyState>()(
   persist(
     (set, get) => ({
       draft: EMPTY_APPLY_DRAFT,
+      draftOwner: null,
+      claimDraft: (user) => {
+        const { draftOwner, draft } = get();
+        if (draftOwner === user.id) return;
+        set(keepsDraft(draftOwner, draft.email, user)
+          ? { draftOwner: user.id }
+          : { draftOwner: user.id, draft: EMPTY_APPLY_DRAFT, password: "", previews: {} });
+      },
       password: "",
       application: null,
       applicationOwner: null,
@@ -159,6 +187,7 @@ export const useRiderApply = create<RiderApplyState>()(
       reset: () =>
         set({
           draft: EMPTY_APPLY_DRAFT,
+          draftOwner: null,
           password: "",
           application: null,
           applicationOwner: null,
@@ -171,7 +200,11 @@ export const useRiderApply = create<RiderApplyState>()(
     {
       name: RIDER_APPLY_STORAGE_KEY,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({ draft: state.draft, awaitingApproval: state.awaitingApproval }),
+      partialize: (state) => ({
+        draft: state.draft,
+        draftOwner: state.draftOwner,
+        awaitingApproval: state.awaitingApproval,
+      }),
     },
   ),
 );

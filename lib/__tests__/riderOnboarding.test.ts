@@ -16,6 +16,7 @@ import {
   type RiderApplication,
   type RiderDocument,
 } from "@/lib/riderOnboarding";
+import { keepsDraft } from "@/store/riderApply";
 
 function doc(kind: string, extra: Partial<RiderDocument> = {}): RiderDocument {
   return {
@@ -164,5 +165,20 @@ describe("times and the welcome perk", () => {
     expect(firstName("Juan Dela Cruz")).toBe("Juan");
     expect(firstName("")).toBe("");
     expect(firstName(null)).toBe("");
+  });
+});
+
+describe("whose draft this is", () => {
+  const user = { id: "user_a", email: "Rider.A@example.com" };
+
+  it("keeps an account's own draft, and an anonymous one typed with its email", () => {
+    expect(keepsDraft("user_a", "", user)).toBe(true);
+    expect(keepsDraft(null, " rider.a@example.com ", user)).toBe(true);
+  });
+
+  it("clears a draft that belongs to anyone else", () => {
+    expect(keepsDraft("user_b", "rider.a@example.com", user)).toBe(false);
+    expect(keepsDraft(null, "someone.else@example.com", user)).toBe(false);
+    expect(keepsDraft(null, "", user)).toBe(false);
   });
 });
