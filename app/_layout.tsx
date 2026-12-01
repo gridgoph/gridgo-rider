@@ -1,6 +1,7 @@
 import { useTripTracking } from "@/hooks/useTripTracking";
 import { useTripBubble } from "@/hooks/useTripBubble";
 import { useAlertStream } from "@/hooks/useAlertStream";
+import { useRiderApplyLoader } from "@/hooks/useApplyGate";
 import { useIncomingCalls } from "@/hooks/useIncomingCalls";
 import { useSupportChatUnread } from "@/hooks/useSupportChatUnread";
 import "../global.css";
@@ -46,6 +47,7 @@ import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { usePushPrompt } from "@/hooks/usePushPrompt";
 import { useHydrateTheme, useThemeColors, useThemeName } from "@/hooks/useTheme";
 import {
+  applyStepScreenOptions,
   callScreenOptions,
   confirmSheetContentStyle,
   confirmSheetScreenOptions,
@@ -115,6 +117,8 @@ function AppShell() {
   // Whether GRIDGO has terms waiting for this rider, on every sign-in and
   // every return to the app. The launch and the auth gate read the answer.
   useLegalGate();
+  // Where a pending rider's application stands (`lib/riderOnboarding.ts`).
+  useRiderApplyLoader();
   // Same seat as push: arrival is about where the phone is, not which screen
   // is open, so the geofence lives here rather than on the Active tab.
   useTripTracking();
@@ -271,10 +275,19 @@ function RootStack() {
         options={{ headerShown: false, title: "Signing in" }}
       />
       <Stack.Screen name="(auth)/welcome" options={{ headerShown: false }} />
-      <Stack.Screen
-        name="(auth)/signup"
-        options={{ title: "Sign up", ...multiOriginPushedScreenOptions }}
-      />
+      {/*
+        Rider sign-up and document onboarding (issue report 3D146B7C). The
+        four steps draw their own round back control and progress bar, so they
+        are headerless; the status screens and Approved are the application's
+        own roots, with nothing behind them to go back to.
+      */}
+      <Stack.Screen name="apply/index" options={{ headerShown: false }} />
+      <Stack.Screen name="apply/about" options={applyStepScreenOptions} />
+      <Stack.Screen name="apply/vehicle" options={applyStepScreenOptions} />
+      <Stack.Screen name="apply/documents" options={applyStepScreenOptions} />
+      <Stack.Screen name="apply/review" options={applyStepScreenOptions} />
+      <Stack.Screen name="apply/status" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="apply/approved" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen
         name="(auth)/login"
         options={{ title: "Sign in", ...multiOriginPushedScreenOptions }}

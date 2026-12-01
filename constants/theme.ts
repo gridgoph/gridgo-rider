@@ -67,6 +67,18 @@ export const colors = {
     /** Informational, support */
     info: "#1565C0",
 
+    /** Quiet tint behind a note (rider onboarding's review note) */
+    noticeTint: "#FFF6D0",
+    /** Quiet tint behind a warning icon disc */
+    warningTint: "#FDEAD6",
+
+    /** Inverse panel: rider welcome and the welcome perk card */
+    inverseSurface: "#1A1A1A",
+    inverseRaised: "#2A2A2A",
+    inverseInk: "#FFFFFF",
+    inverseInkMuted: "#CCCCCC",
+    inverseLabel: "#FFDE58",
+
     overlayHover: "rgba(0, 0, 0, 0.04)",
     overlayPressed: "rgba(0, 0, 0, 0.08)",
     scrim: "rgba(0, 0, 0, 0.4)",
@@ -102,6 +114,15 @@ export const colors = {
     error: "#EF5350",
     warning: "#FFCA28",
     info: "#42A5F5",
+
+    noticeTint: "#2B2611",
+    warningTint: "#33230F",
+
+    inverseSurface: "#1E1E1E",
+    inverseRaised: "#2A2A2A",
+    inverseInk: "#F0F0F0",
+    inverseInkMuted: "#CCCCCC",
+    inverseLabel: "#FFDE58",
 
     overlayHover: "rgba(255, 255, 255, 0.04)",
     overlayPressed: "rgba(255, 255, 255, 0.08)",

@@ -39,6 +39,10 @@ const ROOTS = new Set([
   // The agreement gate: the auth gate has closed everything behind it, and its
   // way out is Sign out on the screen itself (asserted below).
   "legal/review",
+  // A rider's application: where it stands, and the approval. Nothing behind them.
+  "apply/index",
+  "apply/status",
+  "apply/approved",
 ]);
 
 function routeFiles(dir: string, prefix = ""): string[] {
@@ -104,6 +108,7 @@ describe("every route is reachable and escapable", () => {
           !options.includes("multiOriginPushedScreenOptions") &&
           !options.includes("confirmSheetScreenOptions") &&
           !options.includes("fullBleedScreenOptions") &&
+          !options.includes("applyStepScreenOptions") &&
           !options.includes("callScreenOptions"),
       )
       .map(([name]) => name);
@@ -125,6 +130,19 @@ describe("every route is reachable and escapable", () => {
       expect(source).toMatch(/accessibilityLabel="Close[^"]*"/);
       expect(source).toMatch(/router\.back\(\)/);
     }
+  });
+
+  it("makes every headerless sign-up step draw its own Back", () => {
+    const steps = [...screens.entries()]
+      .filter(([, options]) => options.includes("applyStepScreenOptions"))
+      .map(([name]) => name);
+    expect(steps).toEqual(["apply/about", "apply/vehicle", "apply/documents", "apply/review"]);
+    for (const route of steps) {
+      const source = readFileSync(join(APP, `${route}.tsx`), "utf8");
+      expect(source).toMatch(/<StepFrame[\s\S]*onBack=\{/);
+    }
+    const frame = readFileSync(join(APP, "..", "components", "apply", "StepFrame.tsx"), "utf8");
+    expect(frame).toMatch(/onPress=\{onBack\}[\s\S]*accessibilityLabel="Back"/);
   });
 
   it("makes the call screen carry its own way out", () => {

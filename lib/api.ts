@@ -15,6 +15,7 @@ import { MIN_PASSWORD_LENGTH } from "@/lib/signup";
 import type { AcknowledgementReceipt } from "@/lib/acknowledgementReceipt";
 import type { HandoffReminderFields } from "@/lib/handoffReminder";
 import { parseGroupBackup, type GroupBackup } from "@/lib/groupOrder";
+import type { CommissionFree, RiderApplication } from "@/lib/riderOnboarding";
 
 /**
  * GRIDGO demo API client.
@@ -1237,6 +1238,58 @@ export async function me(options: { ignoreUnauthorized?: boolean } = {}): Promis
 }
 
 /* --------------------------------------------------------------------------
+   Rider document onboarding (gridgo-api `docs/RIDER_ONBOARDING_API.md`)
+
+   `/auth/me` says only `verificationStatus: "pending"` through intake, review
+   and re-upload alike. The rider projection says which of the three it is,
+   and carries the current documents and the consent wording to show.
+   -------------------------------------------------------------------------- */
+
+export async function getRiderApplication(): Promise<RiderApplication> {
+  const result = await request<Partial<RiderApplication>>("/auth/me/rider");
+  return {
+    approvalCase: result.approvalCase ?? null,
+    onboardingIncomplete: result.onboardingIncomplete === true,
+    documents: Array.isArray(result.documents) ? result.documents : [],
+    riderVerification: result.riderVerification ?? null,
+  };
+}
+
+/**
+ * Send the application (or send it again after a re-upload). The server
+ * records its own time and the exact consent wording; the body only says the
+ * box was ticked against version 1 of it.
+ */
+export async function submitRiderApplication(
+  expectedVersion: number,
+  consentVersion: number,
+  idempotencyKey: string,
+): Promise<void> {
+  await request("/me/approval-cases/rider/submit", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ expectedVersion, consent: { accepted: true, version: consentVersion } }),
+  });
+}
+
+/** Bind an uploaded `rider_verification_document` file to one document slot. */
+export async function attachRiderDocument(
+  fileId: string,
+  target: { riderDocumentType: string; expiresOn?: string; description?: string },
+): Promise<void> {
+  await request(`/files/${encodeURIComponent(fileId)}/attach`, {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
+}
+
+/** The commission-free week. Readable while approval is still pending. */
+export async function getRiderCommissionFree(): Promise<CommissionFree | null> {
+  const result = await request<{ commissionFree?: CommissionFree }>("/me/rider-commission-free");
+  return result.commissionFree ?? null;
+}
+
+/* --------------------------------------------------------------------------
    The rider's own details
 
    The record behind the identity card on Account: the name Operations sees,
@@ -1406,6 +1459,23 @@ export type RiderWallet = {
   availableMinor: number;
   lowBalance: boolean;
   topupAmountsMinor: number[];
+  /** The commission-free week (gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`). Absent on an older API. */
+  commissionFree?: CommissionFree | null;
+};
+
+/** One completed trip on the wallet read, newest first. Amounts are the server's, never recomputed. */
+export type WalletDelivery = {
+  orderId: string;
+  /** Present on a paid redelivery leg, which is its own row. */
+  redeliveryId?: string;
+  completedAt: string;
+  deliveryFeeMinor: number;
+  riderCommissionBps: number;
+  riderPayoutMinor: number;
+  gridgoDeliveryShareMinor: number;
+  commissionFree: boolean;
+  serviceFeeCustodyMinor: number;
+  shopDeductionCustodyMinor: number;
 };
 
 export type WalletActivity = {
@@ -1434,11 +1504,20 @@ export async function getRiderWallet(): Promise<{
   wallet: RiderWallet;
   activity: WalletActivity[];
   incidents: WalletIncident[];
+  deliveries: WalletDelivery[];
 }> {
-  const result = await request<{ wallet: RiderWallet; activity?: WalletActivity[]; incidents?: WalletIncident[] }>(
-    "/me/rider-wallet",
-  );
-  return { wallet: result.wallet, activity: result.activity ?? [], incidents: result.incidents ?? [] };
+  const result = await request<{
+    wallet: RiderWallet;
+    activity?: WalletActivity[];
+    incidents?: WalletIncident[];
+    deliveries?: WalletDelivery[];
+  }>("/me/rider-wallet");
+  return {
+    wallet: result.wallet,
+    activity: result.activity ?? [],
+    incidents: result.incidents ?? [],
+    deliveries: result.deliveries ?? [],
+  };
 }
 
 /** A manual top-up: the rider paid GRIDGO's QR and sends the reference. Pending until Operations confirms. */
@@ -1852,6 +1931,10 @@ export type OperationalSettings = {
   cash?: { enabled: boolean; limitMinor: number; noShowWaitSeconds: number };
   /** GRIDGO's one receiving QR; `imageUrl` is a path on this API, absent until one is active. */
   paymentQr?: { method: string; caption: string; imageUrl?: string };
+  /** The rider's normal share of a delivery fee, in basis points. */
+  riderCommissionBps?: number;
+  /** The Super Admin switch for the commission-free week. Absent on an older API, which means off. */
+  riderCommissionFreeEnabled?: boolean;
 };
 
 /** The platform's operational settings. Read-only for a rider. */
@@ -1865,6 +1948,25 @@ export type OperatingStatus = {
   /** The next opening while closed. */
   scheduledReviewAt: string | null;
 };
+
+/**
+ * Whether the commission-free week is switched on, read without a session for
+ * the Welcome offer from the public `GET /rider-commission-free` (gridgo-api
+ * `docs/RIDER_COMMISSION_FREE_API.md`), which carries only that one flag. Any
+ * failure is false — an older API without the route answers 404 — because an
+ * app must never advertise money GRIDGO is not giving. Its own `fetch`, with
+ * no bearer, so a failure here cannot touch a session.
+ */
+export async function getCommissionFreeOfferEnabled(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch(`${getApiBase()}/rider-commission-free`, { signal, headers: { Accept: "application/json", ...appHeaders() } });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { riderCommissionFreeEnabled?: unknown } | null;
+    return data?.riderCommissionFreeEnabled === true;
+  } catch {
+    return false;
+  }
+}
 
 /** GRIDGO's live schedule, the one that decides whether new jobs are offered. Null from an API without it. */
 export async function getOperatingStatus(): Promise<OperatingStatus | null> {

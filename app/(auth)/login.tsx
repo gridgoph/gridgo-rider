@@ -1,6 +1,6 @@
 import { useAuth, useClerk, useSignIn } from "@clerk/expo";
 import { useSSO } from "@clerk/expo/experimental";
-import { Redirect, useRouter, type Href } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
@@ -458,7 +458,7 @@ export default function LoginScreen() {
           <GoogleButton onPress={() => void continueWithGoogle()} disabled={loading} />
 
           <Pressable
-            onPress={() => router.push("/(auth)/signup" as Href)}
+            onPress={() => router.push("/apply/about")}
             accessibilityRole="button"
             className="min-h-11 items-center justify-center"
           >

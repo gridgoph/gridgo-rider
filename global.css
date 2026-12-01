@@ -74,6 +74,18 @@
   --color-warning: #f57f17;
   --color-info: #1565c0;
 
+  /* Quiet tints behind a note or an icon disc — never a page or a button */
+  --color-notice-tint: #fff6d0;
+  --color-warning-tint: #fdead6;
+
+  /* Inverse panel — the rider welcome and the welcome perk card: a dark
+     panel in both themes, so an offer never reads as a button */
+  --color-inverse-surface: #1a1a1a;
+  --color-inverse-raised: #2a2a2a;
+  --color-inverse-ink: #ffffff;
+  --color-inverse-ink-muted: #cccccc;
+  --color-inverse-label: #ffde58;
+
   /* Interaction overlays: hover 4%, pressed 8% */
   --color-overlay-hover: rgb(0 0 0 / 0.04);
   --color-overlay-pressed: rgb(0 0 0 / 0.08);
@@ -182,6 +194,15 @@
     --color-error: #ef5350;
     --color-warning: #ffca28;
     --color-info: #42a5f5;
+
+    --color-notice-tint: #2b2611;
+    --color-warning-tint: #33230f;
+
+    --color-inverse-surface: #1e1e1e;
+    --color-inverse-raised: #2a2a2a;
+    --color-inverse-ink: #f0f0f0;
+    --color-inverse-ink-muted: #cccccc;
+    --color-inverse-label: #ffde58;
 
     --color-overlay-hover: rgb(255 255 255 / 0.04);
     --color-overlay-pressed: rgb(255 255 255 / 0.08);

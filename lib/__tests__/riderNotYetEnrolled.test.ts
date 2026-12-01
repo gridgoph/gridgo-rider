@@ -91,20 +91,21 @@ describe("a Clerk identity GRIDGO has no rider record for", () => {
 
   it("routes them to apply rather than to a sign-in screen they cannot use", () => {
     expect(resolveAuthRedirect(false, ["(auth)", "login"], false, true)).toBe(
-      "/(auth)/signup",
+      "/apply/about",
     );
     expect(resolveAuthRedirect(false, ["sso-callback"], false, true)).toBe(
-      "/(auth)/signup",
+      "/apply/about",
     );
     // Already applying — including the emailed-code step, which is the same
     // screen. Redirecting here would remount it and lose the typed code.
-    expect(resolveAuthRedirect(false, ["(auth)", "signup"], false, true)).toBeNull();
+    expect(resolveAuthRedirect(false, ["apply", "about"], false, true)).toBeNull();
+    expect(resolveAuthRedirect(false, ["apply", "vehicle"], false, true)).toBeNull();
   });
 
   it("returns a stored Clerk failure to login even while applying", () => {
     // A refused identity (wrong app) must reach login, where the message is
     // visible — even if this person also still needs to apply.
-    expect(resolveAuthRedirect(false, ["(auth)", "signup"], true, true)).toBe(
+    expect(resolveAuthRedirect(false, ["apply", "vehicle"], true, true)).toBe(
       "/(auth)/login",
     );
   });

@@ -4,7 +4,7 @@ import { renderRouter } from "expo-router/testing-library";
 
 import Index from "@/app/index";
 import Login from "@/app/(auth)/login";
-import Signup from "@/app/(auth)/signup";
+import AboutYou from "@/app/apply/about";
 import Welcome from "@/app/(auth)/welcome";
 import { useAuthGate } from "@/hooks/useAuthGate";
 import { useClerkSessionBridge } from "@/hooks/useClerkSessionBridge";
@@ -60,7 +60,7 @@ describe("Clerk join recovery screens", () => {
       _layout: RecoveryLayout,
       index: Index,
       "(auth)/login": Login,
-      "(auth)/signup": Signup,
+      "apply/about": AboutYou,
       "(auth)/welcome": Welcome,
     }, { initialUrl: "/" });
     await navigation;
@@ -102,8 +102,9 @@ describe("Clerk join recovery screens", () => {
   it("shows the application form for an unassigned identity", async () => {
     jest.spyOn(api, "me").mockRejectedValue(new api.ApiError(401, "unauthorized"));
     const navigation = await launch();
-    expect(navigation.pathname()).toBe("/signup");
-    expect(screen.getByText("Finish your application.")).toBeTruthy();
+    expect(navigation.pathname()).toBe("/apply/about");
+    expect(screen.getByText("About you")).toBeTruthy();
+    expect(screen.getByText("You are signed in. Add your mobile number to apply.")).toBeTruthy();
     expect(screen.queryByText("Signing you in")).toBeNull();
     expect(mockSignOut).not.toHaveBeenCalled();
   });

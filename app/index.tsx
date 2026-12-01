@@ -1,6 +1,7 @@
 import { Redirect } from "expo-router";
 
 import { SessionWait } from "@/components/SessionWait";
+import { useApplyGate } from "@/hooks/useApplyGate";
 import { useRiderAuthHold } from "@/hooks/useRiderAuthHold";
 import { accountHold } from "@/lib/accountHold";
 import { LEGAL_REVIEW_ROUTE } from "@/lib/authGate";
@@ -23,11 +24,15 @@ export default function Index() {
   const hydrated = useSession((s) => s.hydrated);
   const hold = useRiderAuthHold();
   const legal = useLegalConsent((s) => (accountHold(user) ? "clear" : legalGateFor(s, user?.id)));
+  const apply = useApplyGate();
 
   if (!hydrated) return null;
   if (hold) return <SessionWait tone={hold} role="rider" />;
   if (user && legal === "unknown") return <SessionWait tone="in" role="rider" />;
   if (user && legal === "blocked") return <Redirect href={LEGAL_REVIEW_ROUTE} />;
+  // A rider still applying lands on their application, never on the map.
+  if (user && apply === "unknown") return <SessionWait tone="in" role="rider" />;
+  if (user && (apply === "applying" || apply === "approved_unseen")) return <Redirect href="/apply" />;
   if (user) return <Redirect href="/(tabs)/map" />;
   return <Redirect href="/(auth)/welcome" />;
 }

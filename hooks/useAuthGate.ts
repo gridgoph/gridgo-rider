@@ -1,6 +1,7 @@
 import { useRootNavigationState, useRouter, useSegments } from "expo-router";
 import { useEffect } from "react";
 
+import { useApplyGate } from "@/hooks/useApplyGate";
 import { useRiderAuthHold } from "@/hooks/useRiderAuthHold";
 import { accountHold } from "@/lib/accountHold";
 import { canGateNavigate, LEGAL_REVIEW_ROUTE, resolveAuthRedirect } from "@/lib/authGate";
@@ -29,6 +30,7 @@ export function useAuthGate(): void {
   // the whole stack, so there is nothing for the legal gate to close.
   const legal = useLegalConsent((s) => (accountHold(user) ? "clear" : legalGateFor(s, user?.id)));
   const hold = useRiderAuthHold();
+  const apply = useApplyGate();
   const segments = useSegments();
   const router = useRouter();
   const rootState = useRootNavigationState();
@@ -44,6 +46,7 @@ export function useAuthGate(): void {
       needsApplication,
       sessionWait ?? hold,
       legal,
+      apply,
     );
     if (target === LEGAL_REVIEW_ROUTE) {
       // Close what is stacked above, so Back cannot walk around the agreement.
@@ -60,6 +63,7 @@ export function useAuthGate(): void {
     sessionWait,
     hold,
     legal,
+    apply,
     rootNavigatorKey,
     segments,
     router,
