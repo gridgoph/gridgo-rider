@@ -16,6 +16,7 @@ import type { AcknowledgementReceipt } from "@/lib/acknowledgementReceipt";
 import type { HandoffReminderFields } from "@/lib/handoffReminder";
 import { parseGroupBackup, type GroupBackup } from "@/lib/groupOrder";
 import type { CommissionFree, RiderApplication } from "@/lib/riderOnboarding";
+import { traceStartup } from "@/lib/startupTrace";
 
 /**
  * GRIDGO demo API client.
@@ -931,6 +932,7 @@ async function request<T>(path: string, init: RequestInitWithProbe = {}): Promis
   try {
     const provider = tokenProvider;
     let bearer = await Promise.race([resolveBearer(), aborted]);
+    if (bearer) traceStartup("token_ready");
     for (let attempt = 0; ; attempt += 1) {
       assertLiveGeneration(generation);
       if (controller.signal.aborted) await aborted;
@@ -1231,10 +1233,22 @@ export async function unregisterDevice(token: string): Promise<void> {
 }
 
 export async function me(options: { ignoreUnauthorized?: boolean } = {}): Promise<User> {
-  const result = await request<{ user: User }>("/auth/me", {
-    ignoreUnauthorized: options.ignoreUnauthorized,
-  });
-  return sessionUser(result.user);
+  const startedAt = Date.now();
+  traceStartup("auth_me_start");
+  try {
+    const result = await request<{ user: User }>("/auth/me", {
+      ignoreUnauthorized: options.ignoreUnauthorized,
+    });
+    traceStartup("auth_me_end", { ok: true, ms: Date.now() - startedAt });
+    return sessionUser(result.user);
+  } catch (error) {
+    traceStartup("auth_me_end", {
+      ok: false,
+      ms: Date.now() - startedAt,
+      ...(error instanceof ApiError ? { status: error.status } : {}),
+    });
+    throw error;
+  }
 }
 
 /* --------------------------------------------------------------------------

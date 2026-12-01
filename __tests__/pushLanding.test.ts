@@ -38,7 +38,7 @@ describe("the notifications recovery on the landing screen", () => {
 
   it("mounts the explainer from the root shell as the platform's sheet", () => {
     const layout = read("app/_layout.tsx");
-    expect(layout).toMatch(/<PushPrompt ready=\{!introPlaying && !blocked\} \/>/);
+    expect(layout).toMatch(/<PushPrompt ready=\{!introPlaying && !blocked && !openingOffer\} \/>/);
     expect(layout).toMatch(/name="push-permission" options=\{\{ \.\.\.confirmSheetScreenOptions, contentStyle: sheetContent \}\}/);
     expect(read("app/push-permission.tsx")).not.toMatch(/<Modal\b/);
   });
