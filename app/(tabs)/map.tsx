@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AttentionChip } from "@/components/AttentionChip";
 import { BrowseMap } from "@/components/BrowseMap";
 import { MapStatusStrip } from "@/components/MapStatusStrip";
+import { OfferOpeningPanel } from "@/components/OfferOpeningPanel";
 import { OfferSheet } from "@/components/OfferSheet";
 import { OnlinePanel } from "@/components/OnlinePanel";
 import { Screen } from "@/components/Screen";
@@ -38,6 +39,8 @@ import {
   serverClockOffsetMs,
 } from "@/lib/dispatchOffer";
 import type { MapView } from "@/lib/mapHtml";
+import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
+import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
 import { approvalPresentation } from "@/lib/riderApproval";
@@ -47,6 +50,7 @@ import { locationAudience, pickupLabel, stopLatLng } from "@/lib/riderOrder";
 import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
 import { currentTripStep, tripRail, tripStepAction, TRIP_STEPS } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
+import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
 import { askConfirm } from "@/store/sheets";
 import { useSession } from "@/store/session";
@@ -88,6 +92,12 @@ export default function MapHomeScreen() {
   // An offer alert tapped: its sheet opens even while offline (the tap is the ask).
   const params = useLocalSearchParams<{ offer?: string | string[] }>();
   const pushedOffer = typeof params.offer === "string" ? params.offer : null;
+  // The same tap, before its navigation lands: the card may show from the
+  // shared read first (`lib/offerRead.ts`), and the panel says it is opening.
+  const openingId = useOfferOpening((s) => s.orderId);
+  const openingStatus = useOfferOpening((s) => s.status);
+  // An alert's offer that reached the screen stays up, online or not, like `pushedOffer`.
+  const [alertOffer, setAlertOffer] = useState<string | null>(null);
 
   const trip = useActiveTrip((s) => s.order);
   const refreshTrip = useActiveTrip((s) => s.refresh);
@@ -126,7 +136,8 @@ export default function MapHomeScreen() {
   const { refresh: refreshHours, adopt: adoptHours } = hours;
 
   const nextOfferRead = useReadVersion();
-  const reloadOffers = useCallback(async () => {
+  /** `join` shares a read already in flight (focus, an alert's tap); a change never joins. */
+  const reloadOffers = useCallback(async (join = false) => {
     const current = nextOfferRead();
     // Every dispatch route answers 403 before approval: never ask.
     if (!approvalPresentation(useSession.getState().user).canWork) {
@@ -134,15 +145,15 @@ export default function MapHomeScreen() {
       setOffersError(null);
       return;
     }
-    const sentAt = Date.now();
     try {
-      const result = await api.listDispatchOffers();
+      const result = await readDispatchOffers(useSession.getState().user?.id ?? null, { join });
       if (!current()) return;
       // Half the round trip is the best guess at when the server read its clock.
-      setClockOffset(serverClockOffsetMs(result.serverTime, (sentAt + Date.now()) / 2));
+      setClockOffset(serverClockOffsetMs(result.serverTime, (result.sentAt + result.receivedAt) / 2));
       setNow(Date.now());
       setOffers(result.offers);
       setOffersError(null);
+      traceStartup("offer_adopt", { offers: result.offers.length });
     } catch (e) {
       if (!current()) return;
       setOffersError(api.apiErrorMessage(e, "Offers did not load. Check this phone's connection."));
@@ -171,22 +182,22 @@ export default function MapHomeScreen() {
     }
   }, [nextShopsRead]);
 
-  const reloadAll = useCallback(async () => {
+  const reloadAll = useCallback(async (join = false) => {
     await Promise.all([
-      reloadOffers(),
+      reloadOffers(join),
       refreshTrip(userId, "refresh"),
       approval.canWork ? refreshHours() : Promise.resolve(),
       reloadEarnings(),
     ]);
   }, [reloadOffers, refreshTrip, userId, approval.canWork, refreshHours, reloadEarnings]);
 
-  useLiveRefresh(["dispatch", "orders", "identity", "approvals", "settings"], reloadAll);
+  useLiveRefresh(["dispatch", "orders", "identity", "approvals", "settings"], () => reloadAll());
   useLiveRefresh(["catalog", "availability", "services"], reloadShops);
 
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
-      void reloadAll();
+      void reloadAll(true);
       void reloadShops();
       return () => setFocused(false);
     }, [reloadAll, reloadShops]),
@@ -201,7 +212,33 @@ export default function MapHomeScreen() {
 
   const serverNow = now + clockOffset;
   const offer = !trip && approval.canWork ? currentOffer(offers ?? NO_ORDERS, userId, serverNow) : null;
-  const showOffer = Boolean(offer && !inTrip && (online || offer.id === pushedOffer));
+  const showOffer = Boolean(
+    offer &&
+      !inTrip &&
+      (online ||
+        offer.id === pushedOffer ||
+        offer.id === alertOffer ||
+        (offer.id === openingId && isOpeningOffer(openingStatus))),
+  );
+  // An alert-opened offer still on its way: say so, never "Waiting for an offer".
+  const opening = !inTrip && !showOffer && approval.canWork && isOpeningOffer(openingStatus);
+
+  // Once the alert's card is up it stays up, whatever the switch says.
+  if (showOffer && offer && offer.id === openingId && alertOffer !== openingId) setAlertOffer(openingId);
+  /*
+    The alert's offer has reached the screen, or has nothing to open into (a
+    trip in hand, an account not approved). Either settles the tap. A `gone`
+    tap stays until the next one, and the panel says so in the meantime.
+  */
+  useEffect(() => {
+    if (!isOpeningOffer(openingStatus)) return;
+    if ((showOffer && offer?.id === openingId) || inTrip || !approval.canWork) useOfferOpening.getState().clear();
+  }, [openingStatus, openingId, inTrip, approval.canWork, showOffer, offer?.id]);
+  const outcome =
+    lastOutcome ??
+    (openingStatus === "gone" && approval.canWork
+      ? "That job offer is no longer available. It timed out or went to another rider. New offers appear here."
+      : null);
 
   // The countdown ticks fast; otherwise a slow tick keeps a fix's age honest.
   const tickMs = offer ? COUNTDOWN_TICK_MS : focused ? FRESHNESS_TICK_MS : null;
@@ -222,6 +259,7 @@ export default function MapHomeScreen() {
     shown.current = showOffer ? offer : null;
     if (showOffer && offer && offer.id !== previous?.id) {
       setLastOutcome(null);
+      if (useOfferOpening.getState().status === "gone") useOfferOpening.getState().clear();
       setOfferError(null);
     }
     if (!previous || (offer && offer.id === previous.id) || acted.current.has(previous.id)) return;
@@ -302,6 +340,7 @@ export default function MapHomeScreen() {
     }
     setRiderOnline(userId, !online);
     setLastOutcome(null);
+    if (useOfferOpening.getState().status === "gone") useOfferOpening.getState().clear();
     if (!online) void reloadOffers();
   }
 
@@ -319,6 +358,7 @@ export default function MapHomeScreen() {
           : await api.acceptOffer(offer.id, offerId);
       acted.current.add(offer.id);
       nextOfferRead();
+      forgetOfferRead();
       setOffers(NO_ORDERS);
       setOrder(accepted);
       // Tell the shop the rider is on the way. A notice, never a gate.
@@ -356,6 +396,7 @@ export default function MapHomeScreen() {
       await api.declineOffer(offer.id, offerId);
       acted.current.add(offer.id);
       nextOfferRead();
+      forgetOfferRead();
       setOffers((current) => current?.filter((order) => order.id !== offer.id) ?? current);
       setLastOutcome("Declined. GRIDGO is offering it to the next rider.");
       void reloadOffers();
@@ -564,6 +605,7 @@ export default function MapHomeScreen() {
                 routeSeconds={shownRoute?.durationSeconds ?? null}
               />
             ) : showOffer && offer ? (
+              <View onLayout={() => traceStartup("offer_visible")}>
               <OfferSheet
                 offer={offer}
                 secondsLeft={offerSecondsLeft(offer, serverNow)}
@@ -573,13 +615,16 @@ export default function MapHomeScreen() {
                 onAccept={() => void accept()}
                 onDecline={() => void decline()}
               />
+              </View>
+            ) : opening ? (
+              <OfferOpeningPanel failed={openingStatus === "failed"} />
             ) : (
               <OnlinePanel
                 online={online}
                 canWork={approval.canWork}
                 offerWaiting={Boolean(offer) && !online}
                 closedLine={approval.canWork ? hours.opensLine : null}
-                lastOutcome={lastOutcome}
+                lastOutcome={outcome}
                 loadError={online ? offersError : null}
                 onToggle={() => void toggleOnline()}
               />

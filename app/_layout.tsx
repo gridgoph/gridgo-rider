@@ -43,7 +43,7 @@ import { useClerkSessionBridge } from "@/hooks/useClerkSessionBridge";
 import { useLaunchReady } from "@/hooks/useLaunchReady";
 import { useLegalGate } from "@/hooks/useLegalGate";
 import { useMinimumBuildCheck, useUpdateBlock } from "@/hooks/useUpdateRequired";
-import { usePushNotifications } from "@/hooks/usePushNotifications";
+import { offerAlertAtLaunch, usePushNotifications } from "@/hooks/usePushNotifications";
 import { usePushPrompt } from "@/hooks/usePushPrompt";
 import { useHydrateTheme, useThemeColors, useThemeName } from "@/hooks/useTheme";
 import {
@@ -58,6 +58,8 @@ import { nativeHeaderInsetOptions } from "@/lib/nativeHeaderInsets";
 import { resolveClerkPublishableKey } from "@/lib/clerkAuth";
 import { rootStackOwner } from "@/lib/riderApproval";
 import { bounceToIsolatedDevWebHost, GRIDGO_DEV_WEB_HOST } from "@/lib/devWebHost";
+import { traceStartup } from "@/lib/startupTrace";
+import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import { bindApiUnauthorizedHandler, useSession } from "@/store/session";
 
 // Nothing may throw out of the launch path, including this.
@@ -154,8 +156,21 @@ function AppShell() {
   // The opening plays once per launch, over everything. This layout mounts
   // once, so the flag is the whole gate — no route, no back-stack entry, and
   // nothing about where the launch lands is decided here.
-  const [introPlaying, setIntroPlaying] = useState(true);
-  usePlayUpdateCheck(!introPlaying && launchReady);
+  //
+  // Except a launch from a job-offer alert: that offer's 30 seconds are
+  // already running, so the intro never starts, and one tapped while it plays
+  // (the launch response can arrive a beat after the first render) ends it.
+  const [introPlaying, setIntroPlaying] = useState(() => {
+    if (offerAlertAtLaunch() == null) return true;
+    traceStartup("intro_skipped", { via: "launch" });
+    return false;
+  });
+  const openingOffer = useOfferOpening((s) => isOpeningOffer(s.status));
+  if (openingOffer && introPlaying) {
+    traceStartup("intro_skipped", { via: "tap" });
+    setIntroPlaying(false);
+  }
+  usePlayUpdateCheck(!introPlaying && launchReady && !openingOffer);
 
   return (
     /*
@@ -197,8 +212,9 @@ function AppShell() {
             <RootStack />
             <CallWatcher />
           </UpdateBlockedContent>
-          <AppUpdatePrompt ready={!introPlaying && !blocked} />
-          <PushPrompt ready={!introPlaying && !blocked} />
+          {/* Neither sheet is drawn over a job offer that is still opening. */}
+          <AppUpdatePrompt ready={!introPlaying && !blocked && !openingOffer} />
+          <PushPrompt ready={!introPlaying && !blocked && !openingOffer} />
           {/*
             Over the navigator, never instead of it: with no job in hand the
             whole app waits for the update, and nothing under it unmounts.
@@ -210,7 +226,14 @@ function AppShell() {
           <View style={{ flex: 1, backgroundColor: token.canvas }} />
         )}
           <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-          {introPlaying ? <BrandIntro onDone={() => setIntroPlaying(false)} /> : null}
+          {introPlaying ? (
+            <BrandIntro
+              onDone={() => {
+                traceStartup("intro_finished");
+                setIntroPlaying(false);
+              }}
+            />
+          ) : null}
         </ThemeProvider>
       </SafeAreaProvider>
       </KeyboardProvider>

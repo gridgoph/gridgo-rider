@@ -179,6 +179,17 @@ export const DISPATCH_OFFER_TYPES = new Set([
 ]);
 
 /**
+ * The job an offer alert names, or null for any other alert.
+ *
+ * Read from the payload, so it proves nothing: the tap uses it only to decide
+ * which authorized read to make first (the rider's own offers) and to let the
+ * brand intro step aside. A card is drawn only for an offer that read returns.
+ */
+export function offerAlertOrderId(data: PushData): string | null {
+  return data.type && DISPATCH_OFFER_TYPES.has(data.type) && data.orderId ? data.orderId : null;
+}
+
+/**
  * Where a tapped notification opens. **App-specific** — the client and
  * supplier apps map the same payload onto their own routes.
  *

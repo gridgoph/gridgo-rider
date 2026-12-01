@@ -150,6 +150,7 @@ jest.mock("expo-notifications", () => ({
   getDevicePushTokenAsync: jest.fn(async () => ({ type: "android", data: "test-fcm-token" })),
   scheduleNotificationAsync: jest.fn(async () => "arrival-test"),
   getLastNotificationResponseAsync: jest.fn(async () => null),
+  getLastNotificationResponse: jest.fn(() => null),
   addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),

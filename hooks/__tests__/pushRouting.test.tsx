@@ -1,7 +1,9 @@
 import { Linking, Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import {act,renderHook} from "@testing-library/react-native";
-import {usePushNotifications} from "@/hooks/usePushNotifications";
+import {offerAlertAtLaunch, usePushNotifications} from "@/hooks/usePushNotifications";
+import {forgetOfferRead} from "@/lib/offerRead";
+import {useOfferOpening} from "@/store/offerOpening";
 import {useSession} from "@/store/session";
 import {invalidate} from "@/lib/live";
 import * as api from "@/lib/api";
@@ -10,15 +12,15 @@ const mockPush=jest.fn();
 const mockLast=jest.fn();
 jest.mock("expo-router",()=>({useRouter:()=>({push:mockPush}),useRootNavigationState:()=>mockReady?{key:"root"}:undefined}));
 jest.mock("expo-notifications",()=>({
-  setNotificationHandler:jest.fn(),getLastNotificationResponseAsync:()=>mockLast(),clearLastNotificationResponseAsync:jest.fn(async()=>{}),
+  setNotificationHandler:jest.fn(),getLastNotificationResponseAsync:()=>mockLast(),getLastNotificationResponse:jest.fn(()=>null),clearLastNotificationResponseAsync:jest.fn(async()=>{}),
   addNotificationResponseReceivedListener:jest.fn(()=>({remove:jest.fn()})),addNotificationReceivedListener:jest.fn(()=>({remove:jest.fn()})),addPushTokenListener:jest.fn(()=>({remove:jest.fn()}))
 }));
 jest.mock("@/store/push",()=>({cancelDeviceRegistrations:jest.fn(),subscribePushTokenRotation:jest.fn(()=>()=>undefined),usePush:{getState:()=>({registerIfGranted:jest.fn(),adoptToken:jest.fn()})}}));
-jest.mock("@/lib/api",()=>({...jest.requireActual("@/lib/api"),listNotifications:jest.fn(),getOrder:jest.fn(),readNotification:jest.fn()}));
+jest.mock("@/lib/api",()=>({...jest.requireActual("@/lib/api"),listNotifications:jest.fn(),getOrder:jest.fn(),readNotification:jest.fn(),listDispatchOffers:jest.fn()}));
 const user={id:"owner",role:"rider" as const,name:"Owner",email:"owner@test",verificationStatus:"pending" as const};
 const response={notification:{request:{identifier:"push_one",content:{data:{notificationId:"n",orderId:"o"}}}}};
 beforeEach(()=>{
-  jest.useFakeTimers();jest.clearAllMocks();mockReady=false;
+  jest.useFakeTimers();jest.clearAllMocks();mockReady=false;forgetOfferRead();useOfferOpening.getState().clear();
   useSession.setState({user,loading:false,sessionWait:null});
   mockLast.mockResolvedValue(response);
   (api.listNotifications as jest.Mock).mockResolvedValue([{id:"n",userId:"owner",title:"Decision",orderId:"o"}]);
@@ -214,4 +216,112 @@ it("opens the Play tester steps for the owner's play_optin push, approved or sti
   await renderHook(() => usePushNotifications());
   await act(async () => { jest.advanceTimersByTime(100); });
   expect(mockPush).toHaveBeenCalledWith("/play-optin?from=push");
+});
+
+
+describe("a job-offer alert",()=>{
+  const approved={...user,verificationStatus:"approved" as const};
+  const offerTap={notification:{request:{identifier:"offer-tap",content:{data:{notificationId:"offer-notice",orderId:"ord_live",type:"dispatch_available"}}}}};
+  const liveOffer=(id:string)=>({id,state:"ready_for_dispatch",riderId:null,updatedAt:"2026-12-01T03:13:07.743Z",
+    dispatchOffer:{id:"dof_1",status:"offered",riderId:"owner",timeoutSeconds:30,offeredAt:"2026-12-01T03:13:07.743Z",expiresAt:"2099-01-01T00:00:00.000Z"}});
+  beforeEach(()=>{
+    mockReady=true;useSession.setState({user:approved});
+    mockLast.mockResolvedValue(offerTap);
+    (api.listDispatchOffers as jest.Mock).mockResolvedValue({offers:[liveOffer("ord_live")],serverTime:null});
+  });
+
+  it("opens the offer from one authorized offer read, with no inbox round trip first",async()=>{
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(api.listDispatchOffers).toHaveBeenCalledTimes(1);
+    expect(api.listNotifications).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/map?offer=ord_live");
+    // Still opening until the map draws the card.
+    expect(useOfferOpening.getState()).toMatchObject({orderId:"ord_live",status:"opening"});
+  });
+
+  it("says it is opening as soon as the tap is captured, before a session is ready",async()=>{
+    useSession.setState({loading:true});
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(useOfferOpening.getState().status).toBe("opening");
+    expect(api.listDispatchOffers).not.toHaveBeenCalled();
+  });
+
+  it("makes no second offer read while the first is still on its way",async()=>{
+    let answer:(value:unknown)=>void=()=>undefined;
+    (api.listDispatchOffers as jest.Mock).mockReturnValue(new Promise((resolve)=>{answer=resolve;}));
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    await act(async()=>{invalidate("*");invalidate("dispatch");});
+    expect(api.listDispatchOffers).toHaveBeenCalledTimes(1);
+    await act(async()=>{answer({offers:[liveOffer("ord_live")],serverTime:null});});
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(api.listDispatchOffers).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the map an offer that has gone is gone, confirmed by the inbox",async()=>{
+    (api.listDispatchOffers as jest.Mock).mockResolvedValue({offers:[],serverTime:null});
+    (api.listNotifications as jest.Mock).mockResolvedValue([{id:"offer-notice",orderId:"ord_live",type:"dispatch_available"}]);
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/map");
+    expect(useOfferOpening.getState().status).toBe("gone");
+  });
+
+  it("treats an expired offer still in the read as gone",async()=>{
+    const expired={...liveOffer("ord_live"),dispatchOffer:{...liveOffer("ord_live").dispatchOffer,expiresAt:"2000-01-01T00:00:00.000Z"}};
+    (api.listDispatchOffers as jest.Mock).mockResolvedValue({offers:[expired],serverTime:null});
+    (api.listNotifications as jest.Mock).mockResolvedValue([{id:"offer-notice",orderId:"ord_live",type:"dispatch_available"}]);
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/map");
+    expect(useOfferOpening.getState().status).toBe("gone");
+  });
+
+  it("never trusts the alert's job id: an offer that is not in the rider's read and not in the inbox opens Alerts",async()=>{
+    (api.listDispatchOffers as jest.Mock).mockResolvedValue({offers:[liveOffer("someone_elses")],serverTime:null});
+    (api.listNotifications as jest.Mock).mockResolvedValue([]);
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(mockPush).toHaveBeenCalledWith("/alerts");
+    expect(useOfferOpening.getState().status).toBeNull();
+  });
+
+  it("says the offer has not opened when GRIDGO cannot be reached, and retries",async()=>{
+    (api.listDispatchOffers as jest.Mock).mockRejectedValueOnce(new Error("offline"));
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(useOfferOpening.getState().status).toBe("failed");
+    expect(mockPush).not.toHaveBeenCalled();
+    await act(async()=>{invalidate("*");});
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/map?offer=ord_live");
+  });
+
+  it("leaves an unapproved rider's offer alert on the inbox path, with no dispatch read",async()=>{
+    useSession.setState({user});
+    (api.listNotifications as jest.Mock).mockResolvedValue([{id:"offer-notice",orderId:"ord_live",type:"dispatch_available"}]);
+    await renderHook(()=>usePushNotifications());
+    await act(async()=>{jest.advanceTimersByTime(100);});
+    expect(api.listDispatchOffers).not.toHaveBeenCalled();
+    expect(useOfferOpening.getState().status).toBeNull();
+  });
+});
+
+describe("offerAlertAtLaunch",()=>{
+  const sync=()=>jest.requireMock("expo-notifications").getLastNotificationResponse as jest.Mock;
+  it("names the job when an offer alert launched the app",()=>{
+    sync().mockReturnValueOnce({notification:{request:{identifier:"x",content:{data:{type:"dispatch_available",orderId:"ord_live"}}}}});
+    expect(offerAlertAtLaunch()).toBe("ord_live");
+  });
+  it("is null for any other launch, and never throws",()=>{
+    expect(offerAlertAtLaunch()).toBeNull();
+    sync().mockReturnValueOnce({notification:{request:{identifier:"x",content:{data:{type:"announcement"}}}}});
+    expect(offerAlertAtLaunch()).toBeNull();
+    sync().mockImplementationOnce(()=>{throw new Error("no native module");});
+    expect(offerAlertAtLaunch()).toBeNull();
+  });
 });

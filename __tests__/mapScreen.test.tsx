@@ -10,6 +10,8 @@ import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 import { useTripArrivals } from "@/store/tripArrivals";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
+import { useOfferOpening } from "@/store/offerOpening";
+import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 
 let mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
@@ -162,6 +164,9 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   jest.useFakeTimers({ now: new Date(SERVER_NOW), advanceTimers: true });
   mockParams = {};
+  // A read held for a late joiner must not carry into the next test.
+  forgetOfferRead();
+  useOfferOpening.getState().clear();
   mockTripMapProps = {};
   mockRouteResult.route = null;
   useTripLocation.setState({ ...emptyTripLocation, sharing: false, sharingError: null });
@@ -220,6 +225,62 @@ describe("the map home", () => {
     mockParams = { offer: "ord_offer" };
     await renderMap(<MapScreen />);
     expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+  });
+
+  describe("an offer opened from its alert", () => {
+    it("says the offer is opening, never that it is waiting for one", async () => {
+      setRiderOnline(rider.id, true);
+      api.listDispatchOffers.mockReturnValue(new Promise(() => undefined));
+      useOfferOpening.getState().begin("ord_offer");
+      await renderMap(<MapScreen />);
+      expect(await screen.findByText("Opening your job offer…")).toBeTruthy();
+      expect(screen.getByTestId("offer-opening-panel")).toBeTruthy();
+      expect(screen.queryByText(/Waiting for an offer/)).toBeNull();
+    });
+
+    it("shows the card from the alert's own read, offline too, without a second request", async () => {
+      useOfferOpening.getState().begin("ord_offer");
+      // The alert's ownership read, made before the map came into focus.
+      await act(async () => {
+        await readDispatchOffers(rider.id, { join: true });
+      });
+      await renderMap(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+      expect(api.listDispatchOffers).toHaveBeenCalledTimes(1);
+      // On screen: the tap is settled.
+      await waitFor(() => expect(useOfferOpening.getState().status).toBeNull());
+    });
+
+    it("says kindly that an offer which has gone is no longer available", async () => {
+      setRiderOnline(rider.id, true);
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      useOfferOpening.getState().begin("ord_offer");
+      useOfferOpening.getState().settle("gone");
+      await renderMap(<MapScreen />);
+      expect(
+        await screen.findByText("That job offer is no longer available. It timed out or went to another rider. New offers appear here."),
+      ).toBeTruthy();
+      expect(screen.queryByTestId("offer-opening-panel")).toBeNull();
+      expect(screen.queryByText(/Waiting for an offer/)).toBeTruthy();
+    });
+
+    it("says plainly when the offer could not be fetched", async () => {
+      api.listDispatchOffers.mockReturnValue(new Promise(() => undefined));
+      useOfferOpening.getState().begin("ord_offer");
+      useOfferOpening.getState().settle("failed");
+      await renderMap(<MapScreen />);
+      expect(await screen.findByText("Your job offer has not opened yet")).toBeTruthy();
+      expect(screen.getByText(/Check this phone's connection/)).toBeTruthy();
+    });
+
+    it("does not hold a not-yet-approved rider on an opening offer", async () => {
+      useSession.setState({ user: { ...rider, verificationStatus: "pending" } } as never);
+      useOfferOpening.getState().begin("ord_offer");
+      await renderMap(<MapScreen />);
+      await waitFor(() => expect(screen.getByText("Not taking jobs yet")).toBeTruthy());
+      expect(screen.queryByTestId("offer-opening-panel")).toBeNull();
+      expect(api.listDispatchOffers).not.toHaveBeenCalled();
+    });
   });
 
   it("accepts with the offer id, then tells the shop the rider is on the way", async () => {

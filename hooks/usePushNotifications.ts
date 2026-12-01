@@ -9,8 +9,13 @@ import { AppState, Linking } from "react-native";
 
 import { CHAT_LIST_ROUTE } from "@/lib/chatThreads";
 import { loadExpoNotifications } from "@/lib/expoNotifications";
-import { parsePushData, PUSH_FOREGROUND_BEHAVIOR, pushTargetRoute } from "@/lib/push";
+import { currentOffer, serverClockOffsetMs } from "@/lib/dispatchOffer";
+import { readDispatchOffers } from "@/lib/offerRead";
+import { offerAlertOrderId, parsePushData, PUSH_FOREGROUND_BEHAVIOR, pushTargetRoute } from "@/lib/push";
+import { approvalPresentation } from "@/lib/riderApproval";
+import { traceStartup } from "@/lib/startupTrace";
 import { useNotifications } from "@/store/notifications";
+import { useOfferOpening } from "@/store/offerOpening";
 import { subscribePushTokenRotation, usePush } from "@/store/push";
 import { isSignedIn, useSession } from "@/store/session";
 
@@ -34,6 +39,15 @@ const Notifications = loadExpoNotifications();
  * notification or a missing thread lands on the chat history instead of a
  * guessed thread. Each notification opens its screen once, however many times
  * the platform reports the same tap (`notificationId`, else the response id).
+ *
+ * A **job-offer alert** has a 30-second clock running while the app starts, so
+ * it skips the inbox: the rider's own `GET /dispatch/offers` is the ownership
+ * check (it lists only offers reserved for them), and the map adopts that same
+ * read (`lib/offerRead.ts`) rather than making its own. Only when the offer is
+ * not in it does the tap fall back to the inbox, to tell an offer that has
+ * gone ("no longer available") from an alert that was never an offer.
+ * `store/offerOpening.ts` carries the tap to the map, which says "Opening your
+ * job offer…" meanwhile.
  */
 
 /**
@@ -79,6 +93,19 @@ if (Notifications) {
   );
 }
 
+/**
+ * The job an offer alert names, when that alert is what launched the app.
+ *
+ * Synchronous, so the root layout can decide on its very first render that
+ * the brand intro does not play over a 30-second offer. Never throws, never
+ * waits: without the native module, or on a plain launch, it is null.
+ */
+export function offerAlertAtLaunch(): string | null {
+  const response = withoutNativeModule(() => Notifications?.getLastNotificationResponse?.() ?? null);
+  if (!response) return null;
+  return offerAlertOrderId(parsePushData(response.notification?.request?.content?.data));
+}
+
 /** Reconcile from the authorized inbox rather than trusting push payload counts. */
 async function refreshUnread(): Promise<void> {
   await useNotifications.getState().refreshUnread();
@@ -108,7 +135,27 @@ export function usePushNotifications(): void {
   /** Notifications (or response ids) already routed, so a tap opens its screen once. */
   const routed = useRef(new Set<string>());
 
-  async function spendPending(): Promise<void> {
+  /** One spend at a time: a live refresh during a slow read only queues another. */
+  const spending = useRef<Promise<void> | null>(null);
+  const spendAgain = useRef(false);
+
+  function spendPending(): Promise<void> {
+    if (spending.current) {
+      spendAgain.current = true;
+      return spending.current;
+    }
+    const run = spendOnce().finally(() => {
+      spending.current = null;
+      if (spendAgain.current) {
+        spendAgain.current = false;
+        if (pending.current) void spend.current();
+      }
+    });
+    spending.current = run;
+    return run;
+  }
+
+  async function spendOnce(): Promise<void> {
     const target = pending.current;
     const session = useSession.getState().user;
     if (!target || !isSignedIn(session) || !ready.current || useSession.getState().loading || useSession.getState().sessionWait) return;
@@ -116,8 +163,28 @@ export function usePushNotifications(): void {
     const generation = liveGeneration();
     const data = parsePushData(target.data);
     const support = data.type === "support_message";
+    const offerId = offerAlertOrderId(data);
+    const opening = useOfferOpening.getState();
+    // Approval decides whether there is an offer read at all: every dispatch
+    // route answers 403 before it, so an unapproved rider takes the inbox path.
+    const offerRead = offerId != null && approvalPresentation(session).canWork;
+    if (offerId && !offerRead && opening.orderId === offerId) opening.clear();
+    if (offerRead && (opening.orderId !== offerId || opening.status !== "opening")) opening.begin(offerId);
     let threadId: string | null = null;
     try {
+      if (offerRead) {
+        const read = await readDispatchOffers(session?.id ?? null, { join: true });
+        if (generation !== liveGeneration() || pending.current !== target || !ready.current) return;
+        const serverNow = Date.now() + serverClockOffsetMs(read.serverTime, (read.sentAt + read.receivedAt) / 2);
+        const live = read.offers.length > 0 && currentOffer(read.offers, session?.id ?? null, serverNow)?.id === offerId;
+        if (live) {
+          pending.current = null;
+          traceStartup("push_spent", { via: "offer" });
+          router.push(pushTargetRoute(data) as Href);
+          withoutNativeModule(() => Notifications?.clearLastNotificationResponseAsync().catch(noop));
+          return;
+        }
+      }
       // A device may carry an old owner's push. Never trust its orderId as access.
       if (data.notificationId && support) {
         // Only the owner's own notification names the thread. Reading it is
@@ -139,14 +206,26 @@ export function usePushNotifications(): void {
       }
       if (generation !== liveGeneration() || pending.current !== target || !ready.current) return;
       pending.current = null;
+      if (offerRead) {
+        // Not in the rider's own offers. The inbox says whether it was one.
+        if (offerAlertOrderId(data)) useOfferOpening.getState().settle("gone");
+        else useOfferOpening.getState().clear();
+      }
+      traceStartup("push_spent", { via: offerRead && offerAlertOrderId(data) ? "gone" : data.notificationId ? "inbox" : "order" });
       invalidate("*");
-      const destination = pushTargetRoute(data, threadId);
+      const destination =
+        offerRead && offerAlertOrderId(data) ? "/(tabs)/map" : pushTargetRoute(data, threadId);
       router.push(destination as Href);
       withoutNativeModule(() => Notifications?.clearLastNotificationResponseAsync().catch(noop));
     } catch (error) {
       // Offline taps stay pending until reconnect. Explicit revocation goes to
       // the inbox, or for a support reply to the chat history, never a guess.
-      if (generation === liveGeneration() && pending.current === target && error instanceof api.ApiError && (error.status === 403 || error.status === 404)) {
+      const revoked = error instanceof api.ApiError && (error.status === 403 || error.status === 404);
+      if (offerRead && generation === liveGeneration() && pending.current === target) {
+        if (revoked) useOfferOpening.getState().clear();
+        else useOfferOpening.getState().settle("failed");
+      }
+      if (generation === liveGeneration() && pending.current === target && revoked) {
         pending.current = null;
         router.push(support ? CHAT_LIST_ROUTE : "/alerts");
         // Spent: a cold start must not replay a tap that already landed.
@@ -205,6 +284,10 @@ export function usePushNotifications(): void {
       }
       const owner = useSession.getState().user?.id ?? null;
       pending.current = {identifier, data, owner};
+      const offerId = offerAlertOrderId(parsePushData(data));
+      traceStartup("push_captured", { via: offerId ? "offer" : "inbox" });
+      // Says "Opening your job offer…" and lets the intro step aside at once.
+      if (offerId) useOfferOpening.getState().begin(offerId);
       // Defer capture; spending separately requires navigator and session readiness.
       setTimeout(() => { void spend.current(); }, 0);
     };
@@ -264,7 +347,10 @@ export function usePushNotifications(): void {
 
   useEffect(() => {
     const pendingOwner = pending.current?.owner;
-    if (pendingOwner && pendingOwner !== user?.id) pending.current = null;
+    if (pendingOwner && pendingOwner !== user?.id) {
+      pending.current = null;
+      useOfferOpening.getState().clear();
+    }
     if (!signedIn || !pending.current) return;
     const timer = setTimeout(() => { void spend.current(); }, 0);
     return () => clearTimeout(timer);
