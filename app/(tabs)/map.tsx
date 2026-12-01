@@ -21,7 +21,7 @@ import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
 import { useOrderCash } from "@/hooks/useOrderCash";
-import { useReadVersion } from "@/hooks/useReadVersion";
+import { useNewestRead, useReadVersion } from "@/hooks/useReadVersion";
 import { useRiderAction } from "@/hooks/useRiderAction";
 import { useRiderLocation } from "@/hooks/useRiderLocation";
 import { useRoute } from "@/hooks/useRoute";
@@ -135,19 +135,21 @@ export default function MapHomeScreen() {
   const hours = useDispatchHours();
   const { refresh: refreshHours, adopt: adoptHours } = hours;
 
-  const nextOfferRead = useReadVersion();
+  // An offer already fetched is shown even if a newer read is on its way.
+  const { begin: beginOfferRead, barrier: offerBarrier } = useNewestRead();
   /** `join` shares a read already in flight (focus, an alert's tap); a change never joins. */
   const reloadOffers = useCallback(async (join = false) => {
-    const current = nextOfferRead();
+    const read = beginOfferRead();
     // Every dispatch route answers 403 before approval: never ask.
     if (!approvalPresentation(useSession.getState().user).canWork) {
+      if (!read.adopt()) return;
       setOffers(NO_ORDERS);
       setOffersError(null);
       return;
     }
     try {
       const result = await readDispatchOffers(useSession.getState().user?.id ?? null, { join });
-      if (!current()) return;
+      if (!read.adopt()) return;
       // Half the round trip is the best guess at when the server read its clock.
       setClockOffset(serverClockOffsetMs(result.serverTime, (result.sentAt + result.receivedAt) / 2));
       setNow(Date.now());
@@ -155,10 +157,10 @@ export default function MapHomeScreen() {
       setOffersError(null);
       traceStartup("offer_adopt", { offers: result.offers.length });
     } catch (e) {
-      if (!current()) return;
+      if (!read.latest()) return;
       setOffersError(api.apiErrorMessage(e, "Offers did not load. Check this phone's connection."));
     }
-  }, [nextOfferRead]);
+  }, [beginOfferRead]);
 
   const nextOrdersRead = useReadVersion();
   const reloadEarnings = useCallback(async () => {
@@ -357,7 +359,7 @@ export default function MapHomeScreen() {
           ? await api.acceptOffer(offer.id, offerId, { shopCashConfirmed: true, idempotencyKey: cashAcceptKey(offerId) })
           : await api.acceptOffer(offer.id, offerId);
       acted.current.add(offer.id);
-      nextOfferRead();
+      offerBarrier();
       forgetOfferRead();
       setOffers(NO_ORDERS);
       setOrder(accepted);
@@ -395,7 +397,7 @@ export default function MapHomeScreen() {
     try {
       await api.declineOffer(offer.id, offerId);
       acted.current.add(offer.id);
-      nextOfferRead();
+      offerBarrier();
       forgetOfferRead();
       setOffers((current) => current?.filter((order) => order.id !== offer.id) ?? current);
       setLastOutcome("Declined. GRIDGO is offering it to the next rider.");

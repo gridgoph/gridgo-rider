@@ -12,6 +12,7 @@ import { useTripArrivals } from "@/store/tripArrivals";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
+import { invalidate } from "@/lib/live";
 
 let mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
@@ -249,6 +250,25 @@ describe("the map home", () => {
       expect(api.listDispatchOffers).toHaveBeenCalledTimes(1);
       // On screen: the tap is settled.
       await waitFor(() => expect(useOfferOpening.getState().status).toBeNull());
+    });
+
+    it("shows an offer already fetched while a newer read is still on its way", async () => {
+      setRiderOnline(rider.id, true);
+      const answers: ((value: unknown) => void)[] = [];
+      api.listDispatchOffers.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+      await renderMap(<MapScreen />);
+      await waitFor(() => expect(answers).toHaveLength(1));
+      // A live refresh starts a second read before the first has answered.
+      await act(async () => {
+        invalidate("dispatch");
+        await jest.advanceTimersByTimeAsync(200);
+      });
+      await waitFor(() => expect(answers).toHaveLength(2));
+      await act(async () => answers[0]({ offers: [offered], serverTime: SERVER_NOW }));
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+      // The newer answer still wins once it lands.
+      await act(async () => answers[1]({ offers: [], serverTime: SERVER_NOW }));
+      await waitFor(() => expect(screen.queryByTestId("offer-sheet")).toBeNull());
     });
 
     it("says kindly that an offer which has gone is no longer available", async () => {
