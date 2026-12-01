@@ -21,7 +21,7 @@ import { useSession } from "@/store/session";
 
 jest.mock("@/hooks/useAppFonts", () => ({ useAppFonts: () => true }));
 jest.mock("@/hooks/useClerkSessionBridge", () => ({ useClerkSessionBridge: () => true }));
-jest.mock("@/hooks/usePushNotifications", () => ({ usePushNotifications: jest.fn() }));
+jest.mock("@/hooks/usePushNotifications", () => ({ usePushNotifications: jest.fn(), offerAlertAtLaunch: () => null }));
 jest.mock("@/hooks/useAlertStream", () => ({ useAlertStream: jest.fn() }));
 jest.mock("@/hooks/useSupportChatUnread", () => ({ useSupportChatUnread: jest.fn() }));
 jest.mock("@/hooks/useTripTracking", () => ({ useTripTracking: jest.fn() }));
