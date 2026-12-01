@@ -59,6 +59,8 @@ import { useTripLocation } from "@/store/tripLocation";
 
 /** Fallback offer read while online and idle, under the live invalidations. */
 const OFFER_POLL_MS = 15_000;
+/** Longest the panel says an alert's offer is opening: the API request bound and a little more. */
+const OPENING_LIMIT_MS = 25_000;
 /** Countdown redraw; under a second so the bar drains smoothly enough. */
 const COUNTDOWN_TICK_MS = 500;
 
@@ -236,6 +238,15 @@ export default function MapHomeScreen() {
     if (!isOpeningOffer(openingStatus)) return;
     if ((showOffer && offer?.id === openingId) || inTrip || !approval.canWork) useOfferOpening.getState().clear();
   }, [openingStatus, openingId, inTrip, approval.canWork, showOffer, offer?.id]);
+  // Never "opening" forever: past the API's own request bound, the tap has
+  // nothing more to say and the panel goes back to its usual line.
+  useEffect(() => {
+    if (!isOpeningOffer(openingStatus)) return;
+    const handle = setTimeout(() => {
+      if (isOpeningOffer(useOfferOpening.getState().status)) useOfferOpening.getState().clear();
+    }, OPENING_LIMIT_MS);
+    return () => clearTimeout(handle);
+  }, [openingStatus, openingId]);
   const outcome =
     lastOutcome ??
     (openingStatus === "gone" && approval.canWork

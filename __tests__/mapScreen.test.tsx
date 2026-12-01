@@ -293,6 +293,19 @@ describe("the map home", () => {
       expect(screen.getByText(/Check this phone's connection/)).toBeTruthy();
     });
 
+    it("never says it is opening forever", async () => {
+      setRiderOnline(rider.id, true);
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      useOfferOpening.getState().begin("ord_offer");
+      await renderMap(<MapScreen />);
+      expect(await screen.findByText("Opening your job offer…")).toBeTruthy();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(26_000);
+      });
+      expect(screen.queryByText("Opening your job offer…")).toBeNull();
+      expect(screen.getByText(/Waiting for an offer/)).toBeTruthy();
+    });
+
     it("does not hold a not-yet-approved rider on an opening offer", async () => {
       useSession.setState({ user: { ...rider, verificationStatus: "pending" } } as never);
       useOfferOpening.getState().begin("ord_offer");
