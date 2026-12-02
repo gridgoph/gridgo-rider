@@ -4,6 +4,8 @@ import { Platform } from "react-native";
 
 import * as api from "@/lib/api";
 import type { RiderDocumentKind } from "@/lib/riderOnboarding";
+import { RIDER_UPLOAD_LIMITS, uploadSizeIssue, type RiderUploadPurpose, type UploadSizeIssue } from "@/lib/upload/policy";
+import { uploadAssetSize } from "@/lib/upload/size";
 import { canPickOnWeb, pickFileOnWeb } from "@/lib/webFilePick";
 
 /**
@@ -27,10 +29,6 @@ export const RIDER_PAYOUT_QR_PURPOSE = "rider_payout_qr";
 /** What can be picked: a document slot, or the payout QR. */
 export type PickSlot = RiderDocumentKind | "payout_qr";
 
-/** The API's limit for each purpose. */
-export const RIDER_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024;
-export const RIDER_PAYOUT_QR_MAX_BYTES = 5 * 1024 * 1024;
-
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /** OR/CR and the resume may be a PDF; the photos and the QR may not. */
@@ -42,24 +40,18 @@ export function acceptedTypes(kind: PickSlot): string[] {
   return acceptsPdf(kind) ? [...IMAGE_TYPES, "application/pdf"] : IMAGE_TYPES;
 }
 
-export function purposeFor(kind: PickSlot): string {
+export function purposeFor(kind: PickSlot): RiderUploadPurpose {
   return kind === "payout_qr" ? RIDER_PAYOUT_QR_PURPOSE : RIDER_DOCUMENT_PURPOSE;
 }
 
-function maxBytes(kind: PickSlot): number {
-  return kind === "payout_qr" ? RIDER_PAYOUT_QR_MAX_BYTES : RIDER_DOCUMENT_MAX_BYTES;
-}
-
-export type PickedDocument = {
-  uri: string;
-  name: string;
+export type PickedDocument = api.UploadAsset & {
   mimeType: string;
   size: number | null;
 };
 
 export type DocumentPick =
-  | { ok: true; file: PickedDocument }
-  | { ok: false; reason: "cancelled" | "permission_denied" | "unavailable" | "unsupported" | "too_large" };
+  | { ok: true; file: PickedDocument; issue?: UploadSizeIssue }
+  | { ok: false; reason: "cancelled" | "permission_denied" | "unavailable" | "unsupported" };
 
 function normalisedType(mimeType: string | null | undefined, name: string): string {
   const type = (mimeType || "").toLowerCase();
@@ -74,11 +66,9 @@ function normalisedType(mimeType: string | null | undefined, name: string): stri
 
 function checked(file: PickedDocument, kind: PickSlot): DocumentPick {
   if (!acceptedTypes(kind).includes(file.mimeType)) return { ok: false, reason: "unsupported" };
-  // A photo is made smaller on the phone before it goes (`lib/upload`), so
-  // only a PDF is held to the limit as picked.
-  const photo = file.mimeType.startsWith("image/") && Platform.OS !== "web";
-  if (!photo && file.size != null && file.size > maxBytes(kind)) return { ok: false, reason: "too_large" };
-  return { ok: true, file };
+  const size = uploadAssetSize(file);
+  const issue = uploadSizeIssue(size, RIDER_UPLOAD_LIMITS[purposeFor(kind)]);
+  return { ok: true, file: { ...file, size }, issue };
 }
 
 function fromImagePicker(result: ImagePicker.ImagePickerResult, kind: PickSlot): DocumentPick {
@@ -131,6 +121,7 @@ export async function pickRiderDocument(
           name: picked.name,
           mimeType: normalisedType(picked.mimeType, picked.name),
           size: picked.size,
+          file: picked.file,
         },
         kind,
       );
@@ -178,10 +169,6 @@ export function documentPickFailure(
       return acceptsPdf(kind)
         ? "GRIDGO takes a PDF or a JPEG, PNG or WebP photo. Choose another file."
         : "GRIDGO takes a JPEG, PNG or WebP photo. Choose another one.";
-    case "too_large":
-      return kind === "payout_qr"
-        ? "That file is larger than the 5 MB GRIDGO accepts. Take a screenshot of the QR instead."
-        : "That file is larger than the 20 MB GRIDGO accepts. Take a new photo instead.";
     default:
       return "The camera or your files would not open. Try again.";
   }
@@ -215,8 +202,6 @@ export function documentUploadMessage(error: unknown): string {
         return "Check the license expiry date and the motorcycle description, then add it again.";
       case "approval_state_conflict":
         return "Your application is with Operations now, so this document cannot change.";
-      case "file_too_large":
-        return "That file is larger than GRIDGO accepts. Take a new photo instead.";
       case "heic_not_supported":
       case "file_type_mismatch":
       case "content_type_not_allowed":

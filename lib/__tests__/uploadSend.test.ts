@@ -4,6 +4,15 @@ import { newUploadKey, startUpload } from "@/lib/upload/send";
 
 jest.mock("@/lib/api", () => ({ ...jest.requireActual("@/lib/api"), uploadFile: jest.fn() }));
 
+const mockFileInfo = jest.fn();
+jest.mock("expo-file-system", () => ({
+  File: class {
+    get size() { return mockFileInfo().size; }
+    get exists() { return mockFileInfo().exists; }
+    info() { return mockFileInfo(); }
+  },
+}));
+
 const mockRender = jest.fn();
 const mockResize = jest.fn();
 const mockSave = jest.fn();
@@ -21,7 +30,7 @@ jest.mock("expo-image-manipulator", () => ({
 }));
 
 const uploadFile = jest.mocked(api.uploadFile);
-const pdf = { uri: "file:///licence.pdf", name: "licence.pdf", mimeType: "application/pdf" };
+const pdf = { uri: "file:///licence.pdf", name: "licence.pdf", mimeType: "application/pdf", size: 100 };
 
 function answers(...results: ({ fileId: string } | Error)[]) {
   for (const result of results) {
@@ -34,6 +43,7 @@ function answers(...results: ({ fileId: string } | Error)[]) {
 
 beforeEach(() => {
   uploadFile.mockReset();
+  mockFileInfo.mockReset().mockReturnValue({ exists: true, size: 500_000 });
   mockRender.mockReset();
   mockResize.mockReset();
   mockSave.mockReset();
@@ -51,6 +61,7 @@ it("sends with an idempotency key and both clocks", async () => {
     idempotencyKey: handle.key,
     stallMs: 30_000,
     totalMs: 90_000,
+    checkingMs: 135_000,
   });
 });
 
@@ -113,4 +124,47 @@ it("makes keys from a secure random source only, never Math.random", () => {
   expect(b).not.toBe(a);
   expect(random).not.toHaveBeenCalled();
   random.mockRestore();
+});
+
+it("refuses a prepared payout image if the JPEG still exceeds the purpose limit", async () => {
+  answers({ fileId: "wrong" });
+  mockSave.mockResolvedValueOnce({ uri: "file:///cache/oversize.jpg", width: 2048, height: 1536 });
+  mockFileInfo.mockReturnValueOnce({ exists: true, size: 5 * 1024 * 1024 + 1 });
+  const handle = startUpload({ uri: "file:///cache/qr.png", name: "qr.png", mimeType: "image/png", size: 4_000_000 }, "rider_payout_qr");
+  await expect(handle.done).rejects.toMatchObject({ status: 413, body: { error: "file_too_large", maxBytes: 5 * 1024 * 1024 } });
+  expect(uploadFile).not.toHaveBeenCalled();
+});
+
+it("honors Retry-After and uses the same key when an earlier send is pending", async () => {
+  jest.useFakeTimers();
+  try {
+    const pending = Object.assign(new api.ApiError(409, { error: "upload_in_progress" }), { retryAfterMs: 3000 });
+    answers(pending, { fileId: "replayed" });
+    const handle = startUpload({ ...pdf, size: 100 }, "rider_verification_document");
+    const replayed = expect(handle.done).resolves.toEqual({ fileId: "replayed" });
+    await jest.advanceTimersByTimeAsync(2999);
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await replayed;
+    expect(uploadFile.mock.calls[1][3]?.idempotencyKey).toBe(handle.key);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("cancels a pending-key wait without resending", async () => {
+  jest.useFakeTimers();
+  try {
+    const pending = Object.assign(new api.ApiError(409, { error: "upload_in_progress" }), { retryAfterMs: 3000 });
+    answers(pending);
+    const handle = startUpload(pdf, "rider_verification_document");
+    const stopped = expect(handle.done).rejects.toMatchObject({ body: { error: "upload_cancelled" } });
+    await jest.advanceTimersByTimeAsync(1000);
+    handle.cancel();
+    await stopped;
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });

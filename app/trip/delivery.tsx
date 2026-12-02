@@ -31,11 +31,12 @@ import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
 import { useOrderCash } from "@/hooks/useOrderCash";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
+import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import { receiptDeliveryHold, receiptStage } from "@/lib/acknowledgementReceipt";
 import * as api from "@/lib/api";
-import { DELIVERY_TARGETS, PACKAGE_PHOTO_TARGETS, RECEIPT_SIGNATURE_TARGETS, uploadEvidence } from "@/lib/attachments";
+import { DELIVERY_TARGETS, PACKAGE_PHOTO_TARGETS, RECEIPT_SIGNATURE_TARGETS } from "@/lib/attachments";
 import {
   handoffReminderBlockReason,
   handoffReminderFields,
@@ -149,7 +150,9 @@ export default function DeliveryProofScreen() {
   const [signed, setSigned] = useState(false);
   const [inked, setInked] = useState(false);
   const [drawing, setDrawing] = useState(false);
+  const signatureAttempt = useTripSignatureUpload(id, "delivery", RECEIPT_SIGNATURE_TARGETS);
   const [signatureUpload, setSignatureUpload] = useState<EvidenceUpload>(UPLOAD_IDLE);
+  const signatureUploadRef = useRef<EvidenceUpload>(UPLOAD_IDLE);
   const [signatureFileId, setSignatureFileId] = useState<string | null>(null);
   // Cash at the door: the rider's tick, and one key per collection or delivery body.
   const [cashReceived, setCashReceived] = useState(false);
@@ -283,6 +286,8 @@ export default function DeliveryProofScreen() {
     setDeliveryKey(null);
   }
 
+  useEffect(() => { signatureUploadRef.current = UPLOAD_IDLE; }, [id]);
+
   // The card follows the door photo: by then the package is in the client's
   // hands, which is when the lines are said.
   const reminderCard = Boolean(order && !toOffice && evidence.evidence);
@@ -306,27 +311,28 @@ export default function DeliveryProofScreen() {
   const digitalReceipt = receiptCard && receipt.stage === "at_door" && receipt.load.status === "ready";
   const receiptArNumber = receipt.load.status === "ready" ? receipt.load.receipt.arNumber : null;
 
+  function reportSignatureUpload(phase: EvidenceUpload) {
+    signatureUploadRef.current = phase;
+    setSignatureUpload(phase);
+  }
+
   function signatureChanged(nextInked: boolean) {
+    signatureAttempt.reset();
     setInked(nextInked);
     // New ink is a new signature; a file stored for the old one no longer stands.
     setSignatureFileId(null);
-    setSignatureUpload(UPLOAD_IDLE);
+    reportSignatureUpload(UPLOAD_IDLE);
     setSubmitError(null);
   }
 
   /** The PNG on the server and attached to this assignment, or the one already there. */
   async function storeReceiptSignature(orderIdToAttach: string): Promise<string> {
     if (signatureFileId) return signatureFileId;
-    const uri = await padRef.current?.toPngFile();
-    if (!uri) throw new Error("signature_pad_not_ready");
-    const file = await receiptSignatureEvidence(uri);
-    const handle = uploadEvidence({
-      orderId: orderIdToAttach,
-      evidence: file,
-      targets: RECEIPT_SIGNATURE_TARGETS,
-      onPhase: setSignatureUpload,
-    });
-    const stored = await handle.result;
+    const stored = await signatureAttempt.save(orderIdToAttach, async () => {
+      const uri = await padRef.current?.toPngFile();
+      if (!uri) throw new Error("signature_pad_not_ready");
+      return receiptSignatureEvidence(uri);
+    }, reportSignatureUpload);
     const fileId = stored.acknowledgement_signature;
     if (!fileId) throw new Error("signature_not_stored");
     setSignatureFileId(fileId);
@@ -437,7 +443,11 @@ export default function DeliveryProofScreen() {
         return;
       }
       if (isPackagePhotoRefusal(api.apiErrorCode(e))) packagePhoto.clear();
-      if (signatureFileRefused(api.apiErrorCode(e))) setSignatureFileId(null);
+      if (signatureFileRefused(api.apiErrorCode(e))) {
+        signatureAttempt.reset();
+        setSignatureFileId(null);
+      }
+      if (signatureUploadRef.current.phase === "failed") return;
       setSubmitError(
         api.tripRefusal(
           e,
@@ -535,6 +545,7 @@ export default function DeliveryProofScreen() {
         onTakePhoto={() => void evidence.takePhoto()}
         onRetry={evidence.retry}
         onClear={evidence.clear}
+        onStop={evidence.stop}
         onSignature={evidence.attachSignature}
         failureAction={
           uploadRefusal.actionLabel && uploadRefusal.onAction
@@ -685,7 +696,7 @@ export default function DeliveryProofScreen() {
                       onUndo={() => {
                         padRef.current?.undo();
                         setSignatureFileId(null);
-                        setSignatureUpload(UPLOAD_IDLE);
+                        reportSignatureUpload(UPLOAD_IDLE);
                       }}
                       disabled={busy}
                     />
@@ -790,12 +801,17 @@ export default function DeliveryProofScreen() {
 
       <BlockingOverlay
         visible={busy || escalating}
+        onStopUpload={signatureUpload.phase === "sending" || signatureUpload.phase === "processing" ? signatureAttempt.stop : undefined}
         label={
           escalating
             ? "Alerting Operations…"
-            : toOffice
-              ? "Recording the drop-off…"
-              : "Recording the delivery…"
+            : signatureUpload.phase === "sending"
+              ? "Sending signature…"
+              : signatureUpload.phase === "processing"
+                ? "Checking file…"
+                : toOffice
+                  ? "Recording the drop-off…"
+                  : "Recording the delivery…"
         }
       />
     </Screen>

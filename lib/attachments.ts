@@ -1,11 +1,5 @@
-import {
-  createUploadTask,
-  FileSystemUploadType,
-} from "expo-file-system/legacy";
-
-import { getApiBase, getFile, reportUpdateRequired, resolveBearer } from "@/lib/api";
+import { ApiError, apiErrorCode, attachEvidenceFile, getFile } from "@/lib/api";
 import type { CaptureStep } from "@/lib/proofPhoto";
-import { appHeaders } from "@/lib/appIdentity";
 import { riderRefusal } from "@/lib/riderRefusals";
 import {
   UNREADABLE_CAPTURE_MESSAGE,
@@ -13,27 +7,10 @@ import {
   type ProofEvidence,
 } from "@/lib/proofEvidence";
 
-/**
- * Proof files, against the GRIDGO storage contract (`gridgo-api`
- * `docs/STORAGE_API.md`).
- *
- * Storing evidence is two server steps, and the rider is told about both:
- *
- * 1. `POST /files` streams the bytes. Exactly one binary `file` part and one
- *    text `purpose` part — any other field is rejected outright, so the order
- *    id does not travel with the upload. A `201` carrying `file.fileId` is the
- *    first honest success: MinIO has the object and the record says `ready`.
- * 2. `POST /files/:fileId/attach` binds that file to the order. Until this
- *    confirms (or a read verifies a lost reply), the file is not proven.
- *
- * Progress reaching 100% is not success — the contract says so explicitly, and
- * this module keeps "sending" and "saving" as separate states for that reason.
- *
- * The bytes leave the phone through the native file uploader, streamed from a
- * `file://` cache copy — never read into JavaScript, never sent as a camera
- * `content://` grant. That grant cannot be opened by XHR, which then reported
- * a dropped connection even while GET /orders still worked.
- */
+import { uploadFailure, uploadSizeError } from "@/lib/upload/failure";
+import { RIDER_UPLOAD_LIMITS, uploadSizeIssue } from "@/lib/upload/policy";
+import { startUpload } from "@/lib/upload/send";
+import { uploadAssetSize } from "@/lib/upload/size";
 
 /**
  * The purposes a rider may upload under.
@@ -92,7 +69,6 @@ export const PACKING_PHOTO_TARGETS: readonly EvidenceTarget[] = [
   { purpose: "packing_photo" },
 ];
 
-/** What the client-agreed package photo is stored as. Never the delivery proof. */
 /**
  * The receiving person's signature on the digital acknowledgement receipt at
  * the door (gridgo-api `docs/RIDER_MAP_HOME_API.md`): a PNG, bound by the
@@ -102,29 +78,10 @@ export const RECEIPT_SIGNATURE_TARGETS: readonly EvidenceTarget[] = [
   { purpose: "acknowledgement_signature" },
 ];
 
+/** The optional package photo taken with the client’s agreement. */
 export const PACKAGE_PHOTO_TARGETS: readonly EvidenceTarget[] = [
   { purpose: "delivery_package_photo" },
 ];
-
-/** Contract limit for `delivery_photo` — the smaller of the two, so it governs. */
-export const MAX_EVIDENCE_BYTES = 20 * 1024 * 1024;
-
-export type StoredFile = {
-  fileId: string;
-  purpose: string;
-  originalFilename: string;
-  detectedContentType: string;
-  size: number;
-  state: string;
-};
-
-/** The server cannot store files at all right now — not a per-file failure. */
-export class StorageUnavailableError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "StorageUnavailableError";
-  }
-}
 
 /** File ids the server accepted, keyed by the purpose they were stored under. */
 export type StoredEvidence = Partial<Record<EvidencePurpose, string>>;
@@ -132,6 +89,7 @@ export type StoredEvidence = Partial<Record<EvidencePurpose, string>>;
 /** In-memory progress only. An uploaded file is not yet confirmed evidence. */
 export type EvidenceCheckpoint = {
   scopeKey: string;
+  keys?: StoredEvidence;
   uploaded: StoredEvidence;
   attached: StoredEvidence;
 };
@@ -153,8 +111,6 @@ type UploadArgs = {
   inspectionId?: string | null;
   resume?: EvidenceCheckpoint;
 };
-
-type ApiFailure = { error?: string; message?: string; maxMiB?: number };
 
 /**
  * Turn a documented error code into something a rider can act on.
@@ -252,21 +208,9 @@ export function isOptionalFulfilmentProofFailure(code: string | undefined): bool
   return code === "invalid_milestone_code" || code === "milestone_not_found";
 }
 
-function parseFailure(text: string): ApiFailure {
-  try {
-    return JSON.parse(text) as ApiFailure;
-  } catch {
-    return {};
-  }
-}
-
-type CancellableUpload = { cancelAsync: () => Promise<void> };
-
 /**
- * Stream one capture to the server and bind it to the job.
- *
- * Resolves only once the attach call confirms the file is on the order. Any
- * other outcome rejects, and `onPhase` has already told the rider why.
+ * Stream one capture to the server and bind it to the job. Retrying reuses the
+ * original per-purpose key or resumes at attach if the file ID is known.
  */
 export function uploadEvidence({
   orderId,
@@ -278,32 +222,31 @@ export function uploadEvidence({
   inspectionId = null,
   resume,
 }: UploadArgs): UploadHandle {
-  let inFlight: CancellableUpload | null = null;
-  let cancelled = false;
-  let settled = false;
+  const controller = new AbortController();
+  let cancelTransfer: (() => void) | undefined;
   // Every input that gives a file meaning must still match before reusing it.
   const scopeKey = JSON.stringify([orderId, actorId, step, inspectionId, evidence, targets]);
   const prior = actorId && step && resume?.scopeKey === scopeKey ? resume : undefined;
+  const keys = { ...prior?.keys };
   const checkpoint: EvidenceCheckpoint = {
     scopeKey,
+    keys,
     uploaded: { ...prior?.uploaded },
     attached: { ...prior?.attached },
   };
 
   function checkCancelled() {
-    if (!cancelled) return;
-    settled = true;
+    if (!controller.signal.aborted) return;
     onPhase({ phase: "idle" });
     throw new Error("cancelled");
   }
 
   async function confirmAttachment(fileId: string, target: EvidenceTarget): Promise<boolean> {
+    // Rider metadata omits milestone and inspection fields, so it can't
+    // confirm those bindings after a lost response.
+    if (target.milestoneCode || inspectionId) return false;
     try {
       const file = await getFile(fileId);
-      checkCancelled();
-      // Rider metadata deliberately omits milestone and inspection fields.
-      // Such a read cannot prove that scope; use a fresh file for that purpose.
-      if (target.milestoneCode || inspectionId) return false;
       return file.fileId === fileId && file.ownerId === actorId && file.state === "ready" &&
         file.purpose === target.purpose &&
         file.references?.some((ref) => ref.type === "order" && ref.id === orderId) === true;
@@ -312,212 +255,108 @@ export function uploadEvidence({
     }
   }
 
-  function fail(message: string, retryable: boolean, error: Error & { code?: string }): never {
-    settled = true;
-    onPhase({ phase: "failed", message, retryable, code: error.code });
+  function fail(message: string, retryable: boolean, error: unknown, code?: string): never {
+    onPhase({ phase: "failed", message, retryable, code });
     throw error;
   }
 
-  /**
-   * Progress across the whole set, not the current transfer.
-   *
-   * Two purposes means the same bytes go up twice, and a bar that reached 100%
-   * and restarted would read as the upload having failed. One bar over the
-   * total is the truth the rider needs: how much longer to stand there.
-   */
-  function reportSending(doneUploads: number, loaded: number, total: number | null) {
-    const per = total ?? evidence.sizeBytes;
-    onPhase({
-      phase: "sending",
-      sentBytes: per == null ? loaded : doneUploads * per + loaded,
-      totalBytes: per == null ? null : per * targets.length,
-    });
-  }
-
-  function rejectUpload(
-    error: Error & { code?: string; status?: number },
-  ): never {
-    if (cancelled) {
-      settled = true;
-      onPhase({ phase: "idle" });
-      throw error;
-    }
-    if (error.code === "minio_unavailable" || error.code === "storage_initializing") {
-      settled = true;
-      onPhase({ phase: "failed", message: error.message, retryable: true });
-      throw new StorageUnavailableError(error.message);
-    }
-    fail(error.message, isRetryable(error.code, error.status ?? 0), error);
-  }
-
   const result = (async (): Promise<StoredEvidence> => {
-    if (evidence.sizeBytes != null && evidence.sizeBytes > MAX_EVIDENCE_BYTES) {
-      fail(
-        "That photo is larger than the 20 MB the server accepts. Retake it with the in-app camera.",
-        false,
-        new Error("file_too_large"),
-      );
-    }
-
     if (!evidence.uri.startsWith("file:")) {
       fail(UNREADABLE_CAPTURE_MESSAGE, true, new Error("unreadable_capture"));
     }
+    const asset = {
+      uri: evidence.uri,
+      name: evidence.fileName,
+      mimeType: evidence.mimeType,
+      size: evidence.sizeBytes,
+    };
+    const size = uploadAssetSize(asset);
+    const limit = Math.min(...targets.map(({ purpose }) => RIDER_UPLOAD_LIMITS[purpose]));
+    const issue = uploadSizeIssue(size, limit);
+    if (issue) {
+      // Check every target before sending any bytes, including delivery's pair.
+      const error = uploadSizeError(issue);
+      const failure = uploadFailure(error, size, limit)!;
+      fail(failure.message, failure.retryable, error, failure.code);
+    }
 
-    const token = await resolveBearer();
-    checkCancelled();
-    const base = getApiBase();
     const stored = checkpoint.attached;
-
-    reportSending(0, 0, evidence.sizeBytes);
-
+    const bytes = size!;
+    const totalBytes = bytes * targets.length;
     for (const [index, target] of targets.entries()) {
       checkCancelled();
-      if (stored[target.purpose]) continue;
+      const { purpose, milestoneCode } = target;
+      if (stored[purpose]) continue;
 
-      // A conflict may need one replacement, never a repeat of other purposes.
+      // A conflict may need one replacement of the unconfirmed file.
       let replaceConflictedFile = true;
-      while (!stored[target.purpose]) {
-        let fileId = checkpoint.uploaded[target.purpose];
+      while (!stored[purpose]) {
+        let fileId = checkpoint.uploaded[purpose];
         if (!fileId) {
-          reportSending(index, 0, evidence.sizeBytes);
-
-          const task = createUploadTask(
-            `${base}/files`,
-            evidence.uri,
-            {
-              httpMethod: "POST",
-              uploadType: FileSystemUploadType.MULTIPART,
-              fieldName: "file",
-              mimeType: evidence.mimeType || "application/octet-stream",
-              parameters: { purpose: target.purpose },
-              headers: {
-                Accept: "application/json",
-                ...appHeaders(),
-                ...(token ? { Authorization: `Bearer ${token}`, "X-GRIDGO-Role": "rider" } : {}),
-              },
-            },
-            (progress) => {
-              reportSending(
-                index,
-                progress.totalBytesSent,
-                progress.totalBytesExpectedToSend > 0 ? progress.totalBytesExpectedToSend : null,
-              );
-            },
-          );
-          inFlight = task;
-
-          let uploadResult: { status: number; body: string } | null | undefined;
+          const reportProgress = (fraction: number | null) => {
+            if (controller.signal.aborted) return;
+            if (fraction === 1) {
+              onPhase({ phase: "processing" });
+            } else {
+              onPhase({
+                phase: "sending",
+                sentBytes: (index + (fraction ?? 0)) * bytes,
+                totalBytes: fraction == null ? null : totalBytes,
+              });
+            }
+          };
+          reportProgress(0);
+          const upload = startUpload({ ...asset, size: bytes }, purpose, reportProgress, {
+            idempotencyKey: keys[purpose],
+          });
+          keys[purpose] = upload.key;
+          cancelTransfer = upload.cancel;
           try {
-            uploadResult = await task.uploadAsync();
+            fileId = (await upload.done).fileId;
           } catch (error) {
-            rejectUpload(
-              error instanceof Error
-                ? Object.assign(error, {
-                    message:
-                      "No connection while sending. Move to a spot with signal and send again.",
-                  })
-                : new Error(
-                    "No connection while sending. Move to a spot with signal and send again.",
-                  ),
-            );
+            checkCancelled();
+            const failure = uploadFailure(error, bytes, RIDER_UPLOAD_LIMITS[purpose]);
+            if (failure) fail(failure.message, failure.retryable, error, failure.code);
+            const code = apiErrorCode(error) ?? undefined;
+            const status = error instanceof ApiError ? error.status : 0;
+            if (code === "idempotency_file_unavailable") delete keys[purpose];
+            fail(storageErrorMessage(code, status), isRetryable(code, status), error, code);
           } finally {
-            inFlight = null;
+            cancelTransfer = undefined;
           }
-
-          if (cancelled || uploadResult == null) {
-            settled = true;
-            onPhase({ phase: "idle" });
-            throw new Error("cancelled");
-          }
-
-          const failure = parseFailure(uploadResult.body);
-          if (uploadResult.status !== 201) {
-            reportUpdateRequired(uploadResult.status, failure);
-            const error = new Error(storageErrorMessage(failure.error, uploadResult.status));
-            Object.assign(error, { code: failure.error, status: uploadResult.status });
-            rejectUpload(error);
-          }
-
-          const uploaded = (failure as { file?: StoredFile }).file;
-          if (!uploaded?.fileId) {
-            fail(
-              "The server accepted the file but did not identify it. Send it again.",
-              true,
-              new Error("file_metadata_invalid"),
-            );
-          }
-          fileId = uploaded.fileId;
-          checkpoint.uploaded[target.purpose] = fileId;
+          checkCancelled();
+          checkpoint.uploaded[purpose] = fileId;
         }
 
-        // Uploaded, but nothing points at it yet.
         onPhase({ phase: "processing" });
-
-        const attachResponse = await fetch(`${base}/files/${fileId}/attach`, {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            ...appHeaders(),
-            ...(token ? { Authorization: `Bearer ${token}`, "X-GRIDGO-Role": "rider" } : {}),
-          },
-          body: JSON.stringify(
-            target.milestoneCode
-              ? { orderId, milestoneCode: target.milestoneCode }
-              : { orderId },
-          ),
-        }).catch(() => null);
-        checkCancelled();
-
-        const attachText = attachResponse ? await attachResponse.text().catch(() => null) : null;
-        checkCancelled();
-        if (!attachResponse || attachText == null) {
-          fail(
-            "The photo reached the server but could not be linked to this job. Send it again.",
-            true,
-            new Error("attach_network"),
-          );
-        }
-
-        if (!attachResponse.ok) {
-          const attachFailure = parseFailure(attachText);
-          reportUpdateRequired(attachResponse.status, attachFailure);
-          if (attachResponse.status === 409 && attachFailure.error === "file_already_attached" && replaceConflictedFile) {
+        try {
+          await attachEvidenceFile(fileId, { orderId, milestoneCode }, controller.signal);
+        } catch (error) {
+          checkCancelled();
+          if (!(error instanceof ApiError)) {
+            fail("The file reached the server. Try again to link it to this job.", true, error);
+          }
+          const code = apiErrorCode(error) ?? undefined;
+          if (error.status === 409 && code === "file_already_attached" && replaceConflictedFile) {
             const confirmed = await confirmAttachment(fileId, target);
             checkCancelled();
             if (confirmed) {
-              stored[target.purpose] = fileId;
+              stored[purpose] = fileId;
               break;
             }
-            delete checkpoint.uploaded[target.purpose];
+            delete checkpoint.uploaded[purpose];
+            delete keys[purpose];
             replaceConflictedFile = false;
             continue;
           }
-          if (
-            target.purpose === "fulfilment_proof" &&
-            stored.delivery_photo &&
-            isOptionalFulfilmentProofFailure(attachFailure.error)
-          ) {
-            break;
-          }
-          fail(
-            storageErrorMessage(attachFailure.error, attachResponse.status),
-            isRetryable(attachFailure.error, attachResponse.status),
-            Object.assign(new Error(attachFailure.error ?? "attach_failed"), {
-              code: attachFailure.error,
-            }),
-          );
+          if (purpose === "fulfilment_proof" && stored.delivery_photo && isOptionalFulfilmentProofFailure(code)) break;
+          fail(storageErrorMessage(code, error.status), isRetryable(code, error.status), error, code);
         }
-
-        stored[target.purpose] = fileId;
+        checkCancelled();
+        stored[purpose] = fileId;
       }
     }
 
-    settled = true;
-    inFlight = null;
-    // The first target is the id the step is filed against: the delivery photo
-    // for a delivery or a pickup escalation, the signature for a handoff, the
-    // packed photo for packing.
     onPhase({ phase: "stored", fileId: stored[targets[0]!.purpose] ?? "" });
     return stored;
   })();
@@ -526,9 +365,8 @@ export function uploadEvidence({
     result,
     checkpoint,
     cancel: () => {
-      if (settled) return;
-      cancelled = true;
-      void inFlight?.cancelAsync();
+      controller.abort();
+      cancelTransfer?.();
     },
   };
 }

@@ -69,7 +69,7 @@ function TimelineStep({ state, title, detail }: { state: "done" | "current" | "t
   );
 }
 
-function ReuploadCard({ asked, replaced, thumbFileId, onRetake, upload, onRetry, children }: {
+function ReuploadCard({ asked, replaced, thumbFileId, onRetake, upload, onRetry, onStop, children }: {
   asked: AskedDocument;
   replaced: boolean;
   /** The new file once replaced, else the one Operations sent back. */
@@ -78,6 +78,7 @@ function ReuploadCard({ asked, replaced, thumbFileId, onRetake, upload, onRetry,
   /** The new photo on its way, or one that failed. */
   upload?: SlotUpload;
   onRetry: () => void;
+  onStop: () => void;
   children?: ReactNode;
 }) {
   const title = DOCUMENT_TITLES[asked.kind];
@@ -105,16 +106,22 @@ function ReuploadCard({ asked, replaced, thumbFileId, onRetake, upload, onRetry,
           <Text className="text-body text-text-primary">{`"${asked.reason}"`}</Text>
         </View>
       )}
-      {replaced || upload ? null : (
+      {upload ? <UploadLine upload={upload} onRetry={onRetry} /> : null}
+      {replaced ? null : (
         <Pressable
-          onPress={onRetake}
+          onPress={going ? onStop : onRetake}
           accessibilityRole="button"
-          className="min-h-12 items-center justify-center rounded-field bg-accent px-4"
+          className={upload
+            ? "min-h-11 items-center justify-center rounded-field border border-outline bg-surface px-3"
+            : "min-h-12 items-center justify-center rounded-field bg-accent px-4"}
         >
-          <Text className="text-body-lg font-bold text-accent-on">{/photo$/i.test(title) ? `Retake ${title}` : `Retake ${title} photo`}</Text>
+          {upload ? (
+            <Text className="text-button text-text-primary">{going ? "Stop upload" : "Replace file"}</Text>
+          ) : (
+            <Text className="text-body-lg font-bold text-accent-on">{/photo$/i.test(title) ? `Retake ${title}` : `Retake ${title} photo`}</Text>
+          )}
         </Pressable>
       )}
-      {upload ? <UploadLine upload={upload} onRetry={going ? undefined : onRetry} /> : null}
       {children}
     </View>
   );
@@ -254,6 +261,7 @@ export default function ApplicationStatus() {
                   }
                   upload={upload.uploads[item.kind]}
                   onRetry={() => upload.retry(item.kind)}
+                  onStop={() => upload.stop(item.kind)}
                   onRetake={() => upload.open(item.kind)}
                 >
                   {upload.choosing === item.kind ? (

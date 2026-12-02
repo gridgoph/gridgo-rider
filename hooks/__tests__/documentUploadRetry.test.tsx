@@ -58,7 +58,7 @@ it("keeps the photo and its key after a failure, so Try again sends the same fil
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][3]).toEqual({ idempotencyKey: "key-picked-once" });
   expect(send.mock.calls[1][0]).toMatchObject({ uri: "file:///plate.jpg" });
-  expect(attach).toHaveBeenCalledWith("file_plate", expect.objectContaining({ riderDocumentType: "plate_photo" }));
+  expect(attach).toHaveBeenCalledWith("file_plate", expect.objectContaining({ riderDocumentType: "plate_photo" }), expect.anything());
 });
 
 it("only binds again when GRIDGO stored the file but the bind failed", async () => {
@@ -79,4 +79,49 @@ it("forgets a stored file GRIDGO says it cannot use again", async () => {
   const view = await pickPlate();
   expect(view.result.current.uploads.plate_photo?.fileId).toBeNull();
   expect(view.result.current.uploads.plate_photo?.error).toBeTruthy();
+});
+
+it("keeps the refused file inline and skips sending when selection exceeds the limit", async () => {
+  const { pickRiderDocument } = jest.requireMock("@/lib/riderDocumentUpload") as typeof import("@/lib/riderDocumentUpload");
+  const size = 42 * 1024 * 1024;
+  jest.mocked(pickRiderDocument).mockResolvedValueOnce({
+    ok: true,
+    file: { uri: "file:///large.jpg", name: "large.jpg", mimeType: "image/jpeg", size },
+    issue: { code: "file_too_large", size, maxBytes: 20 * 1024 * 1024 },
+  });
+  const view = await pickPlate();
+  expect(view.result.current.uploads.plate_photo).toMatchObject({
+    file: { name: "large.jpg" },
+    error: "This file is 42 MiB. The limit for this upload is 20 MiB.",
+    retryable: false,
+  });
+  expect(view.result.current.pickError).toBeNull();
+  await act(() => view.result.current.retry("plate_photo"));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("stops one document while another upload finishes", async () => {
+  const cancel = jest.fn();
+  send.mockImplementationOnce(() => {
+    let stopped: (error: api.ApiError) => void;
+    const done = new Promise<never>((_, reject) => { stopped = reject; });
+    cancel.mockImplementation(() => stopped(new api.ApiError(0, { error: "upload_cancelled" })));
+    return { key: "first", done, cancel };
+  });
+  sends({ fileId: "file_back" });
+  attach.mockResolvedValue(undefined);
+  const view = await renderHook(() => useDocumentUpload());
+  await act(() => view.result.current.open("plate_photo"));
+  await act(() => { void view.result.current.pick("file"); });
+  await act(() => view.result.current.open("drivers_license_back"));
+  await act(() => view.result.current.pick("file"));
+  expect(view.result.current.uploads.plate_photo?.error).toBeNull();
+  expect(view.result.current.uploads.drivers_license_back).toBeUndefined();
+  await act(() => view.result.current.stop("plate_photo"));
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(view.result.current.uploads.plate_photo).toMatchObject({
+    error: "Upload stopped. Your file is kept.",
+    file: { uri: "file:///plate.jpg" },
+    retryable: true,
+  });
 });

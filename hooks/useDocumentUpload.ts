@@ -12,6 +12,8 @@ import {
   type PickSlot,
 } from "@/lib/riderDocumentUpload";
 import { parseLicenseExpiry, type RiderDocumentKind } from "@/lib/riderOnboarding";
+import { uploadFailure, uploadSizeError } from "@/lib/upload/failure";
+import { RIDER_UPLOAD_LIMITS } from "@/lib/upload/policy";
 import { newUploadKey, startUpload } from "@/lib/upload/send";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
@@ -32,6 +34,7 @@ export type SlotUpload = {
   progress: number | null;
   preparing: boolean;
   error: string | null;
+  retryable?: boolean;
 };
 
 export type DocumentUpload = {
@@ -47,7 +50,7 @@ export type DocumentUpload = {
   cancel: () => void;
   pick: (source: "camera" | "file") => Promise<void>;
   retry: (kind: PickSlot) => void;
-  dismiss: (kind: PickSlot) => void;
+  stop: (kind: PickSlot) => void;
   /** A browser has no camera picker of its own; the file dialog is the way in. */
   cameraAvailable: boolean;
 };
@@ -72,7 +75,8 @@ export function useDocumentUpload(options: {
   const [choosing, setChoosing] = useState<PickSlot | null>(null);
   const [uploads, setUploads] = useState<Partial<Record<PickSlot, SlotUpload>>>({});
   const [pickError, setPickError] = useState<string | null>(null);
-  const cancels = useRef<Partial<Record<PickSlot, () => void>>>({});
+  const attempts = useRef<Partial<Record<PickSlot, AbortController>>>({});
+  const pickerAttempt = useRef<symbol | null>(null);
   const optionsRef = useRef(options);
   useEffect(() => {
     optionsRef.current = options;
@@ -80,7 +84,9 @@ export function useDocumentUpload(options: {
 
   // Leaving the screen stops what is still going; nothing reports to a screen that is gone.
   useEffect(() => () => {
-    for (const cancel of Object.values(cancels.current)) cancel?.();
+    pickerAttempt.current = null;
+    for (const attempt of Object.values(attempts.current)) attempt?.abort();
+    attempts.current = {};
   }, []);
 
   const patch = useCallback((kind: PickSlot, next: Partial<SlotUpload> | null) => {
@@ -113,83 +119,105 @@ export function useDocumentUpload(options: {
   }, []);
 
   const send = useCallback(async (kind: PickSlot, upload: SlotUpload) => {
+    const attempt = new AbortController();
+    attempts.current[kind]?.abort();
+    attempts.current[kind] = attempt;
+    const isCurrent = () => attempts.current[kind] === attempt;
+    const purpose = purposeFor(kind);
     let fileId = upload.fileId;
     try {
       if (!fileId) {
         const started = startUpload(
-          { uri: upload.file.uri, name: upload.file.name, mimeType: upload.file.mimeType, size: upload.file.size },
-          purposeFor(kind),
-          (progress) => patch(kind, { progress, preparing: false }),
+          upload.file,
+          purpose,
+          (progress) => {
+            if (isCurrent() && !attempt.signal.aborted) patch(kind, { progress, preparing: false });
+          },
           { idempotencyKey: upload.key },
         );
-        cancels.current[kind] = started.cancel;
-        patch(kind, { preparing: false });
-        fileId = (await started.done).fileId;
-        patch(kind, { fileId, progress: 1 });
+        attempt.signal.addEventListener("abort", started.cancel, { once: true });
+        try {
+          fileId = (await started.done).fileId;
+        } finally {
+          attempt.signal.removeEventListener("abort", started.cancel);
+        }
+        if (!isCurrent()) return;
+        patch(kind, { fileId, progress: 1, preparing: false });
       }
+      if (!isCurrent()) return;
+      if (attempt.signal.aborted) throw new api.ApiError(0, { error: "upload_cancelled" });
       if (kind === "payout_qr") {
         optionsRef.current.onPayoutStored?.(fileId, upload.file);
         patch(kind, null);
         return;
       }
-      await api.attachRiderDocument(fileId, attachBody(target(kind)));
+      await api.attachRiderDocument(fileId, attachBody(target(kind)), attempt.signal);
+      if (!isCurrent()) return;
       useRiderApply.getState().setPreview(kind, {
         uri: upload.file.uri,
         pdf: upload.file.mimeType === "application/pdf",
       });
       const userId = useSession.getState().user?.id;
       if (userId) await useRiderApply.getState().load(userId);
-      patch(kind, null);
+      if (isCurrent()) patch(kind, null);
     } catch (caught) {
-      // A refused bind of a stored file: forget the file only when GRIDGO
-      // says it cannot be used again; otherwise Try again binds the same one.
-      const code = api.apiErrorCode(caught);
-      const unusable = ["file_already_attached", "file_not_ready", "file_not_found"].includes(code ?? "");
-      patch(kind, { error: documentUploadMessage(caught), fileId: unusable ? null : fileId });
+      if (!isCurrent()) return;
+      const error = attempt.signal.aborted ? new api.ApiError(0, { error: "upload_cancelled" }) : caught;
+      const failure = uploadFailure(error, upload.file.size, RIDER_UPLOAD_LIMITS[purpose]);
+      const code = api.apiErrorCode(error);
+      // Definitive file conflicts need a new upload key. A lost reply keeps
+      // the original file ID and retries the binding.
+      const unusable = ["file_already_attached", "file_not_ready", "file_not_found", "idempotency_file_unavailable"]
+        .includes(code ?? "");
+      patch(kind, {
+        error: failure?.message ?? documentUploadMessage(error),
+        retryable: failure?.retryable ?? true,
+        fileId: unusable ? null : fileId,
+        key: unusable ? newUploadKey() : upload.key,
+      });
       const userId = useSession.getState().user?.id;
       if (userId && fileId) void useRiderApply.getState().load(userId);
     } finally {
-      delete cancels.current[kind];
+      if (isCurrent()) delete attempts.current[kind];
     }
   }, [patch, target]);
 
   const pick = useCallback(async (source: "camera" | "file") => {
     const kind = choosing;
-    if (!kind) return;
+    if (!kind || pickerAttempt.current) return;
+    const token = Symbol();
+    pickerAttempt.current = token;
     setPickError(null);
     const picked = await pickRiderDocument(kind, source);
+    if (pickerAttempt.current !== token) return;
+    pickerAttempt.current = null;
     if (!picked.ok) {
       const message = documentPickFailure(picked.reason, kind);
       if (message) setPickError(message);
       return;
     }
     setChoosing(null);
-    cancels.current[kind]?.();
-    // The key is made once per picked file and kept for every retry of it.
+    const issue = picked.issue && uploadFailure(uploadSizeError(picked.issue), picked.file.size, RIDER_UPLOAD_LIMITS[purposeFor(kind)]);
     const upload: SlotUpload = {
       file: picked.file,
       key: newUploadKey(),
       fileId: null,
       progress: null,
-      preparing: true,
-      error: null,
+      preparing: !issue,
+      error: issue ? issue.message : null,
+      retryable: issue ? issue.retryable : undefined,
     };
     setUploads((current) => ({ ...current, [kind]: upload }));
-    await send(kind, upload);
+    if (!issue) await send(kind, upload);
   }, [choosing, send]);
 
   const retry = useCallback((kind: PickSlot) => {
     const upload = uploads[kind];
-    if (!upload || !upload.error) return;
+    if (!upload?.error || upload.retryable === false || attempts.current[kind]) return;
     const again = { ...upload, error: null, progress: upload.fileId ? 1 : null, preparing: !upload.fileId };
     setUploads((current) => ({ ...current, [kind]: again }));
     void send(kind, again);
   }, [uploads, send]);
-
-  const dismiss = useCallback((kind: PickSlot) => {
-    cancels.current[kind]?.();
-    patch(kind, null);
-  }, [patch]);
 
   return {
     choosing,
@@ -197,13 +225,17 @@ export function useDocumentUpload(options: {
     sending: Object.values(uploads).some(isSending),
     pickError,
     open: (kind) => {
+      pickerAttempt.current = null;
       setPickError(null);
       setChoosing(kind);
     },
-    cancel: () => setChoosing(null),
+    cancel: () => {
+      pickerAttempt.current = null;
+      setChoosing(null);
+    },
     pick,
     retry,
-    dismiss,
+    stop: (kind) => attempts.current[kind]?.abort(),
     cameraAvailable: Platform.OS !== "web",
   };
 }

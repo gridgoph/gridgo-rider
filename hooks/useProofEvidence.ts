@@ -154,6 +154,12 @@ export function useProofEvidence({ orderId, step, targets, inspectionId = null }
     if (evidence) send(evidence, true);
   }, [evidence, send]);
 
+  const stop = useCallback(() => {
+    generationRef.current += 1;
+    handleRef.current?.cancel();
+    setUpload({ phase: "failed", message: "Upload stopped. Your file is kept.", retryable: true });
+  }, []);
+
   const clear = useCallback(() => {
     ++generationRef.current;
     handleRef.current?.cancel();
@@ -175,6 +181,7 @@ export function useProofEvidence({ orderId, step, targets, inspectionId = null }
     takePhoto,
     attachSignature,
     retry,
+    stop,
     clear,
   };
 }

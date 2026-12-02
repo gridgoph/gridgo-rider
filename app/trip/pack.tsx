@@ -174,6 +174,7 @@ export default function PackedPhotoScreen() {
                 onTakePhoto={() => void evidence.takePhoto()}
                 onRetry={evidence.retry}
                 onClear={evidence.clear}
+                onStop={evidence.stop}
                 failureAction={
                   failureLabel && onFailureAction
                     ? { label: failureLabel, onPress: onFailureAction }

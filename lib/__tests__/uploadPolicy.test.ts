@@ -7,7 +7,7 @@ describe("upload stages", () => {
     expect(uploadStageLine("sending", 0.999)).toBe("Sending · 99%");
     expect(uploadStage(1)).toBe("checking");
     expect(uploadStageLine("checking", 1, { noun: "photo" })).toBe("Checking photo…");
-    expect(uploadStageLine("checking", 1, { slow: true })).toBe("Still checking… this can take a moment");
+    expect(uploadStageLine("checking", 1, { slow: true })).toBe("Still checking… Keep this screen open.");
     expect(uploadStageLine("sending", null)).toBe("Sending…");
     expect(uploadStage(0, true)).toBe("preparing");
     for (const progress of [0, 0.5, 0.99, 1, null]) {

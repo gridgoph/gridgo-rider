@@ -1,12 +1,13 @@
 import { Image } from "expo-image";
 import { Bike, CircleX, FileText, FilePlus, QrCode, RotateCw } from "lucide-react-native";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { ArtworkPreview } from "@/components/ArtworkPreview";
 import { UploadBar, useSlowCheck } from "@/components/upload/UploadBar";
 import type { SlotUpload } from "@/hooks/useDocumentUpload";
 import { useThemeColors } from "@/hooks/useTheme";
+import { announceUploadOnIOS, useUploadAnnouncement } from "@/hooks/useUploadAnnouncement";
 import { getDownloadUrl } from "@/lib/api";
 import type { PreviewLink } from "@/lib/orderArtwork";
 import { uploadStage, uploadStageLine } from "@/lib/upload/policy";
@@ -58,6 +59,7 @@ type Props = {
   upload?: SlotUpload | null;
   /** Send the failed file again: same file, same key. */
   onRetry?: () => void;
+  onStop?: () => void;
   /** Pressing a thumbnail retakes that side (the licence). */
   onThumb?: (index: number) => void;
   thumbLabels?: string[];
@@ -106,16 +108,19 @@ export function UploadLine({ upload, onRetry }: { upload: SlotUpload; onRetry?: 
   const stage = uploadStage(upload.progress, upload.preparing);
   const slow = useSlowCheck(!upload.error && stage === "checking");
   const noun = upload.file.mimeType === "application/pdf" ? "file" : "photo";
+  const phaseLabel = uploadStageLine(stage, null);
+  useUploadAnnouncement(upload.error || phaseLabel);
   if (upload.error) {
     return (
       <View className="gap-2">
+        <Text className="text-caption text-text-secondary" numberOfLines={1}>{upload.file.name}</Text>
         <View className="flex-row items-start gap-2">
           <CircleX size={16} color={colors.error} strokeWidth={2.25} style={{ marginTop: 2 }} />
           <Text className="min-w-0 flex-1 text-body text-error" accessibilityRole="alert">
             {`Not sent. ${upload.error}`}
           </Text>
         </View>
-        {onRetry ? (
+        {onRetry && upload.retryable !== false ? (
           <Pressable
             onPress={onRetry}
             accessibilityRole="button"
@@ -131,8 +136,11 @@ export function UploadLine({ upload, onRetry }: { upload: SlotUpload; onRetry?: 
   }
   return (
     <View className="gap-1.5">
-      <Text className="text-caption font-medium text-text-secondary" accessibilityLiveRegion="polite">
-        {uploadStageLine(stage, upload.progress, { slow, noun })}
+      <Text className="text-caption font-medium text-text-secondary">
+        <Text accessibilityLiveRegion="polite">
+          {stage === "sending" && upload.progress != null ? "Sending" : uploadStageLine(stage, null, { slow })}
+        </Text>
+        {stage === "sending" && upload.progress != null ? uploadStageLine(stage, upload.progress).slice("Sending".length) : null}
       </Text>
       <UploadBar stage={stage} progress={upload.progress} height="h-1.5" />
     </View>
@@ -156,6 +164,7 @@ export function DocumentCard({
   disabled,
   upload,
   onRetry,
+  onStop,
   onThumb,
   thumbLabels,
   children,
@@ -165,8 +174,18 @@ export function DocumentCard({
     tone === "done" ? "text-body font-bold text-success"
     : tone === "attention" ? "text-body font-bold text-warning"
     : "text-body text-text-muted";
-  const primaryAction = actionLabel === "Add";
   const going = Boolean(upload && !upload.error);
+  const stoppingAllowed = going && Boolean(onStop);
+  const replacing = Boolean(upload?.error);
+  const label = stoppingAllowed ? "Stop" : replacing ? "Replace" : actionLabel;
+  const primaryAction = label === "Add";
+  const actionDisabled = Boolean(disabled || (going && !stoppingAllowed));
+  const picked = Boolean(upload);
+  const wasPicked = useRef(false);
+  useEffect(() => {
+    if (wasPicked.current && !picked && tone === "done") announceUploadOnIOS(`${title} added`);
+    wasPicked.current = picked;
+  }, [picked, title, tone]);
 
   return (
     <View
@@ -193,16 +212,16 @@ export function DocumentCard({
         </View>
         <View className="min-w-0 flex-1">
           <Text className="text-body-lg font-bold text-text-primary">{title}</Text>
-          <Text className={statusClass}>{status}</Text>
+          <Text className={statusClass} accessibilityLiveRegion="polite">{status}</Text>
         </View>
         <Pressable
-          onPress={onAction}
-          disabled={disabled || going}
+          onPress={stoppingAllowed ? onStop : onAction}
+          disabled={actionDisabled}
           accessibilityRole="button"
-          accessibilityLabel={`${actionLabel} ${title}`}
-          accessibilityState={{ disabled: Boolean(disabled || going) }}
+          accessibilityLabel={stoppingAllowed ? `Stop ${title} upload` : `${label} ${title}`}
+          accessibilityState={{ disabled: actionDisabled }}
           className={
-            going
+            actionDisabled
               ? "min-h-11 min-w-16 items-center justify-center rounded-field border border-outline bg-surface-variant px-3"
               : primaryAction
                 ? "min-h-11 min-w-16 items-center justify-center rounded-field bg-accent px-3"
@@ -211,14 +230,14 @@ export function DocumentCard({
         >
           <Text
             className={
-              going
+              actionDisabled
                 ? "text-button text-text-muted"
                 : primaryAction
                   ? "text-button text-accent-on"
                   : "text-button text-text-primary"
             }
           >
-            {actionLabel}
+            {label}
           </Text>
         </Pressable>
       </View>
