@@ -183,15 +183,6 @@ export default function PayoutDetailsScreen() {
           </View>
         ) : null}
 
-        {saved ? (
-          <InlineNotice
-            tone="success"
-            icon="circle-check"
-            title="Payout details saved"
-            body="Your next payout goes to this QR. A payout already prepared keeps the QR it was prepared with. Operations has been told."
-          />
-        ) : null}
-
         {loaded && draft ? (
           <>
             <View className="gap-3">
@@ -305,6 +296,16 @@ export default function PayoutDetailsScreen() {
               A change applies to your next payout. A payout already prepared keeps the QR it was prepared with, and
               Operations is told when you change it.
             </Text>
+
+            {/* Beside the action, where the rider is looking when the save lands. */}
+            {saved ? (
+              <InlineNotice
+                tone="success"
+                icon="circle-check"
+                title="Payout details saved"
+                body="Your next payout goes to this QR. A payout already prepared keeps the QR it was prepared with. Operations has been told."
+              />
+            ) : null}
 
             {refusal && !refusal.field ? (
               <InlineNotice
