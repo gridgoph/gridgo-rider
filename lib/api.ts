@@ -1355,7 +1355,7 @@ export type UploadAsset = {
   name: string;
   /** Picker MIME. iOS often reports a generic type; the server decides. */
   mimeType?: string | null;
-  /** Bytes in the file, when known: the progress total where the platform gives none. */
+  /** Bytes in the file, when known: sizes the upload's total time budget. */
   size?: number | null;
 };
 
@@ -1399,23 +1399,19 @@ export function uploadFile(
   options: UploadOptions = {},
 ): UploadHandle {
   const owner = liveGeneration();
-  let xhr: XMLHttpRequest | null = null;
   let cancelled = false;
+
+  let abortCurrent: (() => void) | null = null;
 
   const transfer = (token: string, filePart: Blob) =>
     new Promise<{ status: number; data: unknown }>((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      xhr = request;
-      const form = new FormData();
-      form.append("purpose", purpose);
-      form.append("file", filePart);
-      request.open("POST", `${getApiBase()}/files`);
-      request.setRequestHeader("Accept", "application/json");
-      request.setRequestHeader("Authorization", `Bearer ${token}`);
-      request.setRequestHeader("X-GRIDGO-Role", "rider");
-      for (const [name, value] of Object.entries(appHeaders())) request.setRequestHeader(name, value);
-      if (options.idempotencyKey) request.setRequestHeader("Idempotency-Key", options.idempotencyKey);
-      // Content-Type stays unset: the platform writes the multipart boundary.
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+        "X-GRIDGO-Role": "rider",
+        ...appHeaders(),
+      };
+      if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
 
       // A slow answer and a dead line are different things. The stall clock
       // runs only while bytes are still going; GRIDGO checking the file once
@@ -1432,14 +1428,14 @@ export function uploadFile(
         if (!options.stallMs) return;
         stallTimer = setTimeout(() => {
           ended = "stalled";
-          request.abort();
+          abortCurrent?.();
         }, options.stallMs);
       };
       const totalTimer = options.totalMs
         ? setTimeout(() => {
             ended = "timeout";
             stopStall();
-            request.abort();
+            abortCurrent?.();
           }, options.totalMs)
         : null;
       const settle = () => {
@@ -1448,24 +1444,17 @@ export function uploadFile(
       };
       armStall();
 
-      if (request.upload) {
-        request.upload.onprogress = (event: ProgressEvent) => {
-          // Android streams a file part and reports its total as -1; the
-          // file's own size stands in (the multipart framing is a few hundred
-          // bytes more, so the fraction is capped at 1).
-          const total = event.lengthComputable && event.total > 0 ? event.total : asset.size ?? 0;
-          const fraction = total > 0 ? Math.min(1, event.loaded / total) : null;
-          if (fraction != null && fraction >= 1) {
-            sentAll = true;
-            stopStall();
-          } else armStall();
-          if (owner === liveGeneration()) onProgress?.(fraction);
-        };
-      }
-      request.onload = () => {
+      const sent = (loaded: number, total: number) => {
+        const fraction = total > 0 ? Math.min(1, loaded / total) : null;
+        if (fraction != null && fraction >= 1) {
+          sentAll = true;
+          stopStall();
+        } else armStall();
+        if (owner === liveGeneration()) onProgress?.(fraction);
+      };
+      const answered = (status: number, text: string) => {
         settle();
         let data: unknown = null;
-        const text = typeof request.responseText === "string" ? request.responseText : "";
         if (text) {
           try {
             data = JSON.parse(text);
@@ -1473,23 +1462,66 @@ export function uploadFile(
             data = text;
           }
         }
-        resolve({ status: request.status, data });
+        resolve({ status, data });
       };
-      request.onerror = () => {
+      const lost = () => {
         settle();
+        if (ended || cancelled) {
+          reject(new ApiError(0, {
+            error: ended === "stalled" ? "upload_stalled" : ended === "timeout" ? "upload_timeout" : "upload_cancelled",
+          }));
+          return;
+        }
         // Every byte went: the answer went missing, not the file.
         reject(new ApiError(0, { error: sentAll ? "upload_unconfirmed" : "upload_network" }));
       };
+
+      if (Platform.OS === "android") {
+        // React Native's Android XHR counts every request byte twice and so
+        // rarely reports the last one: the line would sit on "Sending…" until
+        // the answer. Expo's native uploader (the one proof photos use)
+        // streams the same file from its URI and counts it once.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { createUploadTask, FileSystemUploadType } = require("expo-file-system/legacy") as typeof import("expo-file-system/legacy");
+        const task = createUploadTask(
+          `${getApiBase()}/files`,
+          asset.uri,
+          {
+            httpMethod: "POST",
+            uploadType: FileSystemUploadType.MULTIPART,
+            fieldName: "file",
+            mimeType: asset.mimeType || "application/octet-stream",
+            parameters: { purpose },
+            headers,
+          },
+          (progress) => sent(progress.totalBytesSent, progress.totalBytesExpectedToSend),
+        );
+        abortCurrent = () => void task.cancelAsync();
+        task.uploadAsync().then(
+          (result) => (result && !ended && !cancelled ? answered(result.status, result.body) : lost()),
+          lost,
+        );
+        return;
+      }
+
+      const request = new XMLHttpRequest();
+      abortCurrent = () => request.abort();
+      const form = new FormData();
+      form.append("purpose", purpose);
+      form.append("file", filePart);
+      request.open("POST", `${getApiBase()}/files`);
+      // Content-Type stays unset: the platform writes the multipart boundary.
+      for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+      if (request.upload) {
+        request.upload.onprogress = (event: ProgressEvent) => sent(event.loaded, event.lengthComputable ? event.total : 0);
+      }
+      request.onload = () => answered(request.status, typeof request.responseText === "string" ? request.responseText : "");
+      request.onerror = lost;
       request.ontimeout = () => {
         settle();
         reject(new ApiError(0, { error: "upload_timeout" }));
       };
-      request.onabort = () => {
-        settle();
-        reject(new ApiError(0, {
-          error: ended === "stalled" ? "upload_stalled" : ended === "timeout" ? "upload_timeout" : "upload_cancelled",
-        }));
-      };
+      request.onabort = lost;
       request.send(form);
     });
 
@@ -1523,7 +1555,7 @@ export function uploadFile(
     done,
     cancel: () => {
       cancelled = true;
-      xhr?.abort();
+      abortCurrent?.();
     },
   };
 }

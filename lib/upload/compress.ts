@@ -77,8 +77,7 @@ export async function preparePhoto(asset: PreparedAsset, purpose: string): Promi
       uri: saved.uri,
       name: jpegName(asset.name),
       mimeType: "image/jpeg",
-      // The real size: Android cannot tell the bytes sent of a streamed file
-      // part from its total, so the progress line counts against this.
+      // The smaller copy's own size sets the total time budget.
       size: savedSize(saved.uri) ?? asset.size ?? null,
     };
     prepared.set(cacheKey, result);
