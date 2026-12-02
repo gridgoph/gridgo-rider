@@ -4,13 +4,12 @@ import type { AppDistribution } from "@/lib/appUpdate";
 /**
  * Google Play closed-test opt-in (gridgo-api `docs/PLAY_OPTIN_API.md`).
  *
- * An Android rider on the side-loaded APK is asked, by a card on Active or a
+ * An Android rider on the side-loaded APK is asked, by a card on Jobs or a
  * push, to confirm the Gmail they use on Play, join the tester group, tap
  * "Become a tester" on Play's own page, then install GRIDGO from Play — the
  * APK cannot count. GRIDGO decides who is asked (`show`); this module only
  * turns its answer into what the rider sees. Nothing here touches a job, an
- * offer or pay. Once the Play build reports in, the tester check-in card
- * (`lib/testerProgram.ts`) takes over.
+ * offer or pay.
  */
 
 /** The push GRIDGO sends to eligible Android installs; its tap opens the steps. */
@@ -44,7 +43,7 @@ export function optInInstall(os: string, distribution: AppDistribution, forceAnd
 }
 
 /**
- * Whether Active draws the card. GRIDGO's `show` is the rule; the phone's own
+ * Whether Jobs draws the card. GRIDGO's `show` is the rule; the phone's own
  * checks only ever take a card away (Android APK, under three closes, not
  * closed this session), never add one GRIDGO did not offer.
  */
