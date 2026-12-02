@@ -58,6 +58,7 @@ import { nativeHeaderInsetOptions } from "@/lib/nativeHeaderInsets";
 import { resolveClerkPublishableKey } from "@/lib/clerkAuth";
 import { rootStackOwner } from "@/lib/riderApproval";
 import { bounceToIsolatedDevWebHost, GRIDGO_DEV_WEB_HOST } from "@/lib/devWebHost";
+import { retireTesterProgram } from "@/lib/retireTesterProgram";
 import { traceStartup } from "@/lib/startupTrace";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import { bindApiUnauthorizedHandler, useSession } from "@/store/session";
@@ -138,6 +139,10 @@ function AppShell() {
   useEffect(() => {
     void hydrateSession();
   }, [hydrateSession]);
+
+  useEffect(() => {
+    void retireTesterProgram();
+  }, []);
 
   // Keeps the window behind the navigator on canvas, so theme changes and
   // screen transitions never flash the wrong background.

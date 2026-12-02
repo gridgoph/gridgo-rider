@@ -46,7 +46,6 @@ import { Platform } from "react-native";
 
 import { CHAT_LIST_ROUTE, isChatThreadId } from "@/lib/chatThreads";
 import { PLAY_OPTIN_PUSH_TYPE, PLAY_OPTIN_ROUTE } from "@/lib/playOptIn";
-import { TESTER_REMINDER_TYPE } from "@/lib/testerProgram";
 
 /**
  * The Android channel the server names in every message.
@@ -223,8 +222,6 @@ export function pushTargetRoute(data: PushData, threadId: string | null = null):
   if (data.type === "support_message") {
     return isChatThreadId(threadId ?? undefined) ? `/chat/${encodeURIComponent(threadId as string)}` : CHAT_LIST_ROUTE;
   }
-  // A tester's daily reminder is local and names no job; Jobs holds the check-in card.
-  if (data.type === TESTER_REMINDER_TYPE) return "/(tabs)/jobs";
   // GRIDGO's ask to become a Play tester opens the steps themselves.
   if (data.type === PLAY_OPTIN_PUSH_TYPE) return `${PLAY_OPTIN_ROUTE}?from=push`;
   // A reminder to upload documents opens them (gridgo-api#508): the Starter
