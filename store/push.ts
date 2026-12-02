@@ -170,13 +170,20 @@ async function ensureChannel(): Promise<ChannelAudibility> {
  * Without Firebase, iOS registers its native token explicitly as APNs.
  */
 async function fetchToken(): Promise<PushToken | null> {
+  const notifications = Notifications;
+  if (!notifications) return null;
   const firebase = getFirebaseMessaging();
   if (firebase) {
-    const token = await firebase.getToken();
+    const token = await firebase.getToken(async () => {
+      const { type, data } = await notifications.getDevicePushTokenAsync();
+      if (type !== "ios" || typeof data !== "string" || !data) {
+        throw new Error("This phone did not return an APNs token.");
+      }
+      return data;
+    });
     return token ? { token, provider: "fcm" } : null;
   }
-  if (!Notifications) return null;
-  const { type, data } = await Notifications.getDevicePushTokenAsync();
+  const { type, data } = await notifications.getDevicePushTokenAsync();
   return typeof data === "string" && data
     ? { token: data, provider: type === "ios" ? "apns" : "fcm" }
     : null;
@@ -259,7 +266,7 @@ export const usePush = create<PushState>((set, get) => ({
         return false;
       }
     } catch (e) {
-      set({ busy: false, error: errorText(e) });
+      set({ busy: false, error: Platform.OS === "ios" ? null : errorText(e) });
       return false;
     }
     set({ busy: false });
@@ -270,6 +277,7 @@ export const usePush = create<PushState>((set, get) => ({
   registerIfGranted: (refreshedToken) => {
     const controller = new AbortController();
     const isCurrent = () => !controller.signal.aborted;
+    let startedRegistration = false;
     registrations.add(controller);
     const run = async () => {
       if (!isCurrent()) return;
@@ -279,9 +287,12 @@ export const usePush = create<PushState>((set, get) => ({
       if (!platform) return;
       const permission = state.permission === "unknown" ? await get().syncPermission() : state.permission;
       if (!isCurrent() || permission !== "granted") return;
+      startedRegistration = true;
+      // Keep a previous iOS failure visible until the new attempt finishes.
+      if (platform === "ios") set({ busy: true });
       const signedIn = await api.sessionBearerPresent();
       if (!isCurrent()) return;
-      set({ busy: true, error: null });
+      if (platform !== "ios") set({ busy: true, error: null });
       try {
         const issued = refreshedToken ?? await fetchToken();
         if (!isCurrent()) return;
@@ -310,7 +321,9 @@ export const usePush = create<PushState>((set, get) => ({
       controller.signal.addEventListener("abort", finish, { once: true });
       const timer = setTimeout(() => {
         if (!isCurrent()) return;
-        set({ error: errorText(null) });
+        if (Platform.OS !== "ios" || startedRegistration) {
+          set({ error: errorText(null) });
+        }
         controller.abort();
       }, DEVICE_REGISTRATION_TIMEOUT_MS);
       try {
