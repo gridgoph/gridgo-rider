@@ -93,6 +93,7 @@ export default function MapHomeScreen() {
   const colors = useThemeColors();
   const user = useSession((s) => s.user);
   const userId = user?.id ?? null;
+  const standing = verificationStatusOf(user);
   const approval = useApproval();
   const online = useIsRiderOnline(userId);
   // An offer alert tapped: its sheet opens even while offline (the tap is the ask).
@@ -191,17 +192,19 @@ export default function MapHomeScreen() {
   }, [nextShopsRead]);
 
   const reloadAll = useCallback(async (join = false) => {
+    const { application, applicationOwner, load } = useRiderApply.getState();
+    const cachedStarter = applicationOwner === userId && application?.starter?.active;
     await Promise.all([
       reloadOffers(join),
       refreshTrip(userId, "refresh"),
       approval.canWork ? refreshHours() : Promise.resolve(),
       reloadEarnings(),
-      // A Starter rider's count and review state live on the rider projection.
-      userId && useSession.getState().user?.verificationStatus === "pending"
-        ? useRiderApply.getState().load(userId)
+      // Refresh the review and count, including a Starter projection left over after approval.
+      userId && (standing === "pending" || (standing === "approved" && cachedStarter))
+        ? load(userId)
         : Promise.resolve(),
     ]);
-  }, [reloadOffers, refreshTrip, userId, approval.canWork, refreshHours, reloadEarnings]);
+  }, [reloadOffers, refreshTrip, userId, standing, approval.canWork, refreshHours, reloadEarnings]);
 
   useLiveRefresh(["dispatch", "orders", "identity", "approvals", "settings"], () => reloadAll());
   useLiveRefresh(["catalog", "availability", "services"], reloadShops);
@@ -481,8 +484,7 @@ export default function MapHomeScreen() {
   const destination = trip ? tripDestination(trip) : null;
   const status = !approval.canWork ? "review" : online ? "online" : "offline";
   const application = useOwnApplication();
-  const standing = useSession((s) => verificationStatusOf(s.user));
-  const starter = starterBanner(application, inTrip);
+  const starter = standing === "pending" ? starterBanner(application, inTrip) : null;
   const held = phase === "pickup_blocked";
   const railSteps = tripRail(step, held);
   const railCurrent = TRIP_STEPS.findIndex((s) => s.key === step);
