@@ -27,11 +27,14 @@ export type AuthRedirect =
  *   one. Offers are closed, so the apply screens are home.
  * - `approved_unseen`: approved after waiting on this phone, and the "You're
  *   approved" screen has not been passed yet.
+ * - `open`: working as a Starter rider (gridgo-api#508), or refused and able to
+ *   replace documents. The map is home; the apply screens stay reachable from
+ *   its banner or notice, and nothing sends the rider to them.
  * - `unknown`: pending, and the review state is still being read.
- * - `none`: nothing to say — approved, refused, suspended, or an account from
- *   before document review.
+ * - `none`: nothing to say — approved, suspended, or an account from before
+ *   document review.
  */
-export type ApplyGate = "applying" | "approved_unseen" | "unknown" | "none";
+export type ApplyGate = "applying" | "approved_unseen" | "open" | "unknown" | "none";
 
 /** The two steps a person without a GRIDGO account yet can stand on. */
 const PUBLIC_APPLY_STEPS = new Set(["about", "vehicle"]);
@@ -243,6 +246,7 @@ export function resolveAuthRedirect(
     }
     if (apply === "unknown" && (inAuth || root === "(tabs)")) return "/";
     if (apply === "none" && root === "apply") return "/(tabs)/map";
+    if (apply === "open" && root === "apply" && segments[1] === undefined) return "/(tabs)/map";
     if (inAuth) return "/(tabs)/map";
   }
 

@@ -213,6 +213,12 @@ export function offerAlertOrderId(data: PushData): string | null {
  *   in hand (pickup checks, sign-off, delivery). The push carries no order
  *   state, so the map fetches the trip as it always does.
  */
+/** Pushes that ask the rider to add documents; they name no job. */
+export const RIDER_DOCUMENT_REMINDER_TYPES: ReadonlySet<string> = new Set([
+  "rider_starter_documents_reminder",
+  "rider_documents_reminder",
+]);
+
 export function pushTargetRoute(data: PushData, threadId: string | null = null): string {
   if (data.type === "support_message") {
     return isChatThreadId(threadId ?? undefined) ? `/chat/${encodeURIComponent(threadId as string)}` : CHAT_LIST_ROUTE;
@@ -221,6 +227,9 @@ export function pushTargetRoute(data: PushData, threadId: string | null = null):
   if (data.type === TESTER_REMINDER_TYPE) return "/(tabs)/jobs";
   // GRIDGO's ask to become a Play tester opens the steps themselves.
   if (data.type === PLAY_OPTIN_PUSH_TYPE) return `${PLAY_OPTIN_ROUTE}?from=push`;
+  // A reminder to upload documents opens them (gridgo-api#508): the Starter
+  // milestones after orders 3 and 4, and Operations' "Remind rider".
+  if (data.type && RIDER_DOCUMENT_REMINDER_TYPES.has(data.type)) return "/apply/documents";
   if (data.type === "announcement" || !data.orderId) return "/alerts";
   // An offer opens the map with its sheet up, online or not: the tap is the ask (#180).
   if (data.type && DISPATCH_OFFER_TYPES.has(data.type)) return `/(tabs)/map?offer=${encodeURIComponent(data.orderId)}`;

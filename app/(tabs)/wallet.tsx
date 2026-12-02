@@ -16,7 +16,7 @@ import { EarningsSkeleton } from "@/components/SkeletonScreens";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { cashEnabled, chipPesos } from "@/lib/cash";
 import { afterFreeWeekNote, freeDeliveriesByOrder, freeWeekCard } from "@/lib/commissionFree";
 import { earningsDayLabel, summariseEarnings } from "@/lib/riderEarnings";
@@ -47,7 +47,7 @@ export default function WalletScreen() {
   const colors = useThemeColors();
   const beginRead = useReadVersion();
   const user = useSession((s) => s.user);
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
 
   const [orders, setOrders] = useState<api.Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);

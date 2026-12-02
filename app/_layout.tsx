@@ -308,6 +308,7 @@ function RootStack() {
       <Stack.Screen name="apply/about" options={applyStepScreenOptions} />
       <Stack.Screen name="apply/vehicle" options={applyStepScreenOptions} />
       <Stack.Screen name="apply/documents" options={applyStepScreenOptions} />
+      <Stack.Screen name="apply/payout" options={applyStepScreenOptions} />
       <Stack.Screen name="apply/review" options={applyStepScreenOptions} />
       <Stack.Screen name="apply/status" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="apply/approved" options={{ headerShown: false, gestureEnabled: false }} />

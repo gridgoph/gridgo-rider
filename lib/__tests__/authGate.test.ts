@@ -260,6 +260,15 @@ describe("resolveAuthRedirect · applying riders", () => {
     expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "none")).toBeNull();
   });
 
+  it("lets a Starter or refused rider open the document screens without sending them there", () => {
+    expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "open")).toBeNull();
+    expect(resolveAuthRedirect(true, ["apply", "documents"], false, false, null, "clear", "open")).toBeNull();
+    expect(resolveAuthRedirect(true, ["apply", "payout"], false, false, null, "clear", "open")).toBeNull();
+    expect(resolveAuthRedirect(true, ["apply", "status"], false, false, null, "clear", "open")).toBeNull();
+    expect(resolveAuthRedirect(true, ["apply"], false, false, null, "clear", "open")).toBe("/(tabs)/map");
+    expect(resolveAuthRedirect(true, ["(auth)", "welcome"], false, false, null, "clear", "open")).toBe("/(tabs)/map");
+  });
+
   it("waits on the launch screen while the review state is read", () => {
     expect(resolveAuthRedirect(true, ["(tabs)", "map"], false, false, null, "clear", "unknown")).toBe("/");
     expect(resolveAuthRedirect(true, ["apply", "vehicle"], false, false, null, "clear", "unknown")).toBeNull();

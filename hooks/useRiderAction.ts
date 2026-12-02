@@ -1,10 +1,9 @@
 import { useMemo } from "react";
 
 import { riderAction, type RiderAction } from "@/lib/riderAction";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { tripPhase, type TripPhase } from "@/lib/riderOrder";
 import { useActiveTrip } from "@/store/activeTrip";
-import { useSession } from "@/store/session";
 
 export type RiderActionState = {
   /** `null` while Operations is still deciding: there is no next step to offer. */
@@ -21,15 +20,14 @@ export type RiderActionState = {
  */
 export function useRiderAction(): RiderActionState {
   const order = useActiveTrip((s) => s.order);
-  const user = useSession((s) => s.user);
+  const { canWork } = useApproval();
 
   return useMemo(() => {
     const phase = tripPhase(order);
-    const { canWork } = approvalPresentation(user);
     return {
       phase,
       orderId: order?.id ?? null,
       action: riderAction(phase, order?.id ?? null, canWork),
     };
-  }, [order, user]);
+  }, [order, canWork]);
 }
