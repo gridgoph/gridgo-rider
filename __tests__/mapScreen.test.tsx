@@ -4,8 +4,11 @@ import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import MapScreen from "@/app/(tabs)/map";
+import ApprovedScreen from "@/app/apply/approved";
 import type { Order } from "@/lib/api";
+import type { RiderApplication } from "@/lib/riderOnboarding";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useRiderApply } from "@/store/riderApply";
 import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 import { useTripArrivals } from "@/store/tripArrivals";
@@ -36,6 +39,8 @@ jest.mock("@/lib/api", () => ({
   recordArrival: jest.fn(),
   getOperatingStatus: jest.fn(),
   getActiveOrder: jest.fn(),
+  getRiderApplication: jest.fn(),
+  getRiderCommissionFree: jest.fn(),
 }));
 
 jest.mock("@/components/BrowseMap", () => {
@@ -93,6 +98,26 @@ const router = (jest.requireMock("expo-router") as { router: { push: jest.Mock }
 
 const rider = { id: "user_rider", email: "rider@example.test", name: "Carlo", role: "rider" as const, verificationStatus: "approved" as const };
 const SERVER_NOW = "2026-11-18T03:00:00.000Z";
+
+const waitingStarter: RiderApplication = {
+  approvalCase: { id: "case_1", status: "pending", version: 1, submittedAt: SERVER_NOW },
+  onboardingIncomplete: false,
+  documents: [],
+  riderVerification: null,
+  documentStatus: "waiting_for_review",
+  starter: {
+    active: true,
+    startedAt: SERVER_NOW,
+    jobsUsed: 0,
+    jobsLimit: 5,
+    jobsRemaining: 5,
+    maxOrderTotalMinor: 150_000,
+    missing: [],
+  },
+  missingDocuments: [],
+  riderPayoutAccount: null,
+  capabilities: { receiveDispatchOffers: true, acceptAssignments: true, startTracking: true },
+};
 
 function order(partial: Partial<Order> & Pick<Order, "id" | "state">): Order {
   return {
@@ -172,11 +197,15 @@ beforeEach(async () => {
   mockRouteResult.route = null;
   useTripLocation.setState({ ...emptyTripLocation, sharing: false, sharingError: null });
   resetRiderOnlineForTests();
+  useRiderApply.getState().reset();
+  useRiderApply.setState({ awaitingApproval: {} });
   useTripArrivals.setState({ byOrder: {} });
   useSession.setState({ user: rider, loading: false, error: null, authSource: "clerk" } as never);
   useActiveTrip.setState({ order: null, loaded: true, loading: false, error: null, refresh: mockRefreshTrip } as never);
   api.listDispatchOffers.mockResolvedValue({ offers: [offered], serverTime: SERVER_NOW });
   api.listOrders.mockResolvedValue([]);
+  api.getRiderApplication.mockResolvedValue(null);
+  api.getRiderCommissionFree.mockResolvedValue(null);
   api.listCatalogShops.mockResolvedValue([
     {
       supplierId: "user_lovis_printshop",
@@ -364,6 +393,75 @@ describe("the map home", () => {
     await renderMap(<MapScreen />);
     await waitFor(() => expect(screen.getByText("Not taking jobs yet")).toBeTruthy());
     expect(api.listDispatchOffers).not.toHaveBeenCalled();
+  });
+
+  it("drops the Starter banner on Go online while refreshing the approved rider's application", async () => {
+    useSession.setState({ user: { ...rider, verificationStatus: "pending" } });
+    api.getRiderApplication.mockResolvedValue(waitingStarter);
+    api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+    const home = await renderMap(<MapScreen />);
+    expect(await screen.findByText("Waiting for review")).toBeTruthy();
+    expect(screen.getByText(/5 of 5 starter orders left/)).toBeTruthy();
+    expect(useRiderApply.getState().awaitingApproval[rider.id]).toBe(true);
+
+    let finishPendingRead!: (application: RiderApplication) => void;
+    api.getRiderApplication.mockReturnValueOnce(new Promise((resolve) => {
+      finishPendingRead = resolve;
+    }));
+    let pendingRead!: Promise<RiderApplication | null>;
+    await act(async () => {
+      pendingRead = useRiderApply.getState().load(rider.id);
+    });
+    await home.unmount();
+    useSession.setState({ user: rider });
+    const approved = await renderMap(<ApprovedScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Go online" }));
+    await approved.unmount();
+
+    const approvedApplication: RiderApplication = {
+      ...waitingStarter,
+      approvalCase: { ...waitingStarter.approvalCase!, status: "approved", version: 2 },
+      documentStatus: "approved",
+      starter: { ...waitingStarter.starter!, active: false, jobsRemaining: null },
+    };
+    let finishRefresh!: (application: RiderApplication) => void;
+    api.getRiderApplication.mockClear().mockReturnValue(new Promise((resolve) => {
+      finishRefresh = resolve;
+    }));
+    await renderMap(<MapScreen />);
+    expect(screen.queryByText("Waiting for review")).toBeNull();
+    expect(screen.queryByText(/5 of 5 starter orders left/)).toBeNull();
+    expect(await screen.findByText(/Waiting for an offer/)).toBeTruthy();
+    expect(api.getRiderApplication).toHaveBeenCalled();
+
+    await act(async () => finishRefresh(approvedApplication));
+    await act(async () => {
+      finishPendingRead(waitingStarter);
+      await pendingRead;
+    });
+    expect(useRiderApply.getState().application?.documentStatus).toBe("approved");
+    expect(useRiderApply.getState().awaitingApproval[rider.id]).toBeUndefined();
+    expect(screen.queryByText("Waiting for review")).toBeNull();
+  });
+
+  it("keeps the Starter review banner and shows a re-upload request on live refresh", async () => {
+    useSession.setState({ user: { ...rider, verificationStatus: "pending" } });
+    api.getRiderApplication.mockResolvedValue(waitingStarter);
+    await renderMap(<MapScreen />);
+    expect(await screen.findByText("Waiting for review")).toBeTruthy();
+    expect(screen.getByText(/5 of 5 starter orders left/)).toBeTruthy();
+
+    api.getRiderApplication.mockResolvedValue({
+      ...waitingStarter,
+      documentStatus: "reupload_requested",
+    });
+    await act(async () => {
+      invalidate("*");
+      await jest.advanceTimersByTimeAsync(100);
+    });
+    expect(await screen.findByText("Re-upload requested")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Fix documents" })).toBeTruthy();
+    expect(screen.queryByText("Waiting for review")).toBeNull();
   });
 });
 
