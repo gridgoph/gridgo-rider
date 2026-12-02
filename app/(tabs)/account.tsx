@@ -21,7 +21,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { useConfirmedSignOut } from "@/hooks/useConfirmedSignOut";
 import { useThemeColors } from "@/hooks/useTheme";
 import { clerkDisplayName } from "@/lib/clerkAuth";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { useNotifications } from "@/store/notifications";
 import { useSession } from "@/store/session";
 
@@ -42,7 +42,7 @@ export default function AccountScreen() {
   const { user: clerkUser } = useUser();
   const unread = useNotifications((s) => s.unread);
   const signOut = useConfirmedSignOut();
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
   const personName = clerkDisplayName(clerkUser) || user?.name || "Signed out";
 
   useFocusEffect(

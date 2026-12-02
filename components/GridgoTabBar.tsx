@@ -10,10 +10,9 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { TABS, type TabName } from "@/constants/tabs";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { isActiveTripState } from "@/lib/riderOrder";
 import { useActiveTrip } from "@/store/activeTrip";
-import { useSession } from "@/store/session";
 import { useThemeColors } from "@/hooks/useTheme";
 
 /**
@@ -276,7 +275,7 @@ export function tabBarHeight(platformOS: string, insetBottom: number): number {
 export function GridgoTabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const onJob = useActiveTrip((s) => Boolean(s.order && isActiveTripState(s.order.state)));
-  const canWork = useSession((s) => approvalPresentation(s.user).canWork);
+  const canWork = useApproval().canWork;
 
   // On a job the map is the whole screen: the trip panel owns the bottom and
   // nothing else should be one stray tap away (#180). Any other tab reached

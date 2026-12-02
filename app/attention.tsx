@@ -10,10 +10,9 @@ import { Screen } from "@/components/Screen";
 import { useAttention } from "@/hooks/useAttention";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
 import { fixNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { locationAudience } from "@/lib/riderOrder";
 import { useActiveTrip } from "@/store/activeTrip";
-import { useSession } from "@/store/session";
 
 /**
  * What the map's warning chip stands for, in full (#180).
@@ -23,9 +22,8 @@ import { useSession } from "@/store/session";
  * on a job — each with its own fix. Pushed from `AttentionChip`; nothing here is new state.
  */
 export default function AttentionScreen() {
-  const user = useSession((s) => s.user);
   const trip = useActiveTrip((s) => s.order);
-  const canWork = approvalPresentation(user).canWork;
+  const canWork = useApproval().canWork;
   const audience = trip ? locationAudience(trip.state) : null;
   const health = useLocationHealth({ enabled: canWork && audience != null, watcher: audience ?? "client" });
   const freshness = useTripFixFreshness(trip, canWork);

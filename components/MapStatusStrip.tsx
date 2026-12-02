@@ -10,6 +10,8 @@ import { useThemeColors } from "@/hooks/useTheme";
 type Props = {
   /** "review" until Operations approves the account. */
   status: "online" | "offline" | "review";
+  /** What "review" is called for this account: "Not accredited", "Suspended". */
+  reviewLabel?: string;
   /** The rider's own earnings today, or null until read. */
   todayMinor: number | null;
   online: boolean;
@@ -35,7 +37,8 @@ const STATUS_LABEL: Record<Props["status"], string> = {
  * visible behind them; each is a solid surface with a border, readable in
  * sunlight over any tile.
  */
-export function MapStatusStrip({ status, todayMinor, online, onToggleOnline }: Props) {
+export function MapStatusStrip({ status, reviewLabel, todayMinor, online, onToggleOnline }: Props) {
+  const label = status === "review" && reviewLabel ? reviewLabel : STATUS_LABEL[status];
   const colors = useThemeColors();
   const Icon = status === "online" ? CircleDot : status === "review" ? Clock : Circle;
   const tint = status === "online" ? colors.success : colors.textMuted;
@@ -46,7 +49,7 @@ export function MapStatusStrip({ status, todayMinor, online, onToggleOnline }: P
         onPress={onToggleOnline}
         disabled={!onToggleOnline}
         accessibilityRole={onToggleOnline ? "switch" : "text"}
-        accessibilityLabel={onToggleOnline ? "Online" : `Status: ${STATUS_LABEL[status]}`}
+        accessibilityLabel={onToggleOnline ? "Online" : `Status: ${label}`}
         accessibilityState={onToggleOnline ? { checked: online } : undefined}
         // react-native-web reads only aria-* for state (see OnlineSwitch).
         aria-checked={onToggleOnline ? online : undefined}
@@ -55,7 +58,7 @@ export function MapStatusStrip({ status, todayMinor, online, onToggleOnline }: P
         testID="map-status"
       >
         <Icon size={18} color={tint} strokeWidth={2.5} />
-        <Text className="text-body font-bold text-text-primary">{STATUS_LABEL[status]}</Text>
+        <Text className="text-body font-bold text-text-primary">{label}</Text>
       </Pressable>
 
       {todayMinor != null ? (

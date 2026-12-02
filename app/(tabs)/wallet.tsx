@@ -1,3 +1,4 @@
+import { QrCode } from "lucide-react-native";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -6,9 +7,13 @@ import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { ApprovalChip } from "@/components/ApprovalChip";
 import { ApprovalNotice } from "@/components/ApprovalNotice";
+import { DestinationRow } from "@/components/DestinationRow";
 import { CommissionFreeCard } from "@/components/CommissionFreeCard";
 import { EarningAmount } from "@/components/EarningAmount";
 import { EmptyState } from "@/components/EmptyState";
+import { PayoutHistory } from "@/components/PayoutHistory";
+import { PayoutsCard } from "@/components/PayoutsCard";
+import { StatusChip } from "@/components/StatusChip";
 import { WalletCard } from "@/components/WalletCard";
 import { InlineNotice } from "@/components/InlineNotice";
 import { Screen } from "@/components/Screen";
@@ -16,10 +21,12 @@ import { EarningsSkeleton } from "@/components/SkeletonScreens";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { approvalPresentation } from "@/lib/riderApproval";
+import type { RiderPayoutAccount } from "@/lib/riderOnboarding";
+import { useApproval } from "@/hooks/useApproval";
 import { cashEnabled, chipPesos } from "@/lib/cash";
 import { afterFreeWeekNote, freeDeliveriesByOrder, freeWeekCard } from "@/lib/commissionFree";
 import { earningsDayLabel, summariseEarnings } from "@/lib/riderEarnings";
+import { deliveryPayoutChip, PAYOUT_HOLD_COPY, payoutAccountLine, timeLabel } from "@/lib/riderPayouts";
 import { useSession } from "@/store/session";
 
 /**
@@ -37,17 +44,26 @@ import { useSession } from "@/store/session";
  * delivery the server marked free shows its fee and GRIDGO's share of it,
  * which is zero. Switched off, none of it shows, past free deliveries included.
  *
- * The demo backend has no payouts endpoint, so every earnings figure is derived
- * from the rider's own delivered orders. The footnote says exactly that rather
- * than implying a settled statement. Each figure is the rider's share of the
- * fee (`riderPayoutMinor`); the gross the client paid is secondary, under it.
+ * Daily payouts (gridgo-api#509, `docs/RIDER_PAYOUTS_API.md`) lead when the
+ * API reports them: To be paid, On hold and Paid from the wallet read, the way
+ * to Payout details, and the payout history from `GET /me/rider-payouts`. Each
+ * delivery row then says where its earning stands. While cash is off, the cash
+ * wallet steps aside unless it holds money or history — a ₱0.00 balance beside
+ * "To be paid" only asks which one is the rider's pay.
+ *
+ * Earnings are still derived from the rider's own delivered orders. Each
+ * figure is the rider's share of the fee (`riderPayoutMinor`); the gross the
+ * client paid is secondary, under it.
  */
+/** Payouts read per page; a rider is paid at most once a day. */
+const PAYOUT_PAGE = 20;
+
 export default function WalletScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const beginRead = useReadVersion();
   const user = useSession((s) => s.user);
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
 
   const [orders, setOrders] = useState<api.Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +72,13 @@ export default function WalletScreen() {
   const [walletError, setWalletError] = useState<string | null>(null);
   const [cashOn, setCashOn] = useState(false);
   const [normalShareBps, setNormalShareBps] = useState<number | null>(null);
+  // Undefined until read; null when the rider has not added a payout QR.
+  const [payoutAccount, setPayoutAccount] = useState<RiderPayoutAccount | null | undefined>(undefined);
+  const [payoutPage, setPayoutPage] = useState<api.RiderPayoutPage | null>(null);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const beginWalletRead = useReadVersion();
+  const beginMoreRead = useReadVersion();
   const canWork = approval.canWork;
 
   // Approved riders only: the route answers 403 to anyone else, and an
@@ -64,8 +86,25 @@ export default function WalletScreen() {
   const reloadWallet = useCallback(async () => {
     const isCurrent = beginWalletRead();
     if (!canWork) return;
-    const [settings, next] = await Promise.allSettled([api.getSettings(), api.getRiderWallet()]);
+    const [settings, next, account, page] = await Promise.allSettled([
+      api.getSettings(),
+      api.getRiderWallet(),
+      api.getRiderPayoutAccount(),
+      api.listRiderPayouts({ limit: PAYOUT_PAGE }),
+    ]);
     if (!isCurrent()) return;
+    // A new first page replaces any older pages a Show more had added.
+    beginMoreRead();
+    setLoadingMore(false);
+    if (account.status === "fulfilled") setPayoutAccount(account.value.payoutAccount);
+    if (page.status === "fulfilled") {
+      setPayoutPage(page.value);
+      setPayoutError(null);
+    } else {
+      setPayoutError(
+        api.apiErrorMessage(page.reason, "Your payouts did not load. Check the phone's connection and pull down to try again."),
+      );
+    }
     if (settings.status === "fulfilled") {
       setCashOn(cashEnabled(settings.value));
       setNormalShareBps(settings.value.riderCommissionBps ?? null);
@@ -78,7 +117,30 @@ export default function WalletScreen() {
         api.apiErrorMessage(next.reason, "Your wallet did not load. Check the phone's connection and pull down to try again."),
       );
     }
-  }, [beginWalletRead, canWork]);
+  }, [beginWalletRead, beginMoreRead, canWork]);
+
+  const loadMorePayouts = useCallback(async () => {
+    const offset = payoutPage?.nextOffset;
+    if (offset == null || loadingMore) return;
+    const isCurrent = beginMoreRead();
+    setLoadingMore(true);
+    try {
+      const next = await api.listRiderPayouts({ limit: PAYOUT_PAGE, offset });
+      if (!isCurrent()) return;
+      setPayoutPage((current) => ({
+        payouts: [
+          ...(current?.payouts ?? []),
+          ...next.payouts.filter((row) => !current?.payouts.some((held) => held.id === row.id)),
+        ],
+        nextOffset: next.nextOffset,
+      }));
+    } catch (e) {
+      if (!isCurrent()) return;
+      setPayoutError(api.apiErrorMessage(e, "Older payouts did not load. Try again."));
+    } finally {
+      if (isCurrent()) setLoadingMore(false);
+    }
+  }, [beginMoreRead, loadingMore, payoutPage?.nextOffset]);
 
   const reload = useCallback(async () => {
     const isCurrent = beginRead();
@@ -136,6 +198,27 @@ export default function WalletScreen() {
     [freeOn, wallet?.deliveries],
   );
   const freeNote = approval.canWork ? afterFreeWeekNote(wallet?.wallet.commissionFree, normalShareBps) : null;
+  const payoutSummary = approval.canWork ? (wallet?.wallet.payouts ?? null) : null;
+  const payoutByOrder = useMemo(() => {
+    const map = new Map<string, api.DeliveryPayoutStatus>();
+    for (const row of wallet?.deliveries ?? []) {
+      if (row.payoutStatus && !row.redeliveryId) map.set(row.orderId, row.payoutStatus);
+    }
+    return map;
+  }, [wallet?.deliveries]);
+  const orderTitles = useMemo(
+    () => new Map((orders ?? []).map((order) => [order.id, order.title] as const)),
+    [orders],
+  );
+  // With cash off, an empty cash wallet is noise beside the payouts: show it only when it holds something.
+  const cashWalletShown =
+    cashOn ||
+    !payoutSummary ||
+    !wallet ||
+    wallet.wallet.balanceMinor !== 0 ||
+    wallet.wallet.reservedMinor !== 0 ||
+    wallet.activity.length > 0 ||
+    wallet.incidents.length > 0;
 
   return (
     <Screen edges={["top"]}>
@@ -152,7 +235,13 @@ export default function WalletScreen() {
       >
         <ScreenHeader
           title="Wallet"
-          subtitle={cashOn ? "Your cash wallet, and what you earned." : "Your balance, and what you earned."}
+          subtitle={
+            cashOn
+              ? "Your cash wallet, and what you earned."
+              : payoutSummary
+                ? "What you earned, and when GRIDGO pays you."
+                : "Your balance, and what you earned."
+          }
           status={<ApprovalChip />}
         />
 
@@ -160,7 +249,15 @@ export default function WalletScreen() {
 
         {freeCard ? <CommissionFreeCard card={freeCard} /> : null}
 
-        {approval.canWork ? (
+        {payoutSummary ? (
+          <PayoutsCard
+            summary={payoutSummary}
+            account={payoutAccount}
+            onPayoutDetails={() => router.push("/wallet/payout")}
+          />
+        ) : null}
+
+        {approval.canWork && cashWalletShown ? (
           <WalletCard
             wallet={wallet}
             error={walletError}
@@ -170,6 +267,18 @@ export default function WalletScreen() {
               router.push({ pathname: "/wallet/topup", params: amountMinor ? { amount: String(amountMinor) } : {} })
             }
           />
+        ) : null}
+
+        {approval.canWork ? (
+          <View className="gg-card-flush">
+            <DestinationRow
+              icon={QrCode}
+              label="Payout details"
+              detail={payoutAccount === undefined ? "The QR GRIDGO pays your deliveries to" : payoutAccountLine(payoutAccount)}
+              onPress={() => router.push("/wallet/payout")}
+              last
+            />
+          </View>
         ) : null}
 
         {orders !== null && approval.canWork ? (
@@ -212,6 +321,8 @@ export default function WalletScreen() {
                 <View className="gg-card-flush">
                   {summary.entries.map((entry, index) => {
                     const free = freeRows.get(entry.orderId);
+                    const payoutStatus = payoutByOrder.get(entry.orderId);
+                    const payoutTag = deliveryPayoutChip(payoutStatus);
                     return (
                       <View
                         key={entry.orderId}
@@ -227,7 +338,7 @@ export default function WalletScreen() {
                             : entry.detail
                               ? `, ${entry.detail}`
                               : ""
-                        }`}
+                        }${payoutTag ? `, ${payoutTag.label}` : ""}`}
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text className="text-body-lg text-text-primary" numberOfLines={1}>
@@ -241,6 +352,14 @@ export default function WalletScreen() {
                               ? `${earningsDayLabel(entry.at)} · Delivery fee ${chipPesos(free.deliveryFeeMinor)}`
                               : earningsDayLabel(entry.at)}
                           </Text>
+                          {payoutTag ? (
+                            <View className="flex-row pt-1">
+                              <StatusChip tone={payoutTag.tone} icon={payoutTag.icon === "info" ? "clock" : payoutTag.icon} label={payoutTag.label} />
+                            </View>
+                          ) : null}
+                          {payoutStatus === "on_hold" ? (
+                            <Text className="pt-1 text-caption text-text-secondary">{PAYOUT_HOLD_COPY}</Text>
+                          ) : null}
                         </View>
                         <View className="items-end gap-0.5">
                           <EarningAmount minor={entry.feeMinor} size="h3" />
@@ -259,12 +378,28 @@ export default function WalletScreen() {
                   })}
                 </View>
                 <Text className="text-caption text-text-muted">
-                  {`${api.formatPhp(summary.allTimeMinor)} across ${summary.entries.length} ${summary.entries.length === 1 ? "delivery" : "deliveries"} on this account${summary.split ? ", after GRIDGO's share of each delivery fee" : ""}. Operations settles the payout.`}
+                  {`${api.formatPhp(summary.allTimeMinor)} across ${summary.entries.length} ${summary.entries.length === 1 ? "delivery" : "deliveries"} on this account${summary.split ? ", after GRIDGO's share of each delivery fee" : ""}. ${
+                    payoutSummary
+                      ? `GRIDGO pays what is to be paid to your payout QR once a day, after ${timeLabel(payoutSummary.nextCutoffAt) || "the payout time"}.`
+                      : "Operations settles the payout."
+                  }`}
                 </Text>
               </View>
             ) : null}
 
             {freeNote ? <Text className="text-body text-text-secondary">{freeNote}</Text> : null}
+
+            {payoutSummary ? (
+              <PayoutHistory
+                payouts={payoutPage?.payouts ?? null}
+                error={payoutError}
+                hasMore={payoutPage?.nextOffset != null}
+                loadingMore={loadingMore}
+                onMore={() => void loadMorePayouts()}
+                onRetry={() => void reloadWallet()}
+                titles={orderTitles}
+              />
+            ) : null}
 
             {!summary.entries.length && !error ? (
               <EmptyState

@@ -1,12 +1,15 @@
 import { Image } from "expo-image";
-import { Bike, FileText, FilePlus } from "lucide-react-native";
+import { Bike, CircleX, FileText, FilePlus, QrCode, RotateCw } from "lucide-react-native";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 
 import { ArtworkPreview } from "@/components/ArtworkPreview";
+import { UploadBar, useSlowCheck } from "@/components/upload/UploadBar";
+import type { SlotUpload } from "@/hooks/useDocumentUpload";
 import { useThemeColors } from "@/hooks/useTheme";
 import { getDownloadUrl } from "@/lib/api";
 import type { PreviewLink } from "@/lib/orderArtwork";
+import { uploadStage, uploadStageLine } from "@/lib/upload/policy";
 
 /**
  * What a thumbnail shows: the file picked on this phone, else the stored file
@@ -47,11 +50,14 @@ type Props = {
   /** One or two thumbnails (the licence has a front and a back). */
   thumbs: Thumb[];
   /** Shown before anything is added, in place of thumbnails. */
-  icon?: "file" | "bike";
+  icon?: "file" | "bike" | "qr";
   actionLabel: string;
   onAction: () => void;
-  busy?: boolean;
   disabled?: boolean;
+  /** A file on its way to GRIDGO for this card, or one that failed. */
+  upload?: SlotUpload | null;
+  /** Send the failed file again: same file, same key. */
+  onRetry?: () => void;
   /** Pressing a thumbnail retakes that side (the licence). */
   onThumb?: (index: number) => void;
   thumbLabels?: string[];
@@ -61,7 +67,7 @@ type Props = {
 
 function ThumbTile({ thumb, icon, label, onPress }: {
   thumb: Thumb;
-  icon?: "file" | "bike";
+  icon?: "file" | "bike" | "qr";
   label?: string;
   onPress?: () => void;
 }) {
@@ -76,6 +82,8 @@ function ThumbTile({ thumb, icon, label, onPress }: {
     body = <FileText size={20} color={colors.textSecondary} />;
   } else if (!thumb && icon === "bike") {
     body = <Bike size={22} color={colors.textSecondary} />;
+  } else if (!thumb && icon === "qr") {
+    body = <QrCode size={22} color={colors.textSecondary} />;
   } else if (!thumb && icon === "file") {
     body = <FilePlus size={20} color={colors.textSecondary} />;
   }
@@ -88,9 +96,54 @@ function ThumbTile({ thumb, icon, label, onPress }: {
 }
 
 /**
- * One document on Your documents: thumbnail, name, where it stands, and one
- * button — black "Add" until it is there, outlined "Retake" after. A card
- * still to do has a dashed edge, so the gap reads at a glance in grayscale.
+ * Where a file on its way stands: "Sending · 42%", then "Checking photo…"
+ * with a travelling band once every byte is out, then the card's own
+ * "Added" from the server. A failure says why and offers Try again with the
+ * same file. The bar is monochrome: yellow stays for the step's one button.
+ */
+export function UploadLine({ upload, onRetry }: { upload: SlotUpload; onRetry?: () => void }) {
+  const colors = useThemeColors();
+  const stage = uploadStage(upload.progress, upload.preparing);
+  const slow = useSlowCheck(!upload.error && stage === "checking");
+  const noun = upload.file.mimeType === "application/pdf" ? "file" : "photo";
+  if (upload.error) {
+    return (
+      <View className="gap-2">
+        <View className="flex-row items-start gap-2">
+          <CircleX size={16} color={colors.error} strokeWidth={2.25} style={{ marginTop: 2 }} />
+          <Text className="min-w-0 flex-1 text-body text-error" accessibilityRole="alert">
+            {`Not sent. ${upload.error}`}
+          </Text>
+        </View>
+        {onRetry ? (
+          <Pressable
+            onPress={onRetry}
+            accessibilityRole="button"
+            accessibilityLabel={`Try sending the same ${noun} again`}
+            className="min-h-11 flex-row items-center justify-center gap-2 rounded-field border border-outline bg-surface px-3"
+          >
+            <RotateCw size={16} color={colors.textPrimary} strokeWidth={2.25} />
+            <Text className="text-button text-text-primary">Try again</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <View className="gap-1.5">
+      <Text className="text-caption font-medium text-text-secondary" accessibilityLiveRegion="polite">
+        {uploadStageLine(stage, upload.progress, { slow, noun })}
+      </Text>
+      <UploadBar stage={stage} progress={upload.progress} height="h-1.5" />
+    </View>
+  );
+}
+
+/**
+ * One document: thumbnail, name, where it stands, and one button — black
+ * "Add" until it is there, outlined "Retake" after. A card still to do has a
+ * dashed edge, so the gap reads at a glance in grayscale. While a file is on
+ * its way the card shows the picked photo at once and the upload line under it.
  */
 export function DocumentCard({
   title,
@@ -100,19 +153,20 @@ export function DocumentCard({
   icon,
   actionLabel,
   onAction,
-  busy,
   disabled,
+  upload,
+  onRetry,
   onThumb,
   thumbLabels,
   children,
 }: Props) {
-  const colors = useThemeColors();
   const empty = thumbs.every((thumb) => !thumb);
   const statusClass =
     tone === "done" ? "text-body font-bold text-success"
     : tone === "attention" ? "text-body font-bold text-warning"
     : "text-body text-text-muted";
   const primaryAction = actionLabel === "Add";
+  const going = Boolean(upload && !upload.error);
 
   return (
     <View
@@ -132,7 +186,7 @@ export function DocumentCard({
                 key={index}
                 thumb={thumb}
                 label={thumbLabels?.[index]}
-                onPress={onThumb ? () => onThumb(index) : undefined}
+                onPress={onThumb && !going ? () => onThumb(index) : undefined}
               />
             ))
           )}
@@ -143,25 +197,32 @@ export function DocumentCard({
         </View>
         <Pressable
           onPress={onAction}
-          disabled={disabled || busy}
+          disabled={disabled || going}
           accessibilityRole="button"
           accessibilityLabel={`${actionLabel} ${title}`}
-          accessibilityState={{ disabled: Boolean(disabled || busy) }}
+          accessibilityState={{ disabled: Boolean(disabled || going) }}
           className={
-            primaryAction
-              ? "min-h-11 min-w-16 items-center justify-center rounded-field bg-accent px-3"
-              : "min-h-11 min-w-16 items-center justify-center rounded-field border border-outline bg-surface px-3"
+            going
+              ? "min-h-11 min-w-16 items-center justify-center rounded-field border border-outline bg-surface-variant px-3"
+              : primaryAction
+                ? "min-h-11 min-w-16 items-center justify-center rounded-field bg-accent px-3"
+                : "min-h-11 min-w-16 items-center justify-center rounded-field border border-outline bg-surface px-3"
           }
         >
-          {busy ? (
-            <ActivityIndicator color={primaryAction ? colors.accentOn : colors.textPrimary} />
-          ) : (
-            <Text className={primaryAction ? "text-button text-accent-on" : "text-button text-text-primary"}>
-              {actionLabel}
-            </Text>
-          )}
+          <Text
+            className={
+              going
+                ? "text-button text-text-muted"
+                : primaryAction
+                  ? "text-button text-accent-on"
+                  : "text-button text-text-primary"
+            }
+          >
+            {actionLabel}
+          </Text>
         </Pressable>
       </View>
+      {upload ? <UploadLine upload={upload} onRetry={onRetry} /> : null}
       {children}
     </View>
   );

@@ -22,7 +22,7 @@ import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import { closedFromRefusal, DISPATCH_CLOSED_TITLE, dispatchClosedSentence } from "@/lib/dispatchHours";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { currentApproval, useApproval } from "@/hooks/useApproval";
 import { cashAcceptKey, isCashOrder } from "@/lib/cash";
 import { offerIdOf } from "@/lib/dispatchOffer";
 import { selectOffers } from "@/lib/riderOrder";
@@ -79,7 +79,7 @@ export default function JobsScreen() {
   const showJobInHand = hasActive && !acceptedId;
   const visibleOffers = selectedId ? offers?.filter(job => job.id === selectedId) : offers;
   const acceptErrorOnCard = Boolean(acceptError && visibleOffers?.some((job) => job.id === acceptError.id));
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
   const hours = useDispatchHours();
   const { refresh: refreshHours, adopt: adoptHours } = hours;
   const opensLine = approval.canWork ? hours.opensLine : null;
@@ -94,7 +94,7 @@ export default function JobsScreen() {
     const current = nextRead();
     // Every dispatch route answers 403 for an unapproved rider. Asking anyway
     // would turn a state the app already knows into an error it has to explain.
-    if (!approval.canWork || !approvalPresentation(useSession.getState().user).canWork) {
+    if (!approval.canWork || !currentApproval().canWork) {
       setOffers([]);
       setError(null);
       return;

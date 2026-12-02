@@ -47,6 +47,11 @@ function application(status: string | null): RiderApplication {
           requiredDocuments: [],
         }
       : null,
+    documentStatus: null,
+    starter: null,
+    missingDocuments: [],
+    riderPayoutAccount: null,
+    capabilities: null,
   };
 }
 

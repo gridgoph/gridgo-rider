@@ -26,8 +26,7 @@ import {
   topupAmounts,
   topupBlockReason,
 } from "@/lib/cash";
-import { approvalPresentation } from "@/lib/riderApproval";
-import { useSession } from "@/store/session";
+import { useApproval } from "@/hooks/useApproval";
 
 type Loaded = { settings: api.OperationalSettings | null; amounts: number[] };
 
@@ -51,7 +50,7 @@ type Loaded = { settings: api.OperationalSettings | null; amounts: number[] };
 export default function WalletTopupScreen() {
   const router = useRouter();
   const { amount } = useLocalSearchParams<{ amount?: string }>();
-  const canWork = approvalPresentation(useSession((s) => s.user)).canWork;
+  const canWork = useApproval().canWork;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [amountMinor, setAmountMinor] = useState<number | null>(() => {
