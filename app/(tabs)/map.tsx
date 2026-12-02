@@ -10,6 +10,7 @@ import { MapStatusStrip } from "@/components/MapStatusStrip";
 import { OfferOpeningPanel } from "@/components/OfferOpeningPanel";
 import { OfferSheet } from "@/components/OfferSheet";
 import { OnlinePanel } from "@/components/OnlinePanel";
+import { StarterBanner } from "@/components/StarterBanner";
 import { Screen } from "@/components/Screen";
 import { StepRail } from "@/components/StepRail";
 import { TripMap } from "@/components/TripMap";
@@ -43,7 +44,7 @@ import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { currentApproval, useApproval, useOwnApplication } from "@/hooks/useApproval";
 import { cashAcceptKey, cashStage, isCashOrder } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
 import { locationAudience, pickupLabel, stopLatLng } from "@/lib/riderOrder";
@@ -53,7 +54,10 @@ import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
 import { askConfirm } from "@/store/sheets";
+import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
+import { starterBanner, starterOffersClosedLine } from "@/lib/riderStarter";
+import { approvalBlockedLine, verificationStatusOf } from "@/lib/riderApproval";
 import { useTripArrivals } from "@/store/tripArrivals";
 import { useTripLocation } from "@/store/tripLocation";
 
@@ -89,7 +93,7 @@ export default function MapHomeScreen() {
   const colors = useThemeColors();
   const user = useSession((s) => s.user);
   const userId = user?.id ?? null;
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
   const online = useIsRiderOnline(userId);
   // An offer alert tapped: its sheet opens even while offline (the tap is the ask).
   const params = useLocalSearchParams<{ offer?: string | string[] }>();
@@ -143,7 +147,7 @@ export default function MapHomeScreen() {
   const reloadOffers = useCallback(async (join = false) => {
     const read = beginOfferRead();
     // Every dispatch route answers 403 before approval: never ask.
-    if (!approvalPresentation(useSession.getState().user).canWork) {
+    if (!currentApproval().canWork) {
       if (!read.adopt()) return;
       setOffers(NO_ORDERS);
       setOffersError(null);
@@ -192,6 +196,10 @@ export default function MapHomeScreen() {
       refreshTrip(userId, "refresh"),
       approval.canWork ? refreshHours() : Promise.resolve(),
       reloadEarnings(),
+      // A Starter rider's count and review state live on the rider projection.
+      userId && useSession.getState().user?.verificationStatus === "pending"
+        ? useRiderApply.getState().load(userId)
+        : Promise.resolve(),
     ]);
   }, [reloadOffers, refreshTrip, userId, approval.canWork, refreshHours, reloadEarnings]);
 
@@ -374,6 +382,10 @@ export default function MapHomeScreen() {
       forgetOfferRead();
       setOffers(NO_ORDERS);
       setOrder(accepted);
+      // One of a Starter rider's five orders is now used.
+      if (userId && useSession.getState().user?.verificationStatus === "pending") {
+        void useRiderApply.getState().load(userId);
+      }
       // Tell the shop the rider is on the way. A notice, never a gate.
       if (accepted.fulfillmentMode === "delivery") {
         void api
@@ -468,6 +480,9 @@ export default function MapHomeScreen() {
   const shop = trip ? tripShop(trip) : null;
   const destination = trip ? tripDestination(trip) : null;
   const status = !approval.canWork ? "review" : online ? "online" : "offline";
+  const application = useOwnApplication();
+  const standing = useSession((s) => verificationStatusOf(s.user));
+  const starter = starterBanner(application, inTrip);
   const held = phase === "pickup_blocked";
   const railSteps = tripRail(step, held);
   const railCurrent = TRIP_STEPS.findIndex((s) => s.key === step);
@@ -534,6 +549,7 @@ export default function MapHomeScreen() {
         >
           <MapStatusStrip
             status={status}
+            reviewLabel={approval.chip}
             todayMinor={approval.canWork ? todayMinor : null}
             online={online}
             onToggleOnline={approval.canWork ? () => void toggleOnline() : undefined}
@@ -632,6 +648,8 @@ export default function MapHomeScreen() {
             ) : opening ? (
               <OfferOpeningPanel failed={openingStatus === "failed"} />
             ) : (
+              <>
+              {starter && !selectedShop ? <StarterBanner banner={starter} /> : null}
               <OnlinePanel
                 online={online}
                 canWork={approval.canWork}
@@ -639,8 +657,11 @@ export default function MapHomeScreen() {
                 closedLine={approval.canWork ? hours.opensLine : null}
                 lastOutcome={outcome}
                 loadError={online ? offersError : null}
+                limitLine={starterOffersClosedLine(starter?.standing ?? null)}
+                blockedLine={approval.canWork ? null : approvalBlockedLine(standing)}
                 onToggle={() => void toggleOnline()}
               />
+              </>
             )}
           </View>
         </View>

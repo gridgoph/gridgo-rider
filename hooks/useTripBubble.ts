@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 
 import { accountHold } from "@/lib/accountHold";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { currentApproval } from "@/hooks/useApproval";
 import { setBackgroundFixListener } from "@/lib/tripLocationTask";
 import {
   backgroundRefreshDue,
@@ -41,7 +41,7 @@ export function useTripBubble(): void {
       const orderId = bubbleOrderId({
         permission: useBubblePermission.getState().permission,
         userId: user?.id ?? null,
-        canWork: Boolean(user && !accountHold(user) && approvalPresentation(user).canWork),
+        canWork: Boolean(user && !accountHold(user) && currentApproval().canWork),
         order: useActiveTrip.getState().order,
       });
       return { orderId, userId: user?.id ?? null };

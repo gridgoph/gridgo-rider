@@ -1,10 +1,12 @@
 /**
- * Rider document onboarding (issue report 3D146B7C, gridgo-rider#221).
+ * Rider document onboarding (issue reports 3D146B7C, 0ABEEDCA, 9EA457FE).
  *
  * The contract is gridgo-api `docs/RIDER_ONBOARDING_API.md`. Sign-up is four
- * steps — About you, Your motorcycle, Your documents, Review and send — and
- * then the application waits on Operations: under review, a re-upload asked
- * for one document at a time, or approved.
+ * steps — About you, Your motorcycle, Start riding, Review and start. The
+ * "Start riding" items (licence front and back, plate photo, payout QR) make
+ * the rider a Starter rider at once, with up to five prepaid orders; the
+ * "Unlock more orders" documents (OR/CR, motorcycle photo, resume) then go to
+ * Operations, whose approval lifts the limit.
  *
  * Everything here is pure so the screens and the tests read one set of rules.
  * The server stays the judge: it rechecks every document, the licence expiry
@@ -12,17 +14,33 @@
  * rider is shown and when a button may be pressed.
  */
 
-/** The five slots the API requires before an application can be sent. */
+/**
+ * Every document slot the app uploads. The licence front and back and the
+ * plate photo are the "Start riding" group; OR/CR, the motorcycle photo and
+ * the resume are "Unlock more orders" (issue reports 0ABEEDCA, 9EA457FE).
+ */
 export type RiderDocumentKind =
   | "drivers_license"
   | "drivers_license_back"
+  | "plate_photo"
   | "or_cr"
   | "motorcycle_photo"
   | "resume";
 
+/** The five slots a full review has always required (`riderVerification.requiredDocuments`). */
 export const REQUIRED_DOCUMENT_KINDS: readonly RiderDocumentKind[] = [
   "drivers_license",
   "drivers_license_back",
+  "or_cr",
+  "motorcycle_photo",
+  "resume",
+];
+
+/** Every slot, in the order the screens show them. */
+export const ALL_DOCUMENT_KINDS: readonly RiderDocumentKind[] = [
+  "drivers_license",
+  "drivers_license_back",
+  "plate_photo",
   "or_cr",
   "motorcycle_photo",
   "resume",
@@ -56,30 +74,93 @@ export type RiderVerification = {
   requiredDocuments: string[];
 };
 
+/**
+ * `documentStatus` (gridgo-api `docs/RIDER_ONBOARDING_API.md`): one word for
+ * where the rider stands, the same one Operations reads on the dashboard.
+ */
+export type DocumentStatus =
+  | "needs_documents"
+  | "starter"
+  | "waiting_for_review"
+  | "reupload_requested"
+  | "approved"
+  | "suspended"
+  | "rejected";
+
+/** What `missing` and `missingDocuments` name besides document slots. */
+export type StartRidingItem = RiderDocumentKind | "plate_number" | "payout_qr";
+
+/**
+ * Starter progress. `active` is the started, pending enrolment; whether new
+ * offers come is the identity's `capabilities.receiveDispatchOffers`.
+ */
+export type RiderStarter = {
+  startedAt: string | null;
+  active: boolean;
+  jobsUsed: number;
+  jobsLimit: number;
+  /** Null once fully approved: no limit. */
+  jobsRemaining: number | null;
+  maxOrderTotalMinor: number;
+  missing: string[];
+};
+
+export type PayoutHolder = "mine" | "family" | "other";
+
+/** The rider's private payout QR record (`riderPayoutAccount`). */
+export type RiderPayoutAccount = {
+  accountName: string;
+  holder: PayoutHolder;
+  version: number;
+  updatedAt: string;
+  qr: { fileId: string } | null;
+};
+
+export type RiderCapabilities = {
+  receiveDispatchOffers: boolean;
+  acceptAssignments: boolean;
+  startTracking: boolean;
+};
+
 export type RiderApplication = {
   approvalCase: {
     id: string;
     status: string;
     version: number;
     submittedAt: string | null;
+    rejectionReason?: string | null;
+    suspensionReason?: string | null;
   } | null;
   onboardingIncomplete: boolean;
   documents: RiderDocument[];
   riderVerification: RiderVerification | null;
+  /** Null from an API older than Starter riders. */
+  documentStatus: DocumentStatus | null;
+  starter: RiderStarter | null;
+  missingDocuments: string[];
+  riderPayoutAccount: RiderPayoutAccount | null;
+  capabilities: RiderCapabilities | null;
 };
 
 /* --------------------------------------------------------------------------
    Where the rider is
    -------------------------------------------------------------------------- */
 
+/** True once the rider has tapped Start riding and the server recorded it. */
+export function hasStarted(application: RiderApplication | null): boolean {
+  return Boolean(application?.starter?.startedAt);
+}
+
 /**
  * The onboarding screen a signed-in rider belongs on, or null when the
- * onboarding has nothing to say (approved, refused, suspended, or an account
- * from before document review, which carries no review state at all).
+ * onboarding has nothing to say (approved, refused, suspended, an account
+ * from before document review, or a Starter rider — who works from the map
+ * and reaches their documents from its banner).
  */
 export type ApplyScreen = "documents" | "under_review" | "needs_reupload";
 
 export function applyScreenFor(application: RiderApplication | null): ApplyScreen | null {
+  if (hasStarted(application) && application?.approvalCase?.status === "pending") return null;
   const status = application?.riderVerification?.status;
   if (status === "intake") return "documents";
   if (status === "under_review") return "under_review";
@@ -88,10 +169,10 @@ export function applyScreenFor(application: RiderApplication | null): ApplyScree
 }
 
 /* --------------------------------------------------------------------------
-   The four document cards
+   The two document groups
    -------------------------------------------------------------------------- */
 
-export type DocumentCardId = "license" | "or_cr" | "motorcycle" | "resume";
+export type DocumentCardId = "license" | "plate" | "payout" | "or_cr" | "motorcycle" | "resume";
 
 export type DocumentCard = {
   id: DocumentCardId;
@@ -101,18 +182,29 @@ export type DocumentCard = {
   kinds: readonly RiderDocumentKind[];
 };
 
-/** In the order the screens show them. */
-export const DOCUMENT_CARDS: readonly DocumentCard[] = [
-  {
-    id: "license",
-    title: "Driver's license",
-    shortName: "license",
-    kinds: ["drivers_license", "drivers_license_back"],
-  },
+export const LICENSE_CARD: DocumentCard = {
+  id: "license",
+  title: "Driver's license",
+  shortName: "license",
+  kinds: ["drivers_license", "drivers_license_back"],
+};
+
+export const PLATE_CARD: DocumentCard = {
+  id: "plate",
+  title: "Plate photo",
+  shortName: "plate photo",
+  kinds: ["plate_photo"],
+};
+
+/** "Unlock more orders": what Operations reviews before the limit goes. */
+export const UNLOCK_CARDS: readonly DocumentCard[] = [
   { id: "or_cr", title: "OR/CR", shortName: "OR/CR", kinds: ["or_cr"] },
   { id: "motorcycle", title: "Motorcycle photo", shortName: "motorcycle photo", kinds: ["motorcycle_photo"] },
   { id: "resume", title: "Resume", shortName: "resume", kinds: ["resume"] },
 ];
+
+/** The full-review bundle, as the released build counted it. */
+export const DOCUMENT_CARDS: readonly DocumentCard[] = [LICENSE_CARD, ...UNLOCK_CARDS];
 
 /** The current, usable document of one kind — one Operations has not sent back. */
 export function currentDocument(
@@ -126,13 +218,79 @@ export function cardComplete(card: DocumentCard, documents: readonly RiderDocume
   return card.kinds.every((kind) => currentDocument(documents, kind) !== null);
 }
 
-export function addedCount(documents: readonly RiderDocument[]): number {
-  return DOCUMENT_CARDS.filter((card) => cardComplete(card, documents)).length;
+export function addedCount(documents: readonly RiderDocument[], cards: readonly DocumentCard[] = DOCUMENT_CARDS): number {
+  return cards.filter((card) => cardComplete(card, documents)).length;
+}
+
+/** A payout QR GRIDGO holds: a ready file with an account name. */
+export function payoutReady(account: RiderPayoutAccount | null | undefined): boolean {
+  return Boolean(account?.qr?.fileId && account.accountName.trim());
+}
+
+/** The Start riding items still to add, in screen order. Plate number is on step 2. */
+/** Licence front, licence back, plate photo, payout QR: each counted on its own. */
+export const START_RIDING_TOTAL = 4;
+
+export function startRidingMissing(
+  documents: readonly RiderDocument[],
+  payout: RiderPayoutAccount | null | undefined,
+): StartRidingItem[] {
+  const missing: StartRidingItem[] = [];
+  if (!currentDocument(documents, "drivers_license")) missing.push("drivers_license");
+  if (!currentDocument(documents, "drivers_license_back")) missing.push("drivers_license_back");
+  if (!currentDocument(documents, "plate_photo")) missing.push("plate_photo");
+  if (!payoutReady(payout)) missing.push("payout_qr");
+  return missing;
+}
+
+/** The Unlock more orders documents still to add. */
+export function unlockMissing(documents: readonly RiderDocument[]): RiderDocumentKind[] {
+  return UNLOCK_CARDS.flatMap((card) => card.kinds).filter((kind) => !currentDocument(documents, kind));
+}
+
+const ITEM_NAMES: Record<StartRidingItem, string> = {
+  drivers_license: "license front",
+  drivers_license_back: "license back",
+  plate_photo: "plate photo",
+  plate_number: "plate number",
+  payout_qr: "payout QR",
+  or_cr: "OR/CR",
+  motorcycle_photo: "motorcycle photo",
+  resume: "resume",
+};
+
+/** "license back", "payout QR" — how a missing item is named in a sentence. */
+export function itemName(item: string): string {
+  return ITEM_NAMES[item as StartRidingItem] ?? "document";
+}
+
+/** "license front, plate photo and payout QR". */
+export function listItems(items: readonly string[]): string {
+  const names = items.map(itemName);
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 /**
- * The line above Next on Your documents: "3 of 4 added · add your resume to
- * continue", or null once all four are in.
+ * The line above Next on the Start riding step: "3 of 4 added · add your
+ * payout QR to continue", or null once the group is complete.
+ */
+export function startRidingFooterNote(
+  documents: readonly RiderDocument[],
+  payout: RiderPayoutAccount | null | undefined,
+): string | null {
+  const missing = startRidingMissing(documents, payout);
+  if (!missing.length) return null;
+  const total = START_RIDING_TOTAL;
+  const added = total - missing.length;
+  const first = missing[0]!;
+  const name = first === "drivers_license" || first === "drivers_license_back" ? "license photos" : itemName(first);
+  return `${added} of ${total} added · add your ${name} to continue`;
+}
+
+/**
+ * The line above Next on the released four-card step: "3 of 4 added · add
+ * your resume to continue", or null once all four are in.
  */
 export function documentsFooterNote(documents: readonly RiderDocument[]): string | null {
   const missing = DOCUMENT_CARDS.find((card) => !cardComplete(card, documents));
@@ -147,18 +305,19 @@ export function documentsFooterNote(documents: readonly RiderDocument[]): string
 export const DOCUMENT_TITLES: Record<RiderDocumentKind, string> = {
   drivers_license: "Driver's license (front)",
   drivers_license_back: "Driver's license (back)",
+  plate_photo: "Plate photo",
   or_cr: "OR/CR",
   motorcycle_photo: "Motorcycle photo",
   resume: "Resume",
 };
 
 export function isRiderDocumentKind(kind: string): kind is RiderDocumentKind {
-  return (REQUIRED_DOCUMENT_KINDS as readonly string[]).includes(kind);
+  return (ALL_DOCUMENT_KINDS as readonly string[]).includes(kind);
 }
 
 /** The documents Operations sent back, with their reasons, in screen order. */
 export function reuploadRequests(documents: readonly RiderDocument[]): RiderDocument[] {
-  return REQUIRED_DOCUMENT_KINDS.flatMap((kind) =>
+  return ALL_DOCUMENT_KINDS.flatMap((kind) =>
     documents.filter((document) => document.kind === kind && document.reuploadReason),
   );
 }
@@ -186,7 +345,7 @@ export function okCards(
   documents: readonly RiderDocument[],
   asked: readonly string[],
 ): DocumentCard[] {
-  return DOCUMENT_CARDS.filter(
+  return [LICENSE_CARD, PLATE_CARD, ...UNLOCK_CARDS].filter(
     (card) => card.kinds.every((kind) => !asked.includes(kind)) && cardComplete(card, documents),
   );
 }

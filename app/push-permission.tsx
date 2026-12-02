@@ -8,7 +8,8 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 import { SheetSurface } from "@/components/SheetSurface";
 import { useThemeColors } from "@/hooks/useTheme";
 import { pushPromptCopy, pushPromptReasons, type PushPromptReason } from "@/lib/push";
-import { approvalPresentation, rootStackOwner } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
+import { rootStackOwner } from "@/lib/riderApproval";
 import { usePush } from "@/store/push";
 import { closePushPrompt } from "@/store/pushPrompt";
 import { useSession } from "@/store/session";
@@ -39,7 +40,7 @@ export default function PushPermissionSheet() {
     usePush.getState().permission === "blocked" ? "blocked" : "undetermined",
   );
   const [owner] = useState(() => rootStackOwner(useSession.getState().user));
-  const awaitingApproval = useSession((s) => !approvalPresentation(s.user).canWork);
+  const awaitingApproval = !useApproval().canWork;
   const busy = usePush((s) => s.busy);
   const enable = usePush((s) => s.enable);
   const colors = useThemeColors();

@@ -1,9 +1,10 @@
 import { useMemo } from "react";
 
-import { attentionSummary, type AttentionSummary } from "@/lib/attention";
+import { approvalAttentionLabel, attentionSummary, type AttentionSummary } from "@/lib/attention";
+import { verificationStatusOf } from "@/lib/riderApproval";
 import { unseenNotices } from "@/lib/legal";
 import { pushOffer } from "@/lib/push";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { legalGateFor, useLegalConsent } from "@/store/legalConsent";
 import { useLegalNotices } from "@/store/legalNotices";
 import { usePush } from "@/store/push";
@@ -29,13 +30,18 @@ export function useAttention(locationIssues = 0): AttentionSummary {
   const noticesHydrated = useLegalNotices((s) => s.hydrated);
   const seen = useLegalNotices((s) => (userId ? s.seen[userId] : undefined) ?? NO_SEEN);
 
-  const approval = approvalPresentation(user).canWork;
+  const approval = useApproval().canWork;
+  const standing = useSession((s) => verificationStatusOf(s.user));
   const push =
     pushOffer({ supported, signedIn: isSignedIn(user), permission, failed: Boolean(error), channel }) !== "hidden";
   const legal = Boolean(userId) && noticesHydrated && unseenNotices(notices, seen).length > 0;
 
   return useMemo(
-    () => attentionSummary({ location: locationIssues > 0, approval: !approval, push, legal }),
-    [locationIssues, approval, push, legal],
+    () =>
+      attentionSummary(
+        { location: locationIssues > 0, approval: !approval, push, legal },
+        { approval: approvalAttentionLabel(standing) },
+      ),
+    [locationIssues, approval, push, legal, standing],
   );
 }

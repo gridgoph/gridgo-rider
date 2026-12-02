@@ -15,7 +15,7 @@ import { MIN_PASSWORD_LENGTH } from "@/lib/signup";
 import type { AcknowledgementReceipt } from "@/lib/acknowledgementReceipt";
 import type { HandoffReminderFields } from "@/lib/handoffReminder";
 import { parseGroupBackup, type GroupBackup } from "@/lib/groupOrder";
-import type { CommissionFree, RiderApplication } from "@/lib/riderOnboarding";
+import type { CommissionFree, PayoutHolder, RiderApplication, RiderPayoutAccount } from "@/lib/riderOnboarding";
 import { traceStartup } from "@/lib/startupTrace";
 
 /**
@@ -1260,13 +1260,67 @@ export async function me(options: { ignoreUnauthorized?: boolean } = {}): Promis
    -------------------------------------------------------------------------- */
 
 export async function getRiderApplication(): Promise<RiderApplication> {
-  const result = await request<Partial<RiderApplication>>("/auth/me/rider");
+  const result = await request<Partial<RiderApplication> & { riderPayoutAccount?: RiderPayoutAccount | null }>(
+    "/auth/me/rider",
+  );
   return {
     approvalCase: result.approvalCase ?? null,
     onboardingIncomplete: result.onboardingIncomplete === true,
     documents: Array.isArray(result.documents) ? result.documents : [],
     riderVerification: result.riderVerification ?? null,
+    documentStatus: result.documentStatus ?? null,
+    starter: result.starter ?? null,
+    missingDocuments: Array.isArray(result.missingDocuments) ? result.missingDocuments : [],
+    riderPayoutAccount: result.riderPayoutAccount ?? null,
+    capabilities: result.capabilities ?? null,
   };
+}
+
+/**
+ * Start riding (`POST /me/rider/start`): the Start riding items are in, the
+ * rider agreed to the document consent, and the server makes them a Starter
+ * rider at once. A retry after success answers with the same Starter state.
+ */
+export async function startRiding(expectedVersion: number, consentVersion: number): Promise<void> {
+  await request("/me/rider/start", {
+    method: "POST",
+    body: JSON.stringify({ expectedVersion, consent: { accepted: true, version: consentVersion } }),
+  });
+}
+
+/** `GET /me/rider/payout-account`: the record, and the consent wording to show beside the box. */
+export async function getRiderPayoutAccount(): Promise<{
+  payoutAccount: RiderPayoutAccount | null;
+  consentWording: string;
+}> {
+  const result = await request<{ payoutAccount?: RiderPayoutAccount | null; consentWording?: string }>(
+    "/me/rider/payout-account",
+  );
+  return { payoutAccount: result.payoutAccount ?? null, consentWording: result.consentWording ?? "" };
+}
+
+/**
+ * Save the payout QR (`PATCH /me/rider/payout-account`). `expectedVersion` is
+ * 0 to create; the wording is the server's own, sent back exactly.
+ */
+export async function saveRiderPayoutAccount(input: {
+  expectedVersion: number;
+  accountName: string;
+  holder: PayoutHolder;
+  qrFileId: string;
+  consentWording: string;
+}): Promise<RiderPayoutAccount | null> {
+  const result = await request<{ payoutAccount?: RiderPayoutAccount | null }>("/me/rider/payout-account", {
+    method: "PATCH",
+    body: JSON.stringify({
+      expectedVersion: input.expectedVersion,
+      accountName: input.accountName,
+      holder: input.holder,
+      qrFileId: input.qrFileId,
+      consent: { accepted: true, wording: input.consentWording },
+    }),
+  });
+  return result.payoutAccount ?? null;
 }
 
 /**
@@ -1284,6 +1338,226 @@ export async function submitRiderApplication(
     headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ expectedVersion, consent: { accepted: true, version: consentVersion } }),
   });
+}
+
+/* --------------------------------------------------------------------------
+   Files — `POST /files` (gridgo-api `docs/STORAGE_API.md`)
+
+   The same transport as gridgo-client's `uploadFile` (gridgo-client#497):
+   progress, an `Idempotency-Key`, a stall clock and a total clock. Screens go
+   through `lib/upload/send.ts`, which adds the photo shrink and the one
+   automatic retry of a stalled line.
+   -------------------------------------------------------------------------- */
+
+export type UploadAsset = {
+  /** Local file URI from the picker or camera. Never read into memory. */
+  uri: string;
+  name: string;
+  /** Picker MIME. iOS often reports a generic type; the server decides. */
+  mimeType?: string | null;
+  /** Bytes in the file, when known: sizes the upload's total time budget. */
+  size?: number | null;
+};
+
+export type UploadHandle = {
+  /** Resolves only when the server answers `201` with a file id. */
+  done: Promise<{ fileId: string }>;
+  /** Abandon the transfer. */
+  cancel: () => void;
+};
+
+export type UploadOptions = {
+  /** Sent as `Idempotency-Key`; a retry of the same file sends the same key. */
+  idempotencyKey?: string;
+  /** No progress for this long while bytes are still going: `upload_stalled`. */
+  stallMs?: number;
+  /** The whole request, from send to answer: `upload_timeout`. */
+  totalMs?: number;
+};
+
+async function uploadFilePart(asset: UploadAsset): Promise<Blob> {
+  if (Platform.OS === "web") {
+    const response = await fetch(asset.uri);
+    const blob = await response.blob();
+    return new File([blob], asset.name, { type: asset.mimeType || blob.type || "application/octet-stream" });
+  }
+  // React Native's FormData streams a file part of this shape from the URI.
+  return { uri: asset.uri, name: asset.name, type: asset.mimeType || "application/octet-stream" } as unknown as Blob;
+}
+
+/**
+ * Stream one file to `POST /files`.
+ *
+ * XMLHttpRequest, not fetch: it reports upload progress, and React Native's
+ * implementation streams the multipart part from the URI. `onProgress`
+ * reaching 1 means the bytes left the phone — not that GRIDGO has the file.
+ */
+export function uploadFile(
+  asset: UploadAsset,
+  purpose: string,
+  onProgress?: (fraction: number | null) => void,
+  options: UploadOptions = {},
+): UploadHandle {
+  const owner = liveGeneration();
+  let cancelled = false;
+
+  let abortCurrent: (() => void) | null = null;
+
+  const transfer = (token: string, filePart: Blob) =>
+    new Promise<{ status: number; data: unknown }>((resolve, reject) => {
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+        "X-GRIDGO-Role": "rider",
+        ...appHeaders(),
+      };
+      if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
+
+      // A slow answer and a dead line are different things. The stall clock
+      // runs only while bytes are still going; GRIDGO checking the file once
+      // every byte is out is not a stall.
+      let ended: "stalled" | "timeout" | null = null;
+      let sentAll = false;
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      const stopStall = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = null;
+      };
+      const armStall = () => {
+        stopStall();
+        if (!options.stallMs) return;
+        stallTimer = setTimeout(() => {
+          ended = "stalled";
+          abortCurrent?.();
+        }, options.stallMs);
+      };
+      const totalTimer = options.totalMs
+        ? setTimeout(() => {
+            ended = "timeout";
+            stopStall();
+            abortCurrent?.();
+          }, options.totalMs)
+        : null;
+      const settle = () => {
+        stopStall();
+        if (totalTimer) clearTimeout(totalTimer);
+      };
+      armStall();
+
+      const sent = (loaded: number, total: number) => {
+        const fraction = total > 0 ? Math.min(1, loaded / total) : null;
+        if (fraction != null && fraction >= 1) {
+          sentAll = true;
+          stopStall();
+        } else armStall();
+        if (owner === liveGeneration()) onProgress?.(fraction);
+      };
+      const answered = (status: number, text: string) => {
+        settle();
+        let data: unknown = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = text;
+          }
+        }
+        resolve({ status, data });
+      };
+      const lost = () => {
+        settle();
+        if (ended || cancelled) {
+          reject(new ApiError(0, {
+            error: ended === "stalled" ? "upload_stalled" : ended === "timeout" ? "upload_timeout" : "upload_cancelled",
+          }));
+          return;
+        }
+        // Every byte went: the answer went missing, not the file.
+        reject(new ApiError(0, { error: sentAll ? "upload_unconfirmed" : "upload_network" }));
+      };
+
+      if (Platform.OS === "android") {
+        // React Native's Android XHR counts every request byte twice and so
+        // rarely reports the last one: the line would sit on "Sending…" until
+        // the answer. Expo's native uploader (the one proof photos use)
+        // streams the same file from its URI and counts it once.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { createUploadTask, FileSystemUploadType } = require("expo-file-system/legacy") as typeof import("expo-file-system/legacy");
+        const task = createUploadTask(
+          `${getApiBase()}/files`,
+          asset.uri,
+          {
+            httpMethod: "POST",
+            uploadType: FileSystemUploadType.MULTIPART,
+            fieldName: "file",
+            mimeType: asset.mimeType || "application/octet-stream",
+            parameters: { purpose },
+            headers,
+          },
+          (progress) => sent(progress.totalBytesSent, progress.totalBytesExpectedToSend),
+        );
+        abortCurrent = () => void task.cancelAsync();
+        task.uploadAsync().then(
+          (result) => (result && !ended && !cancelled ? answered(result.status, result.body) : lost()),
+          lost,
+        );
+        return;
+      }
+
+      const request = new XMLHttpRequest();
+      abortCurrent = () => request.abort();
+      const form = new FormData();
+      form.append("purpose", purpose);
+      form.append("file", filePart);
+      request.open("POST", `${getApiBase()}/files`);
+      // Content-Type stays unset: the platform writes the multipart boundary.
+      for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+      if (request.upload) {
+        request.upload.onprogress = (event: ProgressEvent) => sent(event.loaded, event.lengthComputable ? event.total : 0);
+      }
+      request.onload = () => answered(request.status, typeof request.responseText === "string" ? request.responseText : "");
+      request.onerror = lost;
+      request.ontimeout = () => {
+        settle();
+        reject(new ApiError(0, { error: "upload_timeout" }));
+      };
+      request.onabort = lost;
+      request.send(form);
+    });
+
+  const done = (async () => {
+    const token = await resolveBearer();
+    assertLiveGeneration(owner);
+    if (!token) throw new ApiError(401, { error: "unauthorized" });
+    const filePart = await uploadFilePart(asset);
+    if (cancelled) throw new ApiError(0, { error: "upload_cancelled" });
+    let reply = await transfer(token, filePart);
+    // A picker sends the app to the background; the cached Clerk token can
+    // be past its minute when the file comes back. One fresh mint, one retry.
+    if (reply.status === 401 && tokenProvider) {
+      const fresh = await resolveBearer({ skipCache: true }).catch(() => null);
+      assertLiveGeneration(owner);
+      if (cancelled) throw new ApiError(0, { error: "upload_cancelled" });
+      if (fresh) reply = await transfer(fresh, filePart);
+    }
+    assertLiveGeneration(owner);
+    if (reply.status === 201) {
+      const fileId = (reply.data as { file?: { fileId?: string } } | null)?.file?.fileId;
+      if (fileId) return { fileId };
+      // A 201 without an id is not success; never invent one.
+      throw new ApiError(0, { error: "upload_unconfirmed" });
+    }
+    reportUpdateRequired(reply.status, reply.data);
+    throw new ApiError(reply.status, reply.data);
+  })();
+
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      abortCurrent?.();
+    },
+  };
 }
 
 /** Bind an uploaded `rider_verification_document` file to one document slot. */
@@ -2213,6 +2487,16 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
         return "Confirm your Gmail first.";
       case "group_step_required":
         return "Join the tester group first.";
+      // `uploadFile` (gridgo-client#497 copy, in the rider's words).
+      case "upload_stalled":
+      case "upload_network":
+        return "The connection dropped while sending. Your photo is kept — tap Try again.";
+      case "upload_timeout":
+        return "Sending took too long. Your photo is kept — tap Try again.";
+      case "upload_unconfirmed":
+        return "Sent, but GRIDGO did not confirm it. Tap Try again — the same photo is sent.";
+      case "upload_cancelled":
+        return "Sending was stopped. Tap Try again to send the same photo.";
       case "dispatch_proof_route_retired":
       case "payment_route_retired":
         return "This app is out of date for the current GRIDGO process. Update it before taking more work.";

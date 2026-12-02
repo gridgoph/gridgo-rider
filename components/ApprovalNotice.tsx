@@ -4,7 +4,8 @@ import { Text, View } from "react-native";
 
 import { InlineNotice } from "@/components/InlineNotice";
 import { SecondaryButton } from "@/components/SecondaryButton";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
+import { verificationStatusOf } from "@/lib/riderApproval";
 import { useSession } from "@/store/session";
 
 /**
@@ -21,7 +22,7 @@ export function ApprovalNotice() {
   const router = useRouter();
   const user = useSession((s) => s.user);
   const refreshUser = useSession((s) => s.refreshUser);
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
 
   const [opening, setOpening] = useState(false);
 
@@ -51,11 +52,16 @@ export function ApprovalNotice() {
         icon={approval.icon}
         title={approval.title}
         body={approval.body}
-        actionLabel="Check for a decision"
-        onAction={check}
+        // A refusal is the decision; new documents are the way on.
+        actionLabel={verificationStatusOf(user) === "rejected" ? undefined : "Check for a decision"}
+        onAction={verificationStatusOf(user) === "rejected" ? undefined : check}
       />
 
-      {user?.riderProfile ? (
+      {verificationStatusOf(user) === "rejected" ? (
+        <SecondaryButton label="Replace my documents" onPress={() => router.push("/apply/documents")} />
+      ) : null}
+
+      {user?.riderProfile && verificationStatusOf(user) !== "rejected" ? (
         <View className="gg-card gap-2">
           <Text className="text-overline text-text-muted">WHAT OPERATIONS IS REVIEWING</Text>
           <Text className="text-body-lg text-text-primary">

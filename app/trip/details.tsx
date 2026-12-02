@@ -39,7 +39,7 @@ import { useLocationHealth } from "@/hooks/useLocationHealth";
 import { routeSummaryLabel } from "@/lib/osrm";
 import { jobProgress } from "@/lib/jobProgress";
 import { checklistSummary } from "@/lib/pickupChecklist";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import {
   endsAtOffice,
   issueWindowLabel,
@@ -105,7 +105,7 @@ export default function TripDetailsScreen() {
   const [now, setNow] = useState(() => Date.now());
   const [issueWindowHours, setIssueWindowHours] = useState<number | null>(null);
 
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
   const { phase } = useRiderAction();
   const shop = trip ? tripShop(trip) : null;
   const destination = trip ? tripDestination(trip) : null;

@@ -1,4 +1,6 @@
 import type { User, VerificationStatus } from "@/lib/api";
+import type { RiderApplication } from "@/lib/riderOnboarding";
+import { starterStanding } from "@/lib/riderStarter";
 
 /**
  * Where a rider account stands with Operations, said honestly.
@@ -11,7 +13,11 @@ import type { User, VerificationStatus } from "@/lib/api";
  */
 
 export type ApprovalPresentation = {
-  /** True only when Operations has approved the account. */
+  /**
+   * Dispatch and trips are open: Operations approved the account, or it is an
+   * active Starter rider (gridgo-api#508). A Starter whose five orders are
+   * used still finishes the job in hand; new offers simply stop coming.
+   */
   canWork: boolean;
   title: string;
   body: string;
@@ -38,6 +44,16 @@ export function verificationStatusOf(user: User | null): VerificationStatus {
 }
 
 /**
+ * The map panel's line for an account that takes no offers, when the reason
+ * is a decision rather than a review still running. Null for a review.
+ */
+export function approvalBlockedLine(status: VerificationStatus): string | null {
+  if (status === "rejected") return "Operations did not accredit this account. Open the warning at the top to see why and replace your documents.";
+  if (status === "suspended") return "Operations has paused dispatch to this account.";
+  return null;
+}
+
+/**
  * Who the root stack belongs to. The root layout keys its `Stack` on this, so
  * signing in or out, or Operations changing the account's standing, starts a
  * fresh stack — and anything open on the old one (the update sheet, say) is
@@ -47,9 +63,23 @@ export function rootStackOwner(user: User | null): string {
   return `${user?.id ?? "signed-out"}:${verificationStatusOf(user)}`;
 }
 
-export function approvalPresentation(user: User | null): ApprovalPresentation {
+/**
+ * `application` is the rider projection (`GET /auth/me/rider`) when it has
+ * been read for this account. `/auth/me` says "pending" for a Starter rider,
+ * so only the projection can say they may work — and it carries Operations'
+ * reason for a refusal or a suspension.
+ */
+export function approvalPresentation(
+  user: User | null,
+  application: RiderApplication | null = null,
+): ApprovalPresentation {
   const status = verificationStatusOf(user);
-  const note = user?.verificationNote?.trim();
+  const caseNote = status === "rejected"
+    ? application?.approvalCase?.rejectionReason
+    : status === "suspended"
+      ? application?.approvalCase?.suspensionReason
+      : null;
+  const note = user?.verificationNote?.trim() || caseNote?.trim() || undefined;
 
   switch (status) {
     case "approved":
@@ -63,6 +93,16 @@ export function approvalPresentation(user: User | null): ApprovalPresentation {
       };
     case "pending":
     case "unverified":
+      if (status === "pending" && starterStanding(application)) {
+        return {
+          canWork: true,
+          title: "Starter rider",
+          body: "You can take up to 5 prepaid orders while GRIDGO reviews the rest of your documents.",
+          tone: "info",
+          icon: "circle-check",
+          chip: "Starter",
+        };
+      }
       return {
         canWork: false,
         title: "Operations is reviewing your account",

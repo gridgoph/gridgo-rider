@@ -14,7 +14,7 @@ import { Screen } from "@/components/Screen";
 import { PastJobsSkeleton } from "@/components/SkeletonScreens";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { earningsDayLabel } from "@/lib/riderEarnings";
 import { listPastJobs, type PastJobEntry } from "@/lib/riderHistory";
 import { useSession } from "@/store/session";
@@ -31,7 +31,7 @@ export default function PastJobsScreen() {
   const colors = useThemeColors();
   const beginRead = useReadVersion();
   const user = useSession((s) => s.user);
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
 
   const [orders, setOrders] = useState<api.Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);

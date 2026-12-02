@@ -10,10 +10,15 @@ import { useThemeColors } from "@/hooks/useTheme";
 export const APPLY_STEP_COUNT = 4;
 
 type Props = {
-  /** 1–4. */
-  step: number;
+  /**
+   * 1–4. Null off the sign-up path (a Starter rider adding documents from
+   * the map): no step bar, and `eyebrow` names the screen instead.
+   */
+  step: number | null;
   /** "1 MIN" — how long this step takes, said beside the count. */
-  duration: string;
+  duration?: string;
+  /** The overline when `step` is null: "UNLOCK MORE ORDERS". */
+  eyebrow?: string;
   title: string;
   /** The line under the title; on the first two steps it opens in Bisaya. */
   lede: string;
@@ -39,6 +44,7 @@ type Props = {
 export function StepFrame({
   step,
   duration,
+  eyebrow,
   title,
   lede,
   onBack,
@@ -69,26 +75,28 @@ export function StepFrame({
               </>
             )}
           </Pressable>
-          <View
-            className="flex-1 flex-row gap-1"
-            accessible
-            accessibilityRole="progressbar"
-            accessibilityLabel={`Step ${step} of ${APPLY_STEP_COUNT}`}
-            accessibilityValue={{ min: 0, max: APPLY_STEP_COUNT, now: step }}
-          >
-            {Array.from({ length: APPLY_STEP_COUNT }, (_, index) => (
-              <View
-                key={index}
-                className={index < step ? "h-1 flex-1 rounded-pill bg-accent" : "h-1 flex-1 rounded-pill bg-outline"}
-              />
-            ))}
-          </View>
+          {step != null ? (
+            <View
+              className="flex-1 flex-row gap-1"
+              accessible
+              accessibilityRole="progressbar"
+              accessibilityLabel={`Step ${step} of ${APPLY_STEP_COUNT}`}
+              accessibilityValue={{ min: 0, max: APPLY_STEP_COUNT, now: step }}
+            >
+              {Array.from({ length: APPLY_STEP_COUNT }, (_, index) => (
+                <View
+                  key={index}
+                  className={index < step ? "h-1 flex-1 rounded-pill bg-accent" : "h-1 flex-1 rounded-pill bg-outline"}
+                />
+              ))}
+            </View>
+          ) : null}
         </View>
 
         <FormScroll contentClassName="gg-page gap-4 pb-4 pt-2">
           <View className="gap-1">
             <Text className="text-overline font-bold text-text-muted">
-              {`STEP ${step} OF ${APPLY_STEP_COUNT} · ${duration}`}
+              {step != null ? `STEP ${step} OF ${APPLY_STEP_COUNT}${duration ? ` · ${duration}` : ""}` : (eyebrow ?? "")}
             </Text>
             <Text className="text-h1 text-text-primary" accessibilityRole="header">
               {title}

@@ -1,6 +1,5 @@
 import { StatusChip } from "@/components/StatusChip";
-import { approvalPresentation } from "@/lib/riderApproval";
-import { useSession } from "@/store/session";
+import { useApproval } from "@/hooks/useApproval";
 
 /**
  * Where this account stands with Operations, in two words, on the title line.
@@ -22,8 +21,7 @@ import { useSession } from "@/store/session";
  * worse than no tap at all.
  */
 export function ApprovalChip() {
-  const user = useSession((s) => s.user);
-  const approval = approvalPresentation(user);
+  const approval = useApproval();
 
   if (approval.canWork) return null;
 
