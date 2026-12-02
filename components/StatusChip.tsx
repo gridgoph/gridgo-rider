@@ -3,6 +3,7 @@ import {
   CircleCheck,
   CircleX,
   Clock,
+  Info,
   SquarePen,
   TriangleAlert,
   type LucideIcon,
@@ -28,6 +29,7 @@ const ICONS = {
   clock: Clock,
   "square-pen": SquarePen,
   bell: Bell,
+  info: Info,
 } satisfies Record<string, LucideIcon>;
 
 export type StatusIconName = keyof typeof ICONS;

@@ -20,6 +20,8 @@ jest.mock("@/lib/api", () => ({
   listOrders: jest.fn(),
   getSettings: jest.fn(),
   getRiderWallet: jest.fn(),
+  getRiderPayoutAccount: jest.fn(async () => ({ payoutAccount: null, consentWording: "" })),
+  listRiderPayouts: jest.fn(async () => ({ payouts: [], nextOffset: null })),
 }));
 
 const api = jest.requireMock("@/lib/api") as {
