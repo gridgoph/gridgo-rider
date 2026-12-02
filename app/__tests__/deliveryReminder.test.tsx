@@ -203,7 +203,7 @@ describe("the reminder card after the door photo", () => {
 
   it.each([
     ["still sending", { phase: "sending", sentBytes: 512, totalBytes: 2048 }, "Sending photo"],
-    ["still saving", { phase: "processing" }, "Sent — the server is still saving it"],
+    ["still saving", { phase: "processing" }, "Checking file…"],
     ["failed", { phase: "failed", message: "No connection while sending.", retryable: true }, "Not sent"],
   ] as const)("never holds the job for a package photo %s, and closes without its id", async (_name, phase, status) => {
     mockPackageUpload = phase;

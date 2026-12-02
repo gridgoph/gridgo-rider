@@ -1,29 +1,24 @@
-import { readFileSync } from "fs";
-import { join } from "path";
-
-import { createUploadTask } from "expo-file-system/legacy";
-
-import { getFile, resolveBearer } from "@/lib/api";
-import {
-  DELIVERY_TARGETS,
-  MAX_EVIDENCE_BYTES,
-  storageErrorMessage,
-  uploadEvidence,
-} from "@/lib/attachments";
+import { ApiError, getFile, setToken, uploadFile } from "@/lib/api";
+import { DELIVERY_TARGETS, HANDOFF_SIGNATURE_TARGETS, PACKING_PHOTO_TARGETS, storageErrorMessage, uploadEvidence } from "@/lib/attachments";
 import { UNREADABLE_CAPTURE_MESSAGE, type ProofEvidence } from "@/lib/proofEvidence";
-
-jest.mock("expo-file-system/legacy", () => ({
-  copyAsync: jest.fn(),
-  createUploadTask: jest.fn(),
-  FileSystemUploadType: { BINARY_CONTENT: 0, MULTIPART: 1 },
-}));
+import { RIDER_UPLOAD_LIMITS } from "@/lib/upload/policy";
 
 jest.mock("@/lib/api", () => ({
-  getApiBase: () => "http://127.0.0.1:8787",
-  resolveBearer: jest.fn(async () => "clerk_jwt"),
-  reportUpdateRequired: jest.fn(() => false),
+  ...jest.requireActual("@/lib/api"),
+  uploadFile: jest.fn(),
   getFile: jest.fn(),
+  getApiBase: () => "http://127.0.0.1:8787",
 }));
+
+const send = jest.mocked(uploadFile);
+const fileReady = (fileId: string) => ({ done: Promise.resolve({ fileId }), cancel: jest.fn() });
+const uploadFailed = (error: unknown) => ({ done: Promise.reject(error), cancel: jest.fn() });
+
+beforeEach(() => {
+  send.mockReset();
+  setToken("rider_token");
+});
+afterEach(() => setToken(null));
 
 /** Every error code the storage contract documents for a rider upload. */
 const RIDER_CODES = [
@@ -106,30 +101,7 @@ const photo: ProofEvidence = {
   sizeBytes: 40_000,
 };
 
-describe("uploadEvidence auth", () => {
-  it("sends the Clerk bearer, not the empty memory token", () => {
-    const source = readFileSync(join(__dirname, "../attachments.ts"), "utf8");
-    expect(source).toContain("resolveBearer");
-    expect(source).not.toMatch(/const token = getToken\(\)/);
-  });
-
-  it("streams the file natively instead of through XHR", () => {
-    const source = readFileSync(join(__dirname, "../attachments.ts"), "utf8");
-    expect(source).toContain("createUploadTask");
-    expect(source).not.toContain("XMLHttpRequest");
-  });
-});
-
 describe("uploadEvidence", () => {
-  const createUploadTaskMock = createUploadTask as jest.MockedFunction<typeof createUploadTask>;
-  const resolveBearerMock = resolveBearer as jest.MockedFunction<typeof resolveBearer>;
-
-  beforeEach(() => {
-    createUploadTaskMock.mockReset();
-    resolveBearerMock.mockReset();
-    resolveBearerMock.mockResolvedValue("clerk_jwt");
-  });
-
   it("refuses a camera grant the phone cannot open, instead of calling it a dropped connection", async () => {
     const onPhase = jest.fn();
     const handle = uploadEvidence({
@@ -140,7 +112,7 @@ describe("uploadEvidence", () => {
     });
 
     await expect(handle.result).rejects.toThrow("unreadable_capture");
-    expect(createUploadTaskMock).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
     expect(onPhase).toHaveBeenCalledWith({
       phase: "failed",
       message: UNREADABLE_CAPTURE_MESSAGE,
@@ -148,16 +120,8 @@ describe("uploadEvidence", () => {
     });
   });
 
-  it("POSTs the file with the Clerk bearer and then attaches it", async () => {
-    createUploadTaskMock.mockReturnValue({
-      uploadAsync: jest.fn(async () => ({
-        status: 201,
-        body: JSON.stringify({ file: { fileId: "fil_1" } }),
-        headers: {},
-        mimeType: "application/json",
-      })),
-      cancelAsync: jest.fn(async () => undefined),
-    } as unknown as ReturnType<typeof createUploadTask>);
+  it("uploads evidence with its own key and then attaches it", async () => {
+    send.mockReturnValue(fileReady("fil_1"));
 
     const originalFetch = global.fetch;
     global.fetch = jest.fn().mockResolvedValue({
@@ -179,34 +143,17 @@ describe("uploadEvidence", () => {
       global.fetch = originalFetch;
     }
 
-    expect(createUploadTaskMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8787/files",
-      photo.uri,
-      expect.objectContaining({
-        fieldName: "file",
-        parameters: { purpose: "delivery_photo" },
-        headers: expect.objectContaining({ Authorization: "Bearer clerk_jwt" }),
-      }),
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ uri: photo.uri }),
+      "delivery_photo",
       expect.any(Function),
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
     expect(onPhase).toHaveBeenCalledWith({ phase: "stored", fileId: "fil_1" });
   });
 
   it("still saves the delivery photo when this job has no delivered payout step", async () => {
-    let uploads = 0;
-    createUploadTaskMock.mockImplementation(() => {
-      uploads += 1;
-      const fileId = uploads === 1 ? "fil_photo" : "fil_pof";
-      return {
-        uploadAsync: jest.fn(async () => ({
-          status: 201,
-          body: JSON.stringify({ file: { fileId } }),
-          headers: {},
-          mimeType: "application/json",
-        })),
-        cancelAsync: jest.fn(async () => undefined),
-      } as unknown as ReturnType<typeof createUploadTask>;
-    });
+    send.mockReturnValueOnce(fileReady("fil_photo")).mockReturnValueOnce(fileReady("fil_pof"));
 
     const originalFetch = global.fetch;
     global.fetch = jest.fn(async (_url, init) => {
@@ -242,14 +189,7 @@ describe("uploadEvidence", () => {
   });
 });
 
-describe("evidence size limit", () => {
-  it("matches the delivery_photo limit in the storage contract", () => {
-    expect(MAX_EVIDENCE_BYTES).toBe(20971520);
-  });
-});
-
 describe("partial evidence retries", () => {
-  const nativeUpload = jest.mocked(createUploadTask);
   const originalFetch = global.fetch;
   const response = (status = 200, error?: string) => ({
     ok: status === 200, status, text: async () => JSON.stringify({ error }),
@@ -262,15 +202,10 @@ describe("partial evidence retries", () => {
   };
 
   beforeEach(() => {
-    jest.mocked(resolveBearer).mockResolvedValue("clerk_jwt");
     jest.mocked(getFile).mockReset();
     args.onPhase.mockClear();
-    nativeUpload.mockReset();
     let uploads = 0;
-    nativeUpload.mockImplementation(() => ({
-      uploadAsync: async () => ({ status: 201, body: JSON.stringify({ file: { fileId: `fil_${++uploads}` } }) }),
-      cancelAsync: async () => undefined,
-    }) as unknown as ReturnType<typeof createUploadTask>);
+    send.mockImplementation(() => fileReady(`fil_${++uploads}`));
     attaches = jest.fn().mockResolvedValue(response());
     global.fetch = attaches;
   });
@@ -283,7 +218,7 @@ describe("partial evidence retries", () => {
     expect(args.onPhase).not.toHaveBeenCalledWith(expect.objectContaining({ phase: "stored" }));
     const retry = uploadEvidence({ ...args, resume: first.checkpoint });
     await expect(retry.result).resolves.toEqual({ delivery_photo: "fil_1", fulfilment_proof: "fil_2" });
-    expect(nativeUpload).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(2);
     expect(attaches.mock.calls.map(([url]) => url)).toEqual([
       "http://127.0.0.1:8787/files/fil_1/attach",
       "http://127.0.0.1:8787/files/fil_2/attach",
@@ -293,26 +228,30 @@ describe("partial evidence retries", () => {
   });
 
   it("keeps the first attachment when uploading the second purpose fails", async () => {
-    const successfulUpload = nativeUpload.getMockImplementation()!;
-    nativeUpload.mockImplementationOnce(successfulUpload).mockImplementationOnce(() => ({
-      uploadAsync: async () => ({ status: 503, body: '{"error":"temporary_failure"}' }),
-      cancelAsync: async () => undefined,
-    }) as unknown as ReturnType<typeof createUploadTask>);
+    const successfulUpload = send.getMockImplementation()!;
+    send.mockImplementationOnce(successfulUpload).mockImplementationOnce(() =>
+      uploadFailed(new ApiError(503, { error: "temporary_failure" })),
+    );
     const first = uploadEvidence(args);
     await expect(first.result).rejects.toThrow();
     await expect(uploadEvidence({ ...args, resume: first.checkpoint }).result)
       .resolves.toEqual({ delivery_photo: "fil_1", fulfilment_proof: "fil_2" });
-    expect(nativeUpload).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[2][3]?.idempotencyKey).toBe(send.mock.calls[1][3]?.idempotencyKey);
+    expect(send.mock.calls[0][3]?.idempotencyKey).not.toBe(send.mock.calls[1][3]?.idempotencyKey);
     expect(attaches).toHaveBeenCalledTimes(2);
   });
 
   it("does not confirm a late attach response after cancellation", async () => {
     let finishAttach!: (value: ReturnType<typeof response>) => void;
-    attaches.mockImplementationOnce(() => new Promise((resolve) => { finishAttach = resolve; }));
+    let startAttach!: () => void;
+    const attachStarted = new Promise<void>((resolve) => { startAttach = resolve; });
+    attaches.mockImplementationOnce(() => new Promise((resolve) => {
+      finishAttach = resolve;
+      startAttach();
+    }));
     const handle = uploadEvidence(args);
-    // Let the native upload reach the pending attach.
-    await Promise.resolve();
-    await Promise.resolve();
+    await attachStarted;
     handle.cancel();
     finishAttach(response());
     await expect(handle.result).rejects.toThrow("cancelled");
@@ -334,7 +273,7 @@ describe("partial evidence retries", () => {
     await expect(uploadEvidence({ ...args, resume: first.checkpoint }).result)
       .resolves.toEqual({ delivery_photo: "fil_1", fulfilment_proof: "fil_2" });
     expect(getFile).toHaveBeenCalledWith("fil_1");
-    expect(nativeUpload).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(2);
     expect(attaches).toHaveBeenCalledTimes(3);
   });
 
@@ -355,9 +294,10 @@ describe("partial evidence retries", () => {
       await expect(first.result).rejects.toThrow();
       await expect(uploadEvidence({ ...reversed, resume: first.checkpoint }).result)
         .resolves.toEqual({ fulfilment_proof: "fil_1", delivery_photo: "fil_3" });
-      expect(nativeUpload).toHaveBeenCalledTimes(3);
+      expect(send).toHaveBeenCalledTimes(3);
       expect(attaches).toHaveBeenCalledTimes(4);
-      expect(nativeUpload.mock.calls[2][2]).toEqual(expect.objectContaining({ parameters: { purpose: "delivery_photo" } }));
+      expect(send.mock.calls[2][1]).toBe("delivery_photo");
+      expect(send.mock.calls[2][3]?.idempotencyKey).not.toBe(send.mock.calls[1][3]?.idempotencyKey);
     },
   );
 
@@ -372,7 +312,7 @@ describe("partial evidence retries", () => {
     await expect(first.result).rejects.toThrow();
     await expect(uploadEvidence({ ...args, resume: first.checkpoint }).result)
       .resolves.toEqual({ delivery_photo: "fil_1", fulfilment_proof: "fil_3" });
-    expect(nativeUpload).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(3);
     expect(attaches).toHaveBeenCalledTimes(4);
   });
 
@@ -388,7 +328,7 @@ describe("partial evidence retries", () => {
     await expect(first.result).rejects.toThrow();
     await expect(uploadEvidence({ ...packing, resume: first.checkpoint }).result)
       .resolves.toEqual({ packing_photo: "fil_2" });
-    expect(nativeUpload).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(2);
     expect(attaches).toHaveBeenCalledTimes(3);
   });
 
@@ -405,7 +345,76 @@ describe("partial evidence retries", () => {
     await expect(first.result).rejects.toThrow();
     const next = { ...args, ...change, resume: first.checkpoint };
     await uploadEvidence(next).result;
-    expect(nativeUpload).toHaveBeenCalledTimes(2 + next.targets.length);
+    expect(send).toHaveBeenCalledTimes(2 + next.targets.length);
     expect(attaches).toHaveBeenCalledTimes(2 + next.targets.length);
+  });
+});
+
+describe("evidence purpose limits", () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "{}" });
+  });
+  afterEach(() => { global.fetch = originalFetch; });
+
+  it.each([
+    [DELIVERY_TARGETS, 20 * 1024 * 1024],
+    [HANDOFF_SIGNATURE_TARGETS, 2 * 1024 * 1024],
+    [PACKING_PHOTO_TARGETS, 200 * 1024 * 1024],
+  ] as const)("accepts exactly %s's limit and refuses one byte more before sending", async (targets, sizeBytes) => {
+    const args = { orderId: "ord_1", targets, onPhase: jest.fn() };
+    const refused = uploadEvidence({ ...args, evidence: { ...photo, sizeBytes: sizeBytes + 1 } });
+    await expect(refused.result).rejects.toMatchObject({ status: 413, body: { maxBytes: sizeBytes } });
+    expect(send).not.toHaveBeenCalled();
+    expect(args.onPhase).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", retryable: false }));
+
+    send.mockReturnValue(fileReady("fil_at_limit"));
+    const accepted = uploadEvidence({ ...args, evidence: { ...photo, sizeBytes } });
+    await expect(accepted.result).resolves.toMatchObject({ [targets[0].purpose]: "fil_at_limit" });
+    expect(send).toHaveBeenCalledTimes(targets.length);
+  });
+
+  it("keeps checking distinct from ready during a 30 MiB packing upload", async () => {
+    const args = { orderId: "ord_1", targets: PACKING_PHOTO_TARGETS, onPhase: jest.fn() };
+    send.mockImplementation((_asset, _purpose, progress, options) => {
+      expect(options?.totalMs).toBeGreaterThan(900_000);
+      progress?.(0.42);
+      progress?.(1);
+      expect(args.onPhase).toHaveBeenLastCalledWith({ phase: "processing" });
+      return fileReady("fil_large");
+    });
+    await expect(uploadEvidence({ ...args, evidence: { ...photo, sizeBytes: 30 * 1024 * 1024 } }).result)
+      .resolves.toEqual({ packing_photo: "fil_large" });
+    expect(args.onPhase).toHaveBeenCalledWith({
+      phase: "sending", sentBytes: 0.42 * 30 * 1024 * 1024, totalBytes: 30 * 1024 * 1024,
+    });
+  });
+
+  it.each([
+    [new ApiError(413, { error: "file_too_large", maxBytes: 20 * 1024 * 1024 }), "This file is 42 MiB. The limit for this upload is 20 MiB.", false],
+    [new ApiError(413, "<html>"), "The connection cannot carry a file this large. Choose a smaller file.", false],
+    [new ApiError(524, "<html>"), "The server took too long to confirm this file. Try again to check the same upload.", true],
+  ] as const)("shows the right recovery for %s", async (error, message, retryable) => {
+    send.mockImplementationOnce(() => uploadFailed(error));
+    const args = { orderId: "ord_1", targets: PACKING_PHOTO_TARGETS, onPhase: jest.fn() };
+    await expect(uploadEvidence({ ...args, evidence: { ...photo, sizeBytes: 42 * 1024 * 1024 } }).result).rejects.toBeInstanceOf(ApiError);
+    expect(args.onPhase).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", message, retryable }));
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("uses a capture's actual bytes on retry after a dropped connection", async () => {
+    send.mockImplementationOnce(() => uploadFailed(new ApiError(0, { error: "upload_network" })));
+    send.mockReturnValueOnce(fileReady("fil_replay"));
+    const args = {
+      orderId: "ord_1", actorId: "rider_1", step: "packing" as const,
+      evidence: { ...photo, sizeBytes: RIDER_UPLOAD_LIMITS.packing_photo },
+      targets: PACKING_PHOTO_TARGETS, onPhase: jest.fn(),
+    };
+    const first = uploadEvidence(args);
+    await expect(first.result).rejects.toMatchObject({ body: { error: "upload_network" } });
+    const retry = uploadEvidence({ ...args, resume: first.checkpoint });
+    await expect(retry.result).resolves.toEqual({ packing_photo: "fil_replay" });
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0].map((value) => typeof value === "function" ? expect.any(Function) : value));
   });
 });

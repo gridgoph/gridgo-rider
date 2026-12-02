@@ -8,6 +8,8 @@ import {
   type ProofEvidence,
 } from "@/lib/proofEvidence";
 
+import { localFileSize } from "@/lib/upload/size";
+
 export type CaptureStep = "pickup" | "packing" | "delivery" | "package" | "failed-attempt";
 
 /**
@@ -21,19 +23,9 @@ export type CaptureOutcome =
   | { ok: false; reason: "camera_unavailable" }
   | { ok: false; reason: "unreadable" };
 
-/** Size on disk, or null when the platform will not say. */
-function fileSize(uri: string): number | null {
-  try {
-    const size = new File(uri).size;
-    return typeof size === "number" && Number.isFinite(size) ? size : null;
-  } catch {
-    return null;
-  }
-}
-
 function cacheFileReady(file: File): boolean {
   try {
-    return file.uri.startsWith("file:") && file.exists && file.size > 0;
+    return file.uri.startsWith("file:") && file.exists;
   } catch {
     return false;
   }
@@ -72,34 +64,7 @@ export async function persistCaptureUri(uri: string, fileName: string): Promise<
     await copyAsync({ from: uri, to: destUri });
     if (cacheFileReady(dest)) return dest.uri;
   } catch {
-    // Fall through to reading the bytes.
-  }
-
-  try {
-    const bytes = await new File(uri).bytes();
-    if (bytes.byteLength > 0) {
-      if (dest.exists) dest.delete();
-      dest.create();
-      dest.write(bytes);
-      if (cacheFileReady(dest)) return dest.uri;
-    }
-  } catch {
-    // Last chance: fetch, which only helps for some file:// URIs.
-  }
-
-  try {
-    const response = await fetch(uri);
-    if (response.ok) {
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength) {
-        if (dest.exists) dest.delete();
-        dest.create();
-        dest.write(bytes);
-        if (cacheFileReady(dest)) return dest.uri;
-      }
-    }
-  } catch {
-    // Give up rather than handing the original grant to the uploader.
+    // The URI could not be opened for a native copy.
   }
 
   throw new Error("unreadable_capture");
@@ -160,7 +125,7 @@ export async function captureProofPhoto(step: CaptureStep): Promise<CaptureOutco
       fileName,
       mimeType: asset.mimeType || (extension === "png" ? "image/png" : "image/jpeg"),
       capturedAt: new Date(capturedAtMs).toISOString(),
-      sizeBytes: asset.fileSize ?? fileSize(uri),
+      sizeBytes: asset.fileSize ?? localFileSize(uri),
     },
   };
 }
@@ -195,7 +160,7 @@ export async function signatureEvidence(
     fileName,
     mimeType: "image/png",
     capturedAt: new Date(capturedAtMs).toISOString(),
-    sizeBytes: fileSize(persisted),
+    sizeBytes: localFileSize(persisted),
   };
 }
 

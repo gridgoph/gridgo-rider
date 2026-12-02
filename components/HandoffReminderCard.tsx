@@ -19,6 +19,7 @@ type PackagePhoto = {
   takePhoto: () => void;
   retry: () => void;
   clear: () => void;
+  stop?: () => void;
 };
 
 type Props = {
@@ -98,6 +99,7 @@ export function HandoffReminderCard({
           onTakePhoto={packagePhoto.takePhoto}
           onRetry={packagePhoto.retry}
           onClear={packagePhoto.clear}
+          onStop={packagePhoto.stop}
           disabled={disabled}
         />
       ) : null}

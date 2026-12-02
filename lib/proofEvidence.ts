@@ -89,22 +89,17 @@ export function uploadStatusLine(
   switch (upload.phase) {
     case "idle":
       return null;
-    case "sending": {
-      const fraction = uploadProgressFraction(upload);
+    case "sending":
       return {
         label: `Sending ${noun}`,
-        detail:
-          fraction == null
-            ? "Keep this screen open."
-            : `${Math.round(fraction * 100)}% sent. Keep this screen open.`,
+        detail: "Keep this screen open.",
         tone: "info",
         icon: "clock",
       };
-    }
     case "processing":
       return {
-        label: "Sent — the server is still saving it",
-        detail: "This takes a few seconds. Do not close the screen.",
+        label: "Checking file…",
+        detail: "Keep this screen open.",
         tone: "info",
         icon: "clock",
       };

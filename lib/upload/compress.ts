@@ -14,6 +14,7 @@ import { Platform } from "react-native";
 
 import type { UploadAsset } from "@/lib/api";
 import { jpegName, photoPlan, resizeTarget } from "@/lib/upload/policy";
+import { localFileSize } from "@/lib/upload/size";
 
 export type PreparedAsset = UploadAsset;
 
@@ -45,25 +46,13 @@ function imageManipulator(): ImageManipulatorModule | null {
   return manipulatorModule;
 }
 
-function savedSize(uri: string): number | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { File } = require("expo-file-system") as typeof import("expo-file-system");
-    const size = new File(uri).size;
-    return size > 0 ? size : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A retry of the same picked photo reuses the smaller copy already made. */
-const prepared = new Map<string, PreparedAsset>();
+/** A retry holds on to the picked asset and the JPEG prepared for it. */
+let prepared = new WeakMap<PreparedAsset, PreparedAsset>();
 
 export async function preparePhoto(asset: PreparedAsset, purpose: string): Promise<PreparedAsset> {
   const plan = photoPlan(purpose, asset);
   if (!plan) return asset;
-  const cacheKey = `${purpose}|${asset.uri}`;
-  const cached = prepared.get(cacheKey);
+  const cached = prepared.get(asset);
   if (cached) return cached;
   const manipulator = imageManipulator();
   if (!manipulator) return asset;
@@ -78,9 +67,9 @@ export async function preparePhoto(asset: PreparedAsset, purpose: string): Promi
       name: jpegName(asset.name),
       mimeType: "image/jpeg",
       // The smaller copy's own size sets the total time budget.
-      size: savedSize(saved.uri) ?? asset.size ?? null,
+      size: localFileSize(saved.uri),
     };
-    prepared.set(cacheKey, result);
+    prepared.set(asset, result);
     return result;
   } catch {
     return asset;
@@ -89,6 +78,6 @@ export async function preparePhoto(asset: PreparedAsset, purpose: string): Promi
 
 /** Test hook: forget the smaller copies made so far and probe the module again. */
 export function forgetPreparedPhotos(): void {
-  prepared.clear();
+  prepared = new WeakMap();
   manipulatorModule = undefined;
 }

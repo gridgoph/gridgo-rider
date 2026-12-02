@@ -469,6 +469,7 @@ export default function PickupChecklistScreen() {
                   onTakePhoto={() => void evidence.takePhoto()}
                   onRetry={evidence.retry}
                   onClear={evidence.clear}
+                  onStop={evidence.stop}
                   disabled={busy || !canRunPickupChecks(order)}
                 />
 

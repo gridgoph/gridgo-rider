@@ -14,6 +14,50 @@
 /** No progress for this long while bytes are still going: the line is dead. */
 export const UPLOAD_STALL_MS = 30_000;
 
+const MIB = 1024 * 1024;
+
+/** File bytes, excluding multipart framing. Keep these in step with the storage contract. */
+export const RIDER_UPLOAD_LIMITS = {
+  rider_verification_document: 20 * MIB,
+  rider_payout_qr: 5 * MIB,
+  delivery_photo: 20 * MIB,
+  delivery_package_photo: 20 * MIB,
+  fulfilment_proof: 200 * MIB,
+  packing_photo: 200 * MIB,
+  handoff_signature: 2 * MIB,
+  acknowledgement_signature: 2 * MIB,
+} as const;
+
+export type RiderUploadPurpose = keyof typeof RIDER_UPLOAD_LIMITS;
+
+export type UploadSizeIssue =
+  | { code: "file_too_large"; size: number; maxBytes: number }
+  | { code: "file_empty" | "upload_unreadable" };
+
+export function uploadSizeIssue(size: number | null, maxBytes: number): UploadSizeIssue | undefined {
+  if (size == null) return { code: "upload_unreadable" };
+  if (size === 0) return { code: "file_empty" };
+  if (size > maxBytes) return { code: "file_too_large", size, maxBytes };
+  return undefined;
+}
+
+function sizeLabel(bytes: number) {
+  return `${Number((bytes / MIB).toFixed(2))} MiB`;
+}
+
+export function uploadSizeMessage(size: number | null, maxBytes: number): string {
+  const limit = sizeLabel(maxBytes);
+  if (size == null) return `The limit for this upload is ${limit}.`;
+  // A file even one byte over must not read as the same size as the limit.
+  const file = size > maxBytes && sizeLabel(size) === limit
+    ? `${size.toLocaleString("en")} bytes`
+    : sizeLabel(size);
+  return `This file is ${file}. The limit for this upload is ${limit}.`;
+}
+
+/** Local checking budget. The hosting edge can answer 524 before this expires. */
+export const UPLOAD_CHECK_TIMEOUT_MS = 135_000;
+
 /** Checking this long earns a calmer line ("Still checking…"), never a failure. */
 export const UPLOAD_SLOW_CHECK_MS = 45_000;
 
@@ -23,7 +67,7 @@ const UPLOAD_MIN_TOTAL_MS = 90_000;
 const UPLOAD_SLOW_LINK_BYTES_PER_SECOND = 32 * 1024;
 
 /**
- * How long one upload may take from send to answer: at least 90 s, longer for
+ * How long one transfer may take before checking: at least 90 s, longer for
  * a big file on a slow line. A file with no known size gets the floor.
  */
 export function uploadTotalTimeoutMs(bytes: number | null | undefined): number {
@@ -57,7 +101,7 @@ export function uploadStageLine(
     case "preparing":
       return `Preparing ${noun}…`;
     case "checking":
-      return slow ? "Still checking… this can take a moment" : `Checking ${noun}…`;
+      return slow ? "Still checking… Keep this screen open." : `Checking ${noun}…`;
     case "sending": {
       if (progress == null) return "Sending…";
       // Rounding can reach 100 before the last byte is out; hold it at 99.

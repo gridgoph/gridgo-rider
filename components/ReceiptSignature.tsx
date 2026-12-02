@@ -93,7 +93,7 @@ export function ReceiptSignature({
           />
         </View>
       </View>
-      {status?.tone === "error" && status.detail ? <Text className="text-body text-error">{status.detail}</Text> : null}
+      {status?.tone === "error" && status.detail ? <Text className="text-body text-error" accessibilityRole="alert">{status.detail}</Text> : null}
     </View>
   );
 }
