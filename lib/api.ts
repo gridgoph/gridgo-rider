@@ -1749,7 +1749,79 @@ export type RiderWallet = {
   topupAmountsMinor: number[];
   /** The commission-free week (gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`). Absent on an older API. */
   commissionFree?: CommissionFree | null;
+  /** Daily rider payouts (gridgo-api `docs/RIDER_PAYOUTS_API.md`). Absent on an older API. */
+  payouts?: RiderPayoutSummary | null;
 };
+
+/** One payout bucket: the server's total and how many deliveries it covers. */
+export type RiderPayoutTotal = { amountMinor: number; deliveryCount: number };
+
+/**
+ * Where the rider's prepaid delivery earnings stand. `toBePaid` already
+ * includes `failed`: earnings from a payout that could not be sent wait for
+ * the next one. Times are the server's; the cutoff is the shop payout time.
+ */
+export type RiderPayoutSummary = {
+  toBePaid: RiderPayoutTotal;
+  onHold: RiderPayoutTotal;
+  paid: RiderPayoutTotal;
+  failed: RiderPayoutTotal;
+  date: string;
+  cutoffAt: string;
+  payoutTime: string;
+  timeZone: string;
+  nextCutoffAt: string;
+  simulated: boolean;
+};
+
+export type RiderPayoutStatus = "pending" | "paid" | "failed";
+
+/** Where one delivery's earning stands on the payout ledger. */
+export type DeliveryPayoutStatus = "to_be_paid" | "on_hold" | "paid" | "failed";
+
+export type RiderPayoutOrder = {
+  orderId: string;
+  completedAt: string;
+  amountMinor: number;
+  commissionFree: boolean;
+  onHold: boolean;
+};
+
+/** One daily payout attempt, as the rider may read it (no destination details). */
+export type RiderPayout = {
+  id: string;
+  status: RiderPayoutStatus;
+  date: string;
+  cutoffAt: string;
+  createdAt: string;
+  simulated: boolean;
+  deliveryCount: number;
+  amountMinor: number;
+  orders: RiderPayoutOrder[];
+  paidAt: string | null;
+  reference: string | null;
+  receiptFileId: string | null;
+  failedAt: string | null;
+  failureCode: string | null;
+  failureMessage: string | null;
+};
+
+export type RiderPayoutPage = { payouts: RiderPayout[]; nextOffset: number | null };
+
+/** The rider's own payout history, newest settlement date first. */
+export async function listRiderPayouts(
+  options: { offset?: number; limit?: number; status?: RiderPayoutStatus } = {},
+): Promise<RiderPayoutPage> {
+  const query = new URLSearchParams();
+  if (options.status) query.set("status", options.status);
+  if (options.limit != null) query.set("limit", String(options.limit));
+  if (options.offset) query.set("offset", String(options.offset));
+  const suffix = query.toString();
+  const result = await request<{ payouts?: RiderPayout[]; nextOffset?: number | null }>(
+    `/me/rider-payouts${suffix ? `?${suffix}` : ""}`,
+  );
+  return { payouts: result.payouts ?? [], nextOffset: result.nextOffset ?? null };
+}
 
 /** One completed trip on the wallet read, newest first. Amounts are the server's, never recomputed. */
 export type WalletDelivery = {
@@ -1764,6 +1836,10 @@ export type WalletDelivery = {
   commissionFree: boolean;
   serviceFeeCustodyMinor: number;
   shopDeductionCustodyMinor: number;
+  /** Prepaid deliveries on the payout ledger only; absent for cash and older deliveries. */
+  payoutStatus?: DeliveryPayoutStatus;
+  payoutId?: string | null;
+  simulated?: boolean;
 };
 
 export type WalletActivity = {
