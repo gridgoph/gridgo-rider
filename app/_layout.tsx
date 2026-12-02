@@ -468,11 +468,6 @@ function RootStack() {
         name="wallet/topup"
         options={{ title: "Top up wallet", ...multiOriginPushedScreenOptions }}
       />
-      {/* Daily rider payouts (gridgo-api#509): the QR GRIDGO pays the rider to. */}
-      <Stack.Screen
-        name="wallet/payout-details"
-        options={{ title: "Payout details", ...multiOriginPushedScreenOptions }}
-      />
       <Stack.Screen
         name="trip/pickup"
         options={{ title: "Shop check", ...multiOriginPushedScreenOptions }}

@@ -21,11 +21,12 @@ import { EarningsSkeleton } from "@/components/SkeletonScreens";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
+import type { RiderPayoutAccount } from "@/lib/riderOnboarding";
 import { useApproval } from "@/hooks/useApproval";
 import { cashEnabled, chipPesos } from "@/lib/cash";
 import { afterFreeWeekNote, freeDeliveriesByOrder, freeWeekCard } from "@/lib/commissionFree";
 import { earningsDayLabel, summariseEarnings } from "@/lib/riderEarnings";
-import { deliveryPayoutChip, PAYOUT_HOLD_COPY, timeLabel } from "@/lib/riderPayouts";
+import { deliveryPayoutChip, PAYOUT_HOLD_COPY, payoutAccountLine, timeLabel } from "@/lib/riderPayouts";
 import { useSession } from "@/store/session";
 
 /**
@@ -72,7 +73,7 @@ export default function WalletScreen() {
   const [cashOn, setCashOn] = useState(false);
   const [normalShareBps, setNormalShareBps] = useState<number | null>(null);
   // Undefined until read; null when the rider has not added a payout QR.
-  const [payoutAccount, setPayoutAccount] = useState<api.RiderPayoutAccount | null | undefined>(undefined);
+  const [payoutAccount, setPayoutAccount] = useState<RiderPayoutAccount | null | undefined>(undefined);
   const [payoutPage, setPayoutPage] = useState<api.RiderPayoutPage | null>(null);
   const [payoutError, setPayoutError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -252,7 +253,7 @@ export default function WalletScreen() {
           <PayoutsCard
             summary={payoutSummary}
             account={payoutAccount}
-            onPayoutDetails={() => router.push("/wallet/payout-details")}
+            onPayoutDetails={() => router.push("/wallet/payout")}
           />
         ) : null}
 
@@ -273,7 +274,7 @@ export default function WalletScreen() {
             <DestinationRow
               icon={QrCode}
               label="Payout details"
-              detail="The QR GRIDGO pays your deliveries to"
+              detail={payoutAccount === undefined ? "The QR GRIDGO pays your deliveries to" : payoutAccountLine(payoutAccount)}
               onPress={() => router.push("/wallet/payout")}
               last
             />

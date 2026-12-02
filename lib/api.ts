@@ -1823,48 +1823,6 @@ export async function listRiderPayouts(
   return { payouts: result.payouts ?? [], nextOffset: result.nextOffset ?? null };
 }
 
-export type PayoutHolder = "mine" | "family" | "other";
-
-/** Where GRIDGO sends this rider's payouts (gridgo-api `docs/RIDER_ONBOARDING_API.md`). */
-export type RiderPayoutAccount = {
-  accountName: string;
-  holder: PayoutHolder;
-  version: number;
-  updatedAt: string | null;
-  qr: { fileId: string; size?: number | null; readyAt?: string | null } | null;
-  consent: { accepted: boolean; wording: string; at?: string | null } | null;
-};
-
-export type RiderPayoutAccountRead = {
-  payoutAccount: RiderPayoutAccount | null;
-  consentWording: string;
-};
-
-export async function getRiderPayoutAccount(): Promise<RiderPayoutAccountRead> {
-  const result = await request<{ payoutAccount?: RiderPayoutAccount | null; consentWording?: string }>(
-    "/me/rider/payout-account",
-  );
-  return { payoutAccount: result.payoutAccount ?? null, consentWording: result.consentWording ?? "" };
-}
-
-/**
- * Save the payout QR, name and holder. `expectedVersion` is the version read
- * (0 to create); the consent is GRIDGO's wording, ticked on this save.
- */
-export async function saveRiderPayoutAccount(body: {
-  expectedVersion: number;
-  accountName: string;
-  holder: PayoutHolder;
-  qrFileId: string;
-  consent: { accepted: true; wording: string };
-}): Promise<RiderPayoutAccountRead> {
-  const result = await request<{ payoutAccount?: RiderPayoutAccount | null; consentWording?: string }>(
-    "/me/rider/payout-account",
-    { method: "PATCH", body: JSON.stringify(body) },
-  );
-  return { payoutAccount: result.payoutAccount ?? null, consentWording: result.consentWording ?? body.consent.wording };
-}
-
 /** One completed trip on the wallet read, newest first. Amounts are the server's, never recomputed. */
 export type WalletDelivery = {
   orderId: string;

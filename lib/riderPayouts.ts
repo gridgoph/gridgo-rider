@@ -1,12 +1,7 @@
-import type {
-  DeliveryPayoutStatus,
-  PayoutHolder,
-  RiderPayout,
-  RiderPayoutAccount,
-  RiderPayoutSummary,
-} from "@/lib/api";
+import type { DeliveryPayoutStatus, RiderPayout, RiderPayoutSummary } from "@/lib/api";
 import { formatPhp } from "@/lib/api";
 import { isSameLocalDay } from "@/lib/riderEarnings";
+import type { PayoutHolder, RiderPayoutAccount } from "@/lib/riderOnboarding";
 
 /**
  * Daily rider payouts, said the way a rider asks about them (gridgo-api
@@ -145,7 +140,7 @@ export function holdNoticeBody(summary: RiderPayoutSummary): string {
     : `Reports about ${summary.onHold.deliveryCount} deliveries are open. Operations holds their payment until they decide who is responsible.`;
 }
 
-export const HOLDER_LABELS: Record<PayoutHolder, string> = {
+const HOLDER_LABELS: Record<PayoutHolder, string> = {
   mine: "Mine",
   family: "Family",
   other: "Someone else",

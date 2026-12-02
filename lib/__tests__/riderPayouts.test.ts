@@ -89,7 +89,7 @@ describe("riderPayouts", () => {
 
   it("payout details line: whose QR, or that there is none", () => {
     expect(payoutAccountLine(null)).toBe("Add the QR GRIDGO pays you to");
-    const base = { accountName: "Juan D.", version: 1, updatedAt: null, qr: { fileId: "f" }, consent: null };
+    const base = { accountName: "Juan D.", version: 1, updatedAt: "2026-12-01T08:00:00.000Z", qr: { fileId: "f" } };
     expect(payoutAccountLine({ ...base, holder: "mine" })).toBe("Juan D.");
     expect(payoutAccountLine({ ...base, holder: "family" })).toBe("Juan D. · Family");
     expect(payoutAccountLine({ ...base, holder: "mine", qr: null })).toBe("Add the QR GRIDGO pays you to");

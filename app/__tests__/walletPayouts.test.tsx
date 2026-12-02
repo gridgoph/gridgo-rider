@@ -152,7 +152,7 @@ describe("Wallet: daily payouts", () => {
     expect(screen.queryByText(/Top up/)).toBeNull();
 
     fireEvent.press(screen.getByLabelText("Payout details"));
-    expect(router.push).toHaveBeenCalledWith("/wallet/payout-details");
+    expect(router.push).toHaveBeenCalledWith("/wallet/payout");
   });
 
   it("a failed payout says so and opens the payout QR", async () => {
@@ -163,7 +163,7 @@ describe("Wallet: daily payouts", () => {
     expect(await screen.findByText("We could not pay you today. Check your payout QR.")).toBeTruthy();
     expect(screen.getByText(/₱119.20 for 1 delivery moves to the next payout/)).toBeTruthy();
     fireEvent.press(screen.getByText("Check payout QR"));
-    expect(router.push).toHaveBeenCalledWith("/wallet/payout-details");
+    expect(router.push).toHaveBeenCalledWith("/wallet/payout");
   });
 
   it("an earning held by an open report shows On hold with the reason", async () => {

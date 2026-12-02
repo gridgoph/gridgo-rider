@@ -1,12 +1,12 @@
-import { QrCode, TriangleAlert } from "lucide-react-native";
+import { TriangleAlert } from "lucide-react-native";
 import { Text, View } from "react-native";
 
-import { DestinationRow } from "@/components/DestinationRow";
 import { EarningAmount } from "@/components/EarningAmount";
 import { InlineNotice } from "@/components/InlineNotice";
 import { StatusChip } from "@/components/StatusChip";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
+import type { RiderPayoutAccount } from "@/lib/riderOnboarding";
 import {
   cutoffRuleLine,
   deliveriesLabel,
@@ -14,20 +14,19 @@ import {
   holdNoticeBody,
   nextPayoutLine,
   PAYOUT_FAILED_COPY,
-  payoutAccountLine,
   showsFailedNotice,
 } from "@/lib/riderPayouts";
 
 type Props = {
   summary: api.RiderPayoutSummary;
   /** Undefined while it loads; null when the rider has none yet. */
-  account: api.RiderPayoutAccount | null | undefined;
+  account: RiderPayoutAccount | null | undefined;
   onPayoutDetails: () => void;
 };
 
 /**
  * Where the rider's prepaid earnings stand (gridgo-api#509): To be paid, On
- * hold and Paid, with the next payout time and the way to the payout QR.
+ * hold and Paid, with the next payout time.
  *
  * To be paid is the rider's own money, so it takes the earnings mark; On hold
  * and Paid stay ink. A payout that could not be sent, and a missing QR, lead
@@ -90,16 +89,6 @@ export function PayoutsCard({ summary, account, onPayoutDetails }: Props) {
           <TotalRow label="Paid" total={summary.paid} />
           <Text className="text-caption text-text-muted">{cutoffRuleLine(summary)}</Text>
         </View>
-      </View>
-
-      <View className="gg-card-flush">
-        <DestinationRow
-          icon={QrCode}
-          label="Payout details"
-          detail={account === undefined ? "Loading…" : payoutAccountLine(account)}
-          onPress={onPayoutDetails}
-          last
-        />
       </View>
     </View>
   );
