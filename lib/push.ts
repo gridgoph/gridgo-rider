@@ -309,7 +309,9 @@ export function pushOffer(input: {
 }): PushOffer {
   if (!input.supported) return "hidden";
   if (!input.signedIn) return input.permission === "undetermined" ? "ask" : "hidden";
-  if (input.failed) return input.permission === "blocked" ? "settings" : "retry";
+  if (input.failed && (Platform.OS !== "ios" || input.permission === "granted")) {
+    return input.permission === "blocked" ? "settings" : "retry";
+  }
   // Permission on, channel quiet: the push arrives and nobody hears it. Only
   // the channel's own settings screen can change that.
   if (input.permission === "granted" && input.channel === "off") return "muted";
@@ -344,6 +346,13 @@ export function pushOfferCopy(
     };
   }
   if (offer === "retry") {
+    if (Platform.OS === "ios") {
+      return {
+        title: "Finish setting up alerts",
+        body: "Alerts are allowed. Finish connecting this phone to get job offers and trip updates while GRIDGO is closed. Your alerts still arrive in the app.",
+        action: "Try again",
+      };
+    }
     return {
       title: "This phone is not registered for alerts",
       body: "Permission is on, but we could not register this phone, so nothing will reach it while GRIDGO is closed. Your alerts still arrive in the app.",
