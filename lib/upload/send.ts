@@ -1,23 +1,15 @@
-/**
- * One upload, the way the rider's documents and payout QR are sent. The same
- * shape as gridgo-client's `lib/upload/send.ts` (gridgo-client#497).
- *
- * - A big photo is made smaller first (`preparePhoto`); a PDF never is.
- * - The request carries an `Idempotency-Key`. A retry of the same file passes
- *   the same key back in, so a GRIDGO that replays keys answers with the file
- *   it already stored. One that does not yet stores the bytes again, which is
- *   harmless: the slot binds only the newest id.
- * - Two clocks: a stalled line (no progress for 30 s while sending) is retried
- *   once automatically with the same key; the whole request has a budget
- *   sized to the file (`uploadTotalTimeoutMs`).
- *
- * `onProgress` reaching 1 means every byte left the phone. The screen then
- * says GRIDGO is checking the file (`uploadStage`), never "100%".
- */
-
 import * as api from "@/lib/api";
 import { preparePhoto, type PreparedAsset } from "@/lib/upload/compress";
-import { UPLOAD_STALL_MS, uploadTotalTimeoutMs } from "@/lib/upload/policy";
+import { uploadSizeError } from "@/lib/upload/failure";
+import {
+  RIDER_UPLOAD_LIMITS,
+  UPLOAD_CHECK_TIMEOUT_MS,
+  UPLOAD_STALL_MS,
+  uploadSizeIssue,
+  uploadTotalTimeoutMs,
+  type RiderUploadPurpose,
+} from "@/lib/upload/policy";
+import { uploadAssetSize } from "@/lib/upload/size";
 
 export type StartedUpload = api.UploadHandle & {
   /** The idempotency key this upload sent. Pass it back in to retry the same file. */
@@ -45,44 +37,85 @@ export function newUploadKey(): string {
   return "";
 }
 
+/** Prepare once, then retry with the same payload and key. */
 export function startUpload(
   asset: PreparedAsset,
-  purpose: string,
+  purpose: RiderUploadPurpose,
   onProgress?: (fraction: number | null) => void,
   { idempotencyKey }: { idempotencyKey?: string | null } = {},
 ): StartedUpload {
   const key = idempotencyKey || newUploadKey();
-  let cancelled = false;
+  const controller = new AbortController();
+  const cancelled = new api.ApiError(0, { error: "upload_cancelled" });
   let current: api.UploadHandle | null = null;
 
-  const send = (file: PreparedAsset) => {
-    current = api.uploadFile(file, purpose, onProgress, {
-      idempotencyKey: key || undefined,
-      stallMs: UPLOAD_STALL_MS,
-      totalMs: uploadTotalTimeoutMs(file.size ?? asset.size),
-    });
-    return current.done;
+  const checkSize = (file: PreparedAsset) => {
+    const size = uploadAssetSize(file);
+    const issue = uploadSizeIssue(size, RIDER_UPLOAD_LIMITS[purpose]);
+    if (issue) throw uploadSizeError(issue);
+    return size!;
   };
 
-  const done = (async () => {
+  const run = async () => {
+    const size = checkSize(asset);
     const file = await preparePhoto(asset, purpose);
-    if (cancelled) throw new api.ApiError(0, { error: "upload_cancelled" });
-    try {
-      return await send(file);
-    } catch (error) {
-      if (cancelled || api.apiErrorCode(error) !== "upload_stalled") throw error;
-      // The line went quiet mid-send. Once more, same file, same key.
-      onProgress?.(0);
-      return await send(file);
+    const finalSize = file === asset ? size : checkSize(file);
+    if (controller.signal.aborted) throw cancelled;
+    onProgress?.(0);
+    let retriesLeft = 3;
+    let retryStall = true;
+    for (;;) {
+      if (controller.signal.aborted) throw cancelled;
+      current = api.uploadFile({ ...file, size: finalSize }, purpose, onProgress, {
+        idempotencyKey: key || undefined,
+        stallMs: UPLOAD_STALL_MS,
+        totalMs: uploadTotalTimeoutMs(finalSize),
+        checkingMs: UPLOAD_CHECK_TIMEOUT_MS,
+      });
+      try {
+        return await current.done;
+      } catch (error) {
+        if (controller.signal.aborted) throw cancelled;
+        const code = api.apiErrorCode(error);
+        if (code === "file_too_large" && error instanceof api.ApiError && error.status === 413) {
+          throw new api.ApiError(413, { ...(error.body as Record<string, unknown>), size: finalSize });
+        }
+        if (code === "upload_stalled" && retryStall) {
+          retryStall = false;
+        } else if (code === "upload_in_progress" && error instanceof api.ApiError && retriesLeft > 0) {
+          const delay = error.retryAfterMs ?? 1000;
+          if (delay > 30_000) throw error;
+          retriesLeft -= 1;
+          onProgress?.(1);
+          await waitForRetry(delay, controller.signal);
+        } else {
+          throw error;
+        }
+        onProgress?.(0);
+      } finally {
+        current = null;
+      }
     }
-  })();
+  };
 
   return {
     key,
-    done,
+    done: run(),
     cancel: () => {
-      cancelled = true;
+      controller.abort();
       current?.cancel();
     },
   };
+}
+
+function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener("abort", finish, { once: true });
+  });
 }

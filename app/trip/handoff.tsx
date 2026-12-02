@@ -24,7 +24,7 @@ import { useThemeColors } from "@/hooks/useTheme";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import * as api from "@/lib/api";
-import { HANDOFF_SIGNATURE_TARGETS, uploadEvidence } from "@/lib/attachments";
+import { HANDOFF_SIGNATURE_TARGETS } from "@/lib/attachments";
 import {
   attestationLine,
   defaultSignerName,
@@ -54,6 +54,7 @@ import type { RiderRefusal } from "@/lib/riderRefusals";
 import { currentInspectionId, packedPhotoStored, ridersPack } from "@/lib/shopHandover";
 import type { SignatureStroke } from "@/lib/signature";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
 import { useSession } from "@/store/session";
 import { useTripProof } from "@/store/tripProof";
 
@@ -115,6 +116,7 @@ export default function HandoffSignatureScreen() {
   });
   // The clock the attestation reads "today" against, fixed when the screen opens.
   const [openedAtMs] = useState(() => Date.now());
+  const signatureUpload = useTripSignatureUpload(id, "pickup", HANDOFF_SIGNATURE_TARGETS);
   const [upload, setUpload] = useState<EvidenceUpload>(UPLOAD_IDLE);
   // The phase as of the last report, readable inside `submit` after awaits.
   const uploadRef = useRef<EvidenceUpload>(UPLOAD_IDLE);
@@ -191,6 +193,8 @@ export default function HandoffSignatureScreen() {
   }
 
   function strokesChanged(strokes: SignatureStroke[], padWidth: number) {
+    signatureUpload.reset();
+    reportUpload(UPLOAD_IDLE);
     setInked(strokes.length > 0);
     // New ink means a new signature: a file stored for the old one no longer
     // stands for what is on the paper.
@@ -217,16 +221,11 @@ export default function HandoffSignatureScreen() {
   /** The PNG on the server and attached to the job, or the id already there. */
   async function storeSignature(orderIdToAttach: string): Promise<string> {
     if (storedFileId) return storedFileId;
-    const uri = await padRef.current?.toPngFile();
-    if (!uri) throw new Error("signature_pad_not_ready");
-    const file = await handoffSignatureEvidence(uri);
-    const handle = uploadEvidence({
-      orderId: orderIdToAttach,
-      evidence: file,
-      targets: HANDOFF_SIGNATURE_TARGETS,
-      onPhase: reportUpload,
-    });
-    const stored = await handle.result;
+    const stored = await signatureUpload.save(orderIdToAttach, async () => {
+      const uri = await padRef.current?.toPngFile();
+      if (!uri) throw new Error("signature_pad_not_ready");
+      return handoffSignatureEvidence(uri);
+    }, reportUpload);
     const fileId = stored.handoff_signature;
     if (!fileId) throw new Error("signature_not_stored");
     saveSignature(orderIdToAttach, { storedFileId: fileId });
@@ -275,6 +274,7 @@ export default function HandoffSignatureScreen() {
         "The handoff was not recorded. Do not take the package until it is — try again.",
       );
       if (api.apiErrorCode(e) === "invalid_handoff_signature" && order) {
+        signatureUpload.reset();
         saveSignature(order.id, { storedFileId: null });
       }
       // A step the server says is missing: read the job again so the screen
@@ -427,7 +427,7 @@ export default function HandoffSignatureScreen() {
               </View>
 
               {status?.detail && status.tone === "error" && !submitError ? (
-                <Text className="text-body text-error">{status.detail}</Text>
+                <Text className="text-body text-error" accessibilityRole="alert">{status.detail}</Text>
               ) : null}
             </View>
 
@@ -493,7 +493,11 @@ export default function HandoffSignatureScreen() {
         )}
       </StickyActionBar>
 
-      <BlockingOverlay visible={busy} label="Recording the handoff…" />
+      <BlockingOverlay
+        visible={busy}
+        label={upload.phase === "sending" ? "Sending signature…" : upload.phase === "processing" ? "Checking file…" : "Recording the handoff…"}
+        onStopUpload={upload.phase === "sending" || upload.phase === "processing" ? signatureUpload.stop : undefined}
+      />
     </Screen>
   );
 }

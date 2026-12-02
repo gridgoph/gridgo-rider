@@ -221,7 +221,8 @@ export default function DocumentsStep() {
     }
   }
 
-  const licenseUpload = upload.uploads.drivers_license ?? upload.uploads.drivers_license_back ?? null;
+  const licenseSlot = upload.uploads.drivers_license ? "drivers_license" : "drivers_license_back";
+  const licenseUpload = upload.uploads[licenseSlot] ?? null;
   const licenseStatus = front && back
     ? front.expiresOn
       ? `Added · expires ${formatLicenseExpiry(front.expiresOn)}`
@@ -260,6 +261,7 @@ export default function DocumentsStep() {
         disabled={locked}
         upload={upload.uploads.or_cr}
         onRetry={() => upload.retry("or_cr")}
+        onStop={() => upload.stop("or_cr")}
       >
         {chooser("or_cr", "OR/CR")}
       </DocumentCard>
@@ -275,6 +277,7 @@ export default function DocumentsStep() {
         disabled={locked}
         upload={upload.uploads.motorcycle_photo}
         onRetry={() => upload.retry("motorcycle_photo")}
+        onStop={() => upload.stop("motorcycle_photo")}
       >
         <StepField label="Short description">
           <TextInput
@@ -302,6 +305,7 @@ export default function DocumentsStep() {
         disabled={locked}
         upload={upload.uploads.resume}
         onRetry={() => upload.retry("resume")}
+        onStop={() => upload.stop("resume")}
       >
         {chooser("resume", "Resume")}
       </DocumentCard>
@@ -327,10 +331,14 @@ export default function DocumentsStep() {
         onThumb={locked ? undefined : (index) => openLicense(index === 1 ? 1 : 0)}
         icon="file"
         actionLabel={front && back && !expiryChanged ? "Retake" : "Add"}
-        onAction={() => (expiryChanged ? openLicense(0) : openLicense())}
+        onAction={() => {
+          if (licenseUpload?.error) openLicense(licenseSlot === "drivers_license" ? 0 : 1);
+          else openLicense(expiryChanged ? 0 : undefined);
+        }}
         disabled={locked}
         upload={licenseUpload}
-        onRetry={() => upload.retry(upload.uploads.drivers_license ? "drivers_license" : "drivers_license_back")}
+        onRetry={() => upload.retry(licenseSlot)}
+        onStop={() => upload.stop(licenseSlot)}
       >
         {askExpiry ? (
           <StepField
@@ -362,6 +370,7 @@ export default function DocumentsStep() {
         disabled={locked}
         upload={upload.uploads.plate_photo}
         onRetry={() => upload.retry("plate_photo")}
+        onStop={() => upload.stop("plate_photo")}
       >
         {plateMissing ? (
           <StepField label="Plate number" hint="The plate on the motorcycle you ride for GRIDGO.">

@@ -182,6 +182,7 @@ export function PayoutQrScreen({ from }: { from: "apply" | "wallet" }) {
           onAction={() => upload.open("payout_qr")}
           upload={going}
           onRetry={() => upload.retry("payout_qr")}
+          onStop={() => upload.stop("payout_qr")}
         >
           {upload.choosing === "payout_qr" ? (
             <SourceChoice

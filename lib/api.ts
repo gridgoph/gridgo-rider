@@ -1,5 +1,6 @@
 import { assertLiveGeneration, liveGeneration } from "@/lib/live";
 import Constants from "expo-constants";
+import { File as LocalFile, UploadType } from "expo-file-system";
 import { Platform } from "react-native";
 
 import { shouldInvalidateSessionOnStatus } from "@/lib/authGate";
@@ -532,6 +533,10 @@ export type StoredFile = {
     | "mockup"
     | "fulfilment_proof"
     | "delivery_photo"
+    | "delivery_package_photo"
+    | "packing_photo"
+    | "handoff_signature"
+    | "acknowledgement_signature"
     | "service_image"
     | "verification_document"
     /** A sample photo on one of the shop's own listings. Provisional. */
@@ -832,6 +837,7 @@ export async function sessionBearerPresent(): Promise<boolean> {
 export class ApiError extends Error {
   status: number;
   body: unknown;
+  retryAfterMs?: number;
   /**
    * A confirmed 401 on a `holdUnauthorized` request: the session is over, but
    * the caller ends it with {@link endExpiredSession} once it has said why.
@@ -1341,56 +1347,45 @@ export async function submitRiderApplication(
 }
 
 /* --------------------------------------------------------------------------
-   Files — `POST /files` (gridgo-api `docs/STORAGE_API.md`)
-
-   The same transport as gridgo-client's `uploadFile` (gridgo-client#497):
-   progress, an `Idempotency-Key`, a stall clock and a total clock. Screens go
-   through `lib/upload/send.ts`, which adds the photo shrink and the one
-   automatic retry of a stalled line.
+   Files — `POST /files` (gridgo-api `docs/STORAGE_API.md`).
    -------------------------------------------------------------------------- */
 
 export type UploadAsset = {
-  /** Local file URI from the picker or camera. Never read into memory. */
+  /** Local file URI from the picker or camera. */
   uri: string;
   name: string;
-  /** Picker MIME. iOS often reports a generic type; the server decides. */
   mimeType?: string | null;
-  /** Bytes in the file, when known: sizes the upload's total time budget. */
   size?: number | null;
+  /** The browser picker already has a File. Reuse it for the multipart body. */
+  file?: Blob;
 };
 
 export type UploadHandle = {
-  /** Resolves only when the server answers `201` with a file id. */
+  /** Resolves after a file ID is confirmed by creation or matching replay. */
   done: Promise<{ fileId: string }>;
-  /** Abandon the transfer. */
   cancel: () => void;
 };
 
 export type UploadOptions = {
-  /** Sent as `Idempotency-Key`; a retry of the same file sends the same key. */
   idempotencyKey?: string;
-  /** No progress for this long while bytes are still going: `upload_stalled`. */
+  /** No new bytes for this long during transfer. */
   stallMs?: number;
-  /** The whole request, from send to answer: `upload_timeout`. */
+  /** Transfer budget, including initial connection. */
   totalMs?: number;
+  /** Server response budget after the transfer finishes. */
+  checkingMs?: number;
 };
 
-async function uploadFilePart(asset: UploadAsset): Promise<Blob> {
-  if (Platform.OS === "web") {
-    const response = await fetch(asset.uri);
-    const blob = await response.blob();
-    return new File([blob], asset.name, { type: asset.mimeType || blob.type || "application/octet-stream" });
-  }
-  // React Native's FormData streams a file part of this shape from the URI.
-  return { uri: asset.uri, name: asset.name, type: asset.mimeType || "application/octet-stream" } as unknown as Blob;
+function retryAfterMs(value: string | null | undefined): number | undefined {
+  if (!value) return undefined;
+  if (/^\d+$/.test(value.trim())) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : undefined;
 }
 
 /**
- * Stream one file to `POST /files`.
- *
- * XMLHttpRequest, not fetch: it reports upload progress, and React Native's
- * implementation streams the multipart part from the URI. `onProgress`
- * reaching 1 means the bytes left the phone — not that GRIDGO has the file.
+ * Device tasks stream from disk and report multipart progress. On web XHR
+ * provides progress, and the browser's FormData streams the picked file.
  */
 export function uploadFile(
   asset: UploadAsset,
@@ -1399,12 +1394,17 @@ export function uploadFile(
   options: UploadOptions = {},
 ): UploadHandle {
   const owner = liveGeneration();
-  let cancelled = false;
+  const provider = tokenProvider;
+  const url = `${getApiBase()}/files`;
+  const mimeType = asset.mimeType || "application/octet-stream";
+  const controller = new AbortController();
+  const cancelled = new ApiError(0, { error: "upload_cancelled" });
+  const cancellation = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(cancelled), { once: true });
+  });
 
-  let abortCurrent: (() => void) | null = null;
-
-  const transfer = (token: string, filePart: Blob) =>
-    new Promise<{ status: number; data: unknown }>((resolve, reject) => {
+  const transfer = (token: string, filePart: Blob | null) =>
+    new Promise<{ status: number; data: unknown; retryAfter?: string | null }>((resolve, reject) => {
       const headers: Record<string, string> = {
         Accept: "application/json",
         Authorization: `Bearer ${token}`,
@@ -1413,161 +1413,170 @@ export function uploadFile(
       };
       if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
 
-      // A slow answer and a dead line are different things. The stall clock
-      // runs only while bytes are still going; GRIDGO checking the file once
-      // every byte is out is not a stall.
-      let ended: "stalled" | "timeout" | null = null;
+      let abort: (() => void) | undefined;
+      let settled = false;
       let sentAll = false;
-      let stallTimer: ReturnType<typeof setTimeout> | null = null;
-      const stopStall = () => {
-        if (stallTimer) clearTimeout(stallTimer);
-        stallTimer = null;
+      let lastLoaded = 0;
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(stallTimer);
+        clearTimeout(deadline);
+        controller.signal.removeEventListener("abort", cancelTransfer);
+        return true;
       };
+      const fail = (error: ApiError) => {
+        if (!finish()) return;
+        reject(error);
+        abort?.();
+      };
+      const cancelTransfer = () => fail(cancelled);
+      const stopWith = (error: string) => fail(new ApiError(0, { error }));
       const armStall = () => {
-        stopStall();
-        if (!options.stallMs) return;
-        stallTimer = setTimeout(() => {
-          ended = "stalled";
-          abortCurrent?.();
-        }, options.stallMs);
+        clearTimeout(stallTimer);
+        if (options.stallMs) stallTimer = setTimeout(() => stopWith("upload_stalled"), options.stallMs);
       };
-      const totalTimer = options.totalMs
-        ? setTimeout(() => {
-            ended = "timeout";
-            stopStall();
-            abortCurrent?.();
-          }, options.totalMs)
-        : null;
-      const settle = () => {
-        stopStall();
-        if (totalTimer) clearTimeout(totalTimer);
-      };
-      armStall();
 
-      const sent = (loaded: number, total: number) => {
-        const fraction = total > 0 ? Math.min(1, loaded / total) : null;
-        if (fraction != null && fraction >= 1) {
+      const sent = (loaded: number, total: number, complete = false) => {
+        if (settled || sentAll) return;
+        const fraction = complete ? 1 : total > 0 ? Math.min(1, loaded / total) : null;
+        if (fraction === 1) {
           sentAll = true;
-          stopStall();
-        } else armStall();
+          clearTimeout(stallTimer);
+          if (options.checkingMs) {
+            clearTimeout(deadline);
+            deadline = setTimeout(() => stopWith("upload_unconfirmed"), options.checkingMs);
+          }
+        } else if (loaded > lastLoaded) {
+          lastLoaded = loaded;
+          armStall();
+        }
         if (owner === liveGeneration()) onProgress?.(fraction);
       };
-      const answered = (status: number, text: string) => {
-        settle();
-        let data: unknown = null;
-        if (text) {
-          try {
-            data = JSON.parse(text);
-          } catch {
-            data = text;
-          }
+      const answered = (status: number, text: string, retryAfter?: string | null) => {
+        if (!finish()) return;
+        let data: unknown = text || null;
+        try {
+          if (text) data = JSON.parse(text);
+        } catch {
+          // A proxy may send HTML instead of an API refusal.
         }
-        resolve({ status, data });
+        resolve({ status, data, retryAfter });
       };
-      const lost = () => {
-        settle();
-        if (ended || cancelled) {
-          reject(new ApiError(0, {
-            error: ended === "stalled" ? "upload_stalled" : ended === "timeout" ? "upload_timeout" : "upload_cancelled",
-          }));
-          return;
-        }
-        // Every byte went: the answer went missing, not the file.
-        reject(new ApiError(0, { error: sentAll ? "upload_unconfirmed" : "upload_network" }));
-      };
+      const lost = () => stopWith(sentAll ? "upload_unconfirmed" : "upload_network");
 
-      if (Platform.OS === "android") {
-        // React Native's Android XHR counts every request byte twice and so
-        // rarely reports the last one: the line would sit on "Sending…" until
-        // the answer. Expo's native uploader (the one proof photos use)
-        // streams the same file from its URI and counts it once.
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { createUploadTask, FileSystemUploadType } = require("expo-file-system/legacy") as typeof import("expo-file-system/legacy");
-        const task = createUploadTask(
-          `${getApiBase()}/files`,
-          asset.uri,
-          {
-            httpMethod: "POST",
-            uploadType: FileSystemUploadType.MULTIPART,
-            fieldName: "file",
-            mimeType: asset.mimeType || "application/octet-stream",
-            parameters: { purpose },
-            headers,
-          },
-          (progress) => sent(progress.totalBytesSent, progress.totalBytesExpectedToSend),
-        );
-        abortCurrent = () => void task.cancelAsync();
-        task.uploadAsync().then(
-          (result) => (result && !ended && !cancelled ? answered(result.status, result.body) : lost()),
-          lost,
-        );
+      if (controller.signal.aborted) {
+        cancelTransfer();
         return;
       }
+      controller.signal.addEventListener("abort", cancelTransfer, { once: true });
+      if (options.totalMs) deadline = setTimeout(() => stopWith("upload_timeout"), options.totalMs);
+      armStall();
 
-      const request = new XMLHttpRequest();
-      abortCurrent = () => request.abort();
-      const form = new FormData();
-      form.append("purpose", purpose);
-      form.append("file", filePart);
-      request.open("POST", `${getApiBase()}/files`);
-      // Content-Type stays unset: the platform writes the multipart boundary.
-      for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
-      if (request.upload) {
-        request.upload.onprogress = (event: ProgressEvent) => sent(event.loaded, event.lengthComputable ? event.total : 0);
+      try {
+        if (!filePart) {
+          const task = new LocalFile(asset.uri).createUploadTask(url, {
+            uploadType: UploadType.MULTIPART,
+            fieldName: "file",
+            mimeType,
+            parameters: { purpose },
+            headers,
+            onProgress: ({ bytesSent, totalBytes }) => sent(bytesSent, totalBytes),
+          });
+          abort = () => task.cancel();
+          void task.uploadAsync().then((result) => {
+            const retryAfter = Object.entries(result.headers ?? {})
+              .find(([name]) => name.toLowerCase() === "retry-after")?.[1];
+            answered(result.status, result.body, retryAfter);
+          }, lost);
+          return;
+        }
+
+        const xhr = new XMLHttpRequest();
+        abort = () => xhr.abort();
+        const form = new FormData();
+        form.append("purpose", purpose);
+        form.append("file", filePart, asset.name);
+        xhr.open("POST", url);
+        for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+        xhr.upload.onprogress = (event) => sent(event.loaded, event.lengthComputable ? event.total : 0);
+        xhr.upload.onload = () => sent(0, 0, true);
+        xhr.onload = () => answered(xhr.status, xhr.responseText || "", xhr.getResponseHeader("Retry-After"));
+        xhr.onerror = lost;
+        xhr.ontimeout = () => stopWith("upload_timeout");
+        xhr.onabort = lost;
+        xhr.send(form);
+      } catch {
+        lost();
       }
-      request.onload = () => answered(request.status, typeof request.responseText === "string" ? request.responseText : "");
-      request.onerror = lost;
-      request.ontimeout = () => {
-        settle();
-        reject(new ApiError(0, { error: "upload_timeout" }));
-      };
-      request.onabort = lost;
-      request.send(form);
     });
 
-  const done = (async () => {
+  const send = async () => {
     const token = await resolveBearer();
     assertLiveGeneration(owner);
     if (!token) throw new ApiError(401, { error: "unauthorized" });
-    const filePart = await uploadFilePart(asset);
-    if (cancelled) throw new ApiError(0, { error: "upload_cancelled" });
+    if (controller.signal.aborted) throw cancelled;
+    let filePart: Blob | null = null;
+    if (Platform.OS === "web") {
+      try {
+        filePart = asset.file ?? await (await fetch(asset.uri, { signal: controller.signal })).blob();
+      } catch {
+        if (controller.signal.aborted) throw cancelled;
+        throw new ApiError(400, { error: "upload_unreadable" });
+      }
+    }
+    assertLiveGeneration(owner);
     let reply = await transfer(token, filePart);
-    // A picker sends the app to the background; the cached Clerk token can
-    // be past its minute when the file comes back. One fresh mint, one retry.
-    if (reply.status === 401 && tokenProvider) {
-      const fresh = await resolveBearer({ skipCache: true }).catch(() => null);
+    // A picker can return after Clerk's cached token expires. Share the refresh.
+    if (reply.status === 401 && provider) {
+      const fresh = await refreshBearer(provider);
       assertLiveGeneration(owner);
-      if (cancelled) throw new ApiError(0, { error: "upload_cancelled" });
       if (fresh) reply = await transfer(fresh, filePart);
     }
     assertLiveGeneration(owner);
-    if (reply.status === 201) {
-      const fileId = (reply.data as { file?: { fileId?: string } } | null)?.file?.fileId;
-      if (fileId) return { fileId };
-      // A 201 without an id is not success; never invent one.
+    if (reply.status === 201 || reply.status === 200) {
+      const file = (reply.data as { file?: { fileId?: unknown; purpose?: unknown; state?: unknown; size?: unknown } } | null)?.file;
+      const matchingReplay = options.idempotencyKey && file?.purpose === purpose && file.state === "ready" &&
+        (asset.size == null || asset.size === file.size);
+      if (typeof file?.fileId === "string" && file.fileId && (reply.status === 201 || matchingReplay)) {
+        return { fileId: file.fileId };
+      }
       throw new ApiError(0, { error: "upload_unconfirmed" });
     }
     reportUpdateRequired(reply.status, reply.data);
-    throw new ApiError(reply.status, reply.data);
-  })();
-
-  return {
-    done,
-    cancel: () => {
-      cancelled = true;
-      abortCurrent?.();
-    },
+    const error = new ApiError(reply.status, reply.data);
+    error.retryAfterMs = retryAfterMs(reply.retryAfter);
+    throw error;
   };
+
+  return { done: Promise.race([send(), cancellation]), cancel: () => controller.abort() };
+}
+
+/** Bind a ready trip evidence file to the job. */
+export async function attachEvidenceFile(
+  fileId: string,
+  target: { orderId: string; milestoneCode?: "delivered" },
+  signal: AbortSignal,
+): Promise<void> {
+  await request(`/files/${encodeURIComponent(fileId)}/attach`, {
+    method: "POST",
+    body: JSON.stringify(target),
+    signal,
+  });
 }
 
 /** Bind an uploaded `rider_verification_document` file to one document slot. */
 export async function attachRiderDocument(
   fileId: string,
   target: { riderDocumentType: string; expiresOn?: string; description?: string },
+  signal?: AbortSignal,
 ): Promise<void> {
   await request(`/files/${encodeURIComponent(fileId)}/attach`, {
     method: "POST",
     body: JSON.stringify(target),
+    signal,
   });
 }
 

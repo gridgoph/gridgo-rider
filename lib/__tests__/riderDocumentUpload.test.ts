@@ -14,6 +14,13 @@ jest.mock("@/lib/api", () => ({}));
 jest.mock("@/lib/chatImages", () => ({}));
 jest.mock("@/lib/webFilePick", () => ({ canPickOnWeb: () => false, pickFileOnWeb: jest.fn() }));
 
+const mockFileInfo = jest.fn();
+jest.mock("expo-file-system", () => ({
+  File: class {
+    info() { return mockFileInfo(); }
+  },
+}));
+
 const getDocument = DocumentPicker.getDocumentAsync as jest.Mock;
 const library = ImagePicker.launchImageLibraryAsync as jest.Mock;
 
@@ -48,12 +55,29 @@ describe("choosing a rider document on a phone", () => {
     expect(picked.ok).toBe(true);
   });
 
+  it.each([
+    [20 * 1024 * 1024, undefined],
+    [20 * 1024 * 1024 + 1, "file_too_large"],
+    [0, "file_empty"],
+  ])("checks a missing picker size against the on-disk %s bytes", async (size, code) => {
+    mockFileInfo.mockReturnValue({ exists: true, size });
+    getDocument.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///cache/resume.pdf", name: "resume.pdf", mimeType: "application/pdf" }],
+    });
+    expect(await pickRiderDocument("resume", "file")).toMatchObject({
+      ok: true,
+      file: { size },
+      ...(code ? { issue: { code } } : {}),
+    });
+  });
+
   it("refuses a file over the API's 20 MiB limit and treats a close as nothing", async () => {
     getDocument.mockResolvedValueOnce({
       canceled: false,
       assets: [{ uri: "file:///big.pdf", name: "big.pdf", mimeType: "application/pdf", size: 21 * 1024 * 1024 }],
     });
-    expect(await pickRiderDocument("or_cr", "file")).toEqual({ ok: false, reason: "too_large" });
+    expect(await pickRiderDocument("or_cr", "file")).toMatchObject({ ok: true, issue: { code: "file_too_large" } });
     getDocument.mockResolvedValueOnce({ canceled: true, assets: null });
     expect(await pickRiderDocument("or_cr", "file")).toEqual({ ok: false, reason: "cancelled" });
   });

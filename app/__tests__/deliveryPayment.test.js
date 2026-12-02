@@ -14,7 +14,7 @@ jest.mock("react-native", () => ({
   // jest-expo's preset reads Platform during setup, so a bare mock must still provide it.
   Platform: { OS: "android", select: (options) => options.android ?? options.default },
 }));
-jest.mock("expo-file-system/legacy", () => ({ createUploadTask: jest.fn(), FileSystemUploadType: {} }));
+jest.mock("@/hooks/useTripSignatureUpload", () => ({ useTripSignatureUpload: () => ({ reset: jest.fn(), stop: jest.fn() }) }));
 jest.mock("@/hooks/useLiveRefresh", () => ({ useLiveRefresh: jest.fn() }));
 jest.mock("@/lib/live", () => ({ liveGeneration: () => 1 }));
 jest.mock("@/lib/api", () => ({

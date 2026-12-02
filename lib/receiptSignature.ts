@@ -29,6 +29,7 @@ export function receiptSignatureBlockReason(input: {
   if (name) return name;
   if (!input.signed) return "Ask the person receiving the package to sign the receipt on your phone.";
   if (input.upload.phase === "sending" || input.upload.phase === "processing") return "Saving the signature…";
+  if (input.upload.phase === "failed" && !input.upload.retryable) return "Clear the signature and ask the recipient to sign again.";
   return null;
 }
 

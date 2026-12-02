@@ -7,7 +7,7 @@ import { setLiveOwner } from "@/lib/live";
 // Android XHR counts each byte twice and rarely reports the last one, so the
 // card would sit on "Sending…" until the answer. Same clocks, same key.
 
-type Progress = (event: { totalBytesSent: number; totalBytesExpectedToSend: number }) => void;
+type Progress = (event: { bytesSent: number; totalBytes: number }) => void;
 type Task = {
   url: string;
   uri: string;
@@ -20,26 +20,31 @@ type Task = {
 
 const mockTasks: Task[] = [];
 
-jest.mock("expo-file-system/legacy", () => ({
-  FileSystemUploadType: { MULTIPART: 1 },
-  createUploadTask: (url: string, uri: string, options: Task["options"], progress: Progress) => {
-    let finish: Task["finish"] = () => undefined;
-    let fail: Task["fail"] = () => undefined;
-    const done = new Promise<{ status: number; body: string } | undefined>((resolve, reject) => {
-      finish = resolve;
-      fail = () => reject(new Error("network"));
-    });
-    const task: Task = {
-      url,
-      uri,
-      options,
-      progress,
-      finish: (result) => finish(result),
-      fail: () => fail(),
-      cancelAsync: jest.fn(async () => finish(undefined)),
-    };
-    mockTasks.push(task);
-    return { uploadAsync: () => done, cancelAsync: task.cancelAsync };
+jest.mock("expo-file-system", () => ({
+  UploadType: { MULTIPART: 1 },
+  File: class {
+    uri: string;
+    constructor(uri: string) { this.uri = uri; }
+    createUploadTask(url: string, options: Task["options"] & { onProgress: Progress }) {
+      const { onProgress, ...headersAndParts } = options;
+      let finish: Task["finish"] = () => undefined;
+      let fail: Task["fail"] = () => undefined;
+      const done = new Promise<{ status: number; body: string } | undefined>((resolve, reject) => {
+        finish = resolve;
+        fail = () => reject(new Error("network"));
+      });
+      const task: Task = {
+        url,
+        uri: this.uri,
+        options: headersAndParts,
+        progress: onProgress,
+        finish,
+        fail,
+        cancelAsync: jest.fn(fail),
+      };
+      mockTasks.push(task);
+      return { uploadAsync: () => done, cancel: task.cancelAsync };
+    }
   },
 }));
 
@@ -82,9 +87,9 @@ it("reports Sending % and then every byte out, which the card shows as Checking"
   const progress = jest.fn();
   const upload = api.uploadFile(asset, "rider_verification_document", progress, { stallMs: 30_000, totalMs: 90_000 });
   await settle();
-  mockTasks[0].progress({ totalBytesSent: 250, totalBytesExpectedToSend: 1000 });
+  mockTasks[0].progress({ bytesSent: 250, totalBytes: 1000 });
   expect(progress).toHaveBeenLastCalledWith(0.25);
-  mockTasks[0].progress({ totalBytesSent: 1000, totalBytesExpectedToSend: 1000 });
+  mockTasks[0].progress({ bytesSent: 1000, totalBytes: 1000 });
   expect(progress).toHaveBeenLastCalledWith(1);
   // GRIDGO checking the file is not a stall.
   jest.advanceTimersByTime(60_000);
@@ -96,7 +101,7 @@ it("reports Sending % and then every byte out, which the card shows as Checking"
 it("calls a quiet line stalled and cancels the native task", async () => {
   const upload = api.uploadFile(asset, "rider_verification_document", undefined, { stallMs: 30_000, totalMs: 90_000 });
   await settle();
-  mockTasks[0].progress({ totalBytesSent: 10, totalBytesExpectedToSend: 1000 });
+  mockTasks[0].progress({ bytesSent: 10, totalBytes: 1000 });
   jest.advanceTimersByTime(30_000);
   expect(mockTasks[0].cancelAsync).toHaveBeenCalled();
   await expect(upload.done).rejects.toMatchObject({ body: { error: "upload_stalled" } });
@@ -105,7 +110,7 @@ it("calls a quiet line stalled and cancels the native task", async () => {
 it("says the answer went missing, not the file, when the line drops after every byte", async () => {
   const upload = api.uploadFile(asset, "rider_verification_document");
   await settle();
-  mockTasks[0].progress({ totalBytesSent: 1000, totalBytesExpectedToSend: 1000 });
+  mockTasks[0].progress({ bytesSent: 1000, totalBytes: 1000 });
   mockTasks[0].fail();
   await expect(upload.done).rejects.toMatchObject({ body: { error: "upload_unconfirmed" } });
 });
@@ -122,4 +127,23 @@ it("passes a refusal through with GRIDGO's answer", async () => {
   await settle();
   mockTasks[0].finish({ status: 413, body: JSON.stringify({ error: "file_too_large" }) });
   await expect(upload.done).rejects.toMatchObject({ status: 413, body: { error: "file_too_large" } });
+});
+
+it("keeps two device uploads isolated when one is cancelled", async () => {
+  const firstProgress = jest.fn();
+  const secondProgress = jest.fn();
+  const first = api.uploadFile(asset, "packing_photo", firstProgress, { idempotencyKey: "first" });
+  const second = api.uploadFile({ ...asset, uri: "file:///other.jpg" }, "packing_photo", secondProgress, { idempotencyKey: "second" });
+  const stopped = expect(first.done).rejects.toMatchObject({ body: { error: "upload_cancelled" } });
+  await settle();
+  mockTasks[0].progress({ bytesSent: 30, totalBytes: 100 });
+  first.cancel();
+  mockTasks[0].progress({ bytesSent: 99, totalBytes: 100 });
+  mockTasks[1].progress({ bytesSent: 100, totalBytes: 100 });
+  mockTasks[1].finish({ status: 201, body: JSON.stringify({ file: { fileId: "other" } }) });
+  await stopped;
+  await expect(second.done).resolves.toEqual({ fileId: "other" });
+  expect(firstProgress.mock.calls).toEqual([[0.3]]);
+  expect(secondProgress.mock.calls).toEqual([[1]]);
+  expect(mockTasks[1].cancelAsync).not.toHaveBeenCalled();
 });

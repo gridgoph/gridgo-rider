@@ -7,6 +7,8 @@ import { WhyWeAsk } from "@/components/legal/WhyWeAsk";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { SignaturePad, type SignaturePadHandle } from "@/components/SignaturePad";
 import { StatusChip } from "@/components/StatusChip";
+import { useSlowCheck } from "@/components/upload/UploadBar";
+import { useUploadAnnouncement } from "@/hooks/useUploadAnnouncement";
 import { useThemeColors } from "@/hooks/useTheme";
 import {
   type EvidenceUpload,
@@ -29,6 +31,7 @@ type Props = {
   onTakePhoto: () => void;
   onRetry: () => void;
   onClear: () => void;
+  onStop?: () => void;
   /** Signature is the delivery fallback; a failed pickup check is photo only. */
   onSignature?: (uri: string) => void;
   /** After a refusal that names a missing step: the way to it. */
@@ -58,6 +61,7 @@ export function EvidenceCapture({
   onTakePhoto,
   onRetry,
   onClear,
+  onStop,
   onSignature,
   failureAction,
   disabled = false,
@@ -70,7 +74,9 @@ export function EvidenceCapture({
 
   const status = uploadStatusLine(upload, evidence?.kind ?? "photo");
   const progress = uploadProgressFraction(upload);
-  const busy = disabled || isUploadInFlight(upload);
+  const inFlight = isUploadInFlight(upload);
+  const slow = useSlowCheck(upload.phase === "processing");
+  useUploadAnnouncement(status?.tone === "error" ? status.detail : status?.label ?? null);
 
   async function acceptSignature() {
     if (!onSignature) return;
@@ -116,7 +122,9 @@ export function EvidenceCapture({
           {status ? (
             <View className="gap-2">
               <View className="flex-row items-center justify-between gap-3">
-                <StatusChip tone={status.tone} label={status.label} icon={status.icon} />
+                <View accessibilityLiveRegion="polite">
+                  <StatusChip tone={status.tone} label={status.label} icon={status.icon} />
+                </View>
                 {progress != null ? (
                   <Text className="text-caption text-text-muted">
                     {Math.round(progress * 100)}%
@@ -152,7 +160,7 @@ export function EvidenceCapture({
                       : "text-caption text-text-muted"
                   }
                 >
-                  {status.detail}
+                  {slow ? "Still checking… Keep this screen open." : status.detail}
                 </Text>
               ) : null}
             </View>
@@ -166,9 +174,9 @@ export function EvidenceCapture({
               <SecondaryButton label={failureAction.label} onPress={failureAction.onPress} />
             ) : null}
             <SecondaryButton
-              label={evidence.kind === "photo" ? "Retake the photo" : "Capture it again"}
-              onPress={onClear}
-              disabled={busy}
+              label={inFlight && onStop ? "Stop upload" : evidence.kind === "photo" ? "Retake the photo" : "Capture it again"}
+              onPress={inFlight && onStop ? onStop : onClear}
+              disabled={disabled || (inFlight && !onStop)}
             />
           </View>
         </View>

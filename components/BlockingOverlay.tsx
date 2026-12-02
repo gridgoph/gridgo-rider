@@ -1,6 +1,7 @@
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 
+import { SecondaryButton } from "@/components/SecondaryButton";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useThemeColors } from "@/hooks/useTheme";
 import { motion } from "@/constants/theme";
@@ -9,6 +10,7 @@ type Props = {
   visible: boolean;
   /** What is happening, in the rider's terms: "Recording the pickup…". */
   label: string;
+  onStopUpload?: () => void;
 };
 
 /**
@@ -26,7 +28,7 @@ type Props = {
  * runs. The fade is 160ms and goes away entirely under reduced motion; the
  * scrim itself never does, because it is carrying state, not decoration.
  */
-export function BlockingOverlay({ visible, label }: Props) {
+export function BlockingOverlay({ visible, label, onStopUpload }: Props) {
   const colors = useThemeColors();
   const reduced = useReducedMotion();
 
@@ -47,12 +49,13 @@ export function BlockingOverlay({ visible, label }: Props) {
       accessibilityViewIsModal
       accessibilityLiveRegion="polite"
       // Announced as one thing; the label below is the same sentence on screen.
-      accessibilityRole="progressbar"
+      accessibilityRole={onStopUpload ? undefined : "progressbar"}
       accessibilityLabel={label}
     >
       <View className="items-center gap-3 rounded-card bg-surface px-6 py-5">
         <ActivityIndicator size="large" color={colors.accent} />
         <Text className="text-body text-text-primary">{label}</Text>
+        {onStopUpload ? <SecondaryButton label="Stop upload" onPress={onStopUpload} /> : null}
       </View>
     </Animated.View>
   );
