@@ -3,7 +3,6 @@ import { cancelDeviceRegistrations, serializeDeviceMutation, usePush } from "@/s
 import { useActiveTrip } from "@/store/activeTrip";
 import { useNotifications } from "@/store/notifications";
 import { usePlayOptIn } from "@/store/playOptIn";
-import { useTesterProgram } from "@/store/testerProgram";
 import { forgetAppleRevocation } from "@/store/accountDeletion";
 import { invalidate, setLiveOwner } from "@/lib/live";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -660,10 +659,6 @@ useSession.subscribe((state, previous) => {
   if (next !== (previous.user?.id ?? null)) {
     cancelDeviceRegistrations();
     forgetAppleRevocation();
-    // Tester reminders belong to the person signed in: signing out cancels
-    // them; another account re-plans them on its own read.
-    if (next) useTesterProgram.getState().reset();
-    else useTesterProgram.getState().forget();
     // The Play opt-in answer is one account's; the next is asked afresh.
     usePlayOptIn.getState().reset();
   }

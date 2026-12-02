@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, render } from "@testing-library/react-native";
+import * as Notifications from "expo-notifications";
 import * as SplashScreen from "expo-splash-screen";
+import { Platform } from "react-native";
 
 import RootLayout from "@/app/_layout";
 import { SESSION_STORAGE_KEY } from "@/lib/sessionStorage";
@@ -132,6 +134,30 @@ describe("startup can never hang", () => {
     await waitOutEveryDeadline();
 
     expect(mockShellMounted).toHaveBeenCalled();
+  });
+
+  it.each(["android", "ios"] as const)("cleans up the old tester program on %s before sign-in", async (os) => {
+    jest.replaceProperty(Platform, "OS", os);
+    stallSessionRead();
+    const legacyKey = "gridgo.rider.testerProgram.v1";
+    await AsyncStorage.setItem(legacyKey, '{"state":{"held":null},"version":0}');
+    await AsyncStorage.setItem("unrelated-state", "keep");
+
+    const reminderIds = ["gridgo-tester-morning-2026-12-02", "gridgo-tester-evening-2026-12-02"];
+    (Notifications.getAllScheduledNotificationsAsync as jest.Mock).mockResolvedValueOnce(
+      [...reminderIds, "trip-arrival"].map((identifier) => ({ identifier })),
+    );
+    const cancel = jest.mocked(Notifications.cancelScheduledNotificationAsync);
+    cancel.mockClear();
+    // A failed cancellation must leave the others eligible for cleanup.
+    cancel.mockRejectedValueOnce(new Error("Native cancellation failed"));
+
+    await render(<RootLayout />);
+
+    expect(mockShellMounted).not.toHaveBeenCalled();
+    expect(cancel.mock.calls).toEqual(reminderIds.map((identifier) => [identifier]));
+    expect(await AsyncStorage.getItem(legacyKey)).toBeNull();
+    expect(await AsyncStorage.getItem("unrelated-state")).toBe("keep");
   });
 
   it("hides the splash when the session read never comes back", async () => {

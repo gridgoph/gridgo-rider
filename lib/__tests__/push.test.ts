@@ -79,6 +79,10 @@ describe("parsePushData", () => {
 });
 
 describe("pushTargetRoute", () => {
+  it("uses the generic Alerts fallback for an old tester reminder", () => {
+    expect(pushTargetRoute(parsePushData({ type: "tester_reminder" }))).toBe("/alerts");
+  });
+
   it("opens the map for a job the rider already has in hand", () => {
     // The trip and its steps live on the map home (#180). The push carries no
     // order state, so the map fetches the trip as it always does.

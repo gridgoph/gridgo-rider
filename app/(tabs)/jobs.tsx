@@ -12,12 +12,12 @@ import { ApprovalNotice } from "@/components/ApprovalNotice";
 import { DestinationRow } from "@/components/DestinationRow";
 import { EmptyState } from "@/components/EmptyState";
 import { InlineNotice } from "@/components/InlineNotice";
+import { PlayOptInCard } from "@/components/PlayOptInCard";
 import { PushEnableCard } from "@/components/PushEnableCard";
 import { Screen } from "@/components/Screen";
 import { OfferListSkeleton } from "@/components/SkeletonScreens";
 import { OfferCard } from "@/components/OfferCard";
 import { ScreenHeader } from "@/components/ScreenHeader";
-import { TesterSlot } from "@/components/TesterSlot";
 import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
@@ -230,11 +230,7 @@ export default function JobsScreen() {
 
         <PushEnableCard />
 
-        {/*
-          A Google Play tester's day (nothing for anyone else). Only with no
-          job in hand, so it never moves a trip.
-        */}
-        {!approval.canWork || !hasActive ? <TesterSlot /> : null}
+        {!approval.canWork || !hasActive ? <PlayOptInCard /> : null}
 
         {/*
           With nothing else to show, closed is the whole answer and takes the
