@@ -1,5 +1,5 @@
 import { Bell, BellOff } from "lucide-react-native";
-import { Linking, Text, View } from "react-native";
+import { Linking, Platform, Text, View } from "react-native";
 
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { useThemeColors } from "@/hooks/useTheme";
@@ -55,6 +55,7 @@ export function PushEnableCard({ spacing }: Props) {
   if (offer === "hidden") return null;
 
   const copy = pushOfferCopy(offer, signedIn);
+  const busyLabel = Platform.OS === "ios" && offer === "retry" ? "Trying again…" : "Asking…";
 
   return (
     <View
@@ -76,7 +77,7 @@ export function PushEnableCard({ spacing }: Props) {
       </View>
       <Text className="text-body text-text-secondary">{copy.body}</Text>
       <SecondaryButton
-        label={busy ? "Asking…" : copy.action}
+        label={busy ? busyLabel : copy.action}
         disabled={busy}
         onPress={() => {
           // Permission is on but the channel is quiet. Only its own settings

@@ -27,6 +27,18 @@ type FirebaseMessagingNative = typeof import("@react-native-firebase/messaging")
 
 let cached: FirebaseMessaging | null | undefined;
 
+async function readFirebaseApnsToken(
+  native: FirebaseMessagingNative,
+  messaging: ReturnType<FirebaseMessagingNative["getMessaging"]>,
+): Promise<string | null> {
+  try {
+    return await native.getAPNSToken(messaging);
+  } catch {
+    // Firebase can reject this read before iOS has registered the app.
+    return null;
+  }
+}
+
 export function getFirebaseMessaging(): FirebaseMessaging | null {
   if (cached !== undefined) return cached;
   cached = null;
@@ -39,11 +51,12 @@ export function getFirebaseMessaging(): FirebaseMessaging | null {
     const native = require("@react-native-firebase/messaging") as FirebaseMessagingNative;
     const messaging = native.getMessaging();
     cached = {
-      getToken: async () => {
-        // Firebase registers with APNs by itself at launch; asking again is
-        // harmless and covers a launch where that had not finished yet.
-        if (!native.isDeviceRegisteredForRemoteMessages(messaging)) {
-          await native.registerDeviceForRemoteMessages(messaging);
+      getToken: async (readDeviceApnsToken) => {
+        // UIKit's registration flag can survive a relaunch. Firebase needs
+        // the APNs token in this process before it can request an FCM token.
+        if (!(await readFirebaseApnsToken(native, messaging))) {
+          const token = await readDeviceApnsToken();
+          await native.setAPNSToken(messaging, token);
         }
         return native.getToken(messaging);
       },

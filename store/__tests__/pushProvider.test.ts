@@ -30,13 +30,16 @@ describe.each([
     api.setTokenProvider(null);
     refresh = undefined;
     mockFirebase = firebase ? {
-      getToken: async () => "firebase-token:" + "x".repeat(64),
+      getToken: async (readApnsToken) => {
+        expect(await readApnsToken()).toBe("a".repeat(64));
+        return "firebase-token:" + "x".repeat(64);
+      },
       onTokenRefresh: (listener) => {
         refresh = listener;
         return () => undefined;
       },
     } : null;
-    native.getDevicePushTokenAsync.mockResolvedValue({ type: platform, data: "a".repeat(64) });
+    native.getDevicePushTokenAsync.mockReset().mockResolvedValue({ type: platform, data: "a".repeat(64) });
     fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue(new Response("{}", { status: 201 }));
   });
 
@@ -72,6 +75,37 @@ describe.each([
     } finally {
       unsubscribe();
     }
+  });
+
+  if (firebase) it("reports a failed registration and clears it only when a retry succeeds", async () => {
+    api.setToken("rider-session");
+    let finishRegistration!: (response: Response) => void;
+    const pendingResponse = new Promise<Response>((resolve) => { finishRegistration = resolve; });
+    let registrationStarted!: () => void;
+    const started = new Promise<void>((resolve) => { registrationStarted = resolve; });
+    fetchSpy
+      .mockImplementationOnce(() => {
+        registrationStarted();
+        return pendingResponse;
+      })
+      .mockResolvedValue(new Response("{}", { status: 201 }));
+    native.getDevicePushTokenAsync.mockRejectedValueOnce(new Error("Apple refused registration"));
+
+    await usePush.getState().registerIfGranted();
+    const failure = usePush.getState().error;
+    expect(failure).toEqual(expect.any(String));
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const retry = usePush.getState().registerIfGranted();
+    await Promise.race([started, retry]);
+    try {
+      expect(usePush.getState()).toMatchObject({ busy: true, error: failure });
+      expect(native.requestPermissionsAsync).not.toHaveBeenCalled();
+    } finally {
+      finishRegistration(new Response("{}", { status: 201 }));
+      await retry;
+    }
+    expect(usePush.getState()).toMatchObject({ busy: false, error: null, claimed: true });
   });
 
   function expectRegistration(token: string, claimed: boolean): void {
