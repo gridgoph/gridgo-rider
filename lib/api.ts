@@ -1355,6 +1355,8 @@ export type UploadAsset = {
   name: string;
   /** Picker MIME. iOS often reports a generic type; the server decides. */
   mimeType?: string | null;
+  /** Bytes in the file, when known: the progress total where the platform gives none. */
+  size?: number | null;
 };
 
 export type UploadHandle = {
@@ -1448,7 +1450,11 @@ export function uploadFile(
 
       if (request.upload) {
         request.upload.onprogress = (event: ProgressEvent) => {
-          const fraction = event.lengthComputable && event.total > 0 ? event.loaded / event.total : null;
+          // Android streams a file part and reports its total as -1; the
+          // file's own size stands in (the multipart framing is a few hundred
+          // bytes more, so the fraction is capped at 1).
+          const total = event.lengthComputable && event.total > 0 ? event.total : asset.size ?? 0;
+          const fraction = total > 0 ? Math.min(1, event.loaded / total) : null;
           if (fraction != null && fraction >= 1) {
             sentAll = true;
             stopStall();

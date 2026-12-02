@@ -99,3 +99,27 @@ it("tells a line lost after every byte went from one lost while sending", async 
   Xhr.all[1].onerror?.();
   await expect(sending.done).rejects.toMatchObject({ body: { error: "upload_network" } });
 });
+
+it("counts against the file's own size when Android reports no total, so Checking still comes", async () => {
+  const progress = jest.fn();
+  const upload = api.uploadFile({ ...asset, size: 1000 }, "rider_verification_document", progress, { stallMs: 30_000, totalMs: 90_000 });
+  await settle();
+  Xhr.all[0].upload.onprogress?.({ lengthComputable: true, loaded: 400, total: -1 } as ProgressEvent);
+  expect(progress).toHaveBeenLastCalledWith(0.4);
+  // The multipart framing makes the last report a little over the file size.
+  Xhr.all[0].upload.onprogress?.({ lengthComputable: true, loaded: 1180, total: -1 } as ProgressEvent);
+  expect(progress).toHaveBeenLastCalledWith(1);
+  // Every byte is out: GRIDGO checking it is not a stall.
+  jest.advanceTimersByTime(60_000);
+  expect(Xhr.all[0].abort).not.toHaveBeenCalled();
+  Xhr.all[0].answer(201, { file: { fileId: "file_9" } });
+  await expect(upload.done).resolves.toMatchObject({ fileId: "file_9" });
+});
+
+it("still says only Sending when neither the platform nor the picker knows the size", async () => {
+  const progress = jest.fn();
+  api.uploadFile(asset, "rider_verification_document", progress);
+  await settle();
+  Xhr.all[0].upload.onprogress?.({ lengthComputable: true, loaded: 400, total: -1 } as ProgressEvent);
+  expect(progress).toHaveBeenLastCalledWith(null);
+});

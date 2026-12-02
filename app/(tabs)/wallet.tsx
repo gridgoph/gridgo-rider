@@ -1,3 +1,4 @@
+import { QrCode } from "lucide-react-native";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -6,6 +7,7 @@ import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { ApprovalChip } from "@/components/ApprovalChip";
 import { ApprovalNotice } from "@/components/ApprovalNotice";
+import { DestinationRow } from "@/components/DestinationRow";
 import { CommissionFreeCard } from "@/components/CommissionFreeCard";
 import { EarningAmount } from "@/components/EarningAmount";
 import { EmptyState } from "@/components/EmptyState";
@@ -170,6 +172,18 @@ export default function WalletScreen() {
               router.push({ pathname: "/wallet/topup", params: amountMinor ? { amount: String(amountMinor) } : {} })
             }
           />
+        ) : null}
+
+        {approval.canWork ? (
+          <View className="gg-card-flush">
+            <DestinationRow
+              icon={QrCode}
+              label="Payout details"
+              detail="The QR GRIDGO pays your deliveries to"
+              onPress={() => router.push("/wallet/payout")}
+              last
+            />
+          </View>
         ) : null}
 
         {orders !== null && approval.canWork ? (

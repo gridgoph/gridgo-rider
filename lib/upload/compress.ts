@@ -15,7 +15,7 @@ import { Platform } from "react-native";
 import type { UploadAsset } from "@/lib/api";
 import { jpegName, photoPlan, resizeTarget } from "@/lib/upload/policy";
 
-export type PreparedAsset = UploadAsset & { size?: number | null };
+export type PreparedAsset = UploadAsset;
 
 type ImageManipulatorModule = typeof import("expo-image-manipulator");
 
@@ -45,6 +45,17 @@ function imageManipulator(): ImageManipulatorModule | null {
   return manipulatorModule;
 }
 
+function savedSize(uri: string): number | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { File } = require("expo-file-system") as typeof import("expo-file-system");
+    const size = new File(uri).size;
+    return size > 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A retry of the same picked photo reuses the smaller copy already made. */
 const prepared = new Map<string, PreparedAsset>();
 
@@ -66,8 +77,9 @@ export async function preparePhoto(asset: PreparedAsset, purpose: string): Promi
       uri: saved.uri,
       name: jpegName(asset.name),
       mimeType: "image/jpeg",
-      // Unknown until sent; the timeout budget falls back to the picked size.
-      size: asset.size ?? null,
+      // The real size: Android cannot tell the bytes sent of a streamed file
+      // part from its total, so the progress line counts against this.
+      size: savedSize(saved.uri) ?? asset.size ?? null,
     };
     prepared.set(cacheKey, result);
     return result;
