@@ -1,22 +1,24 @@
+import { Image } from "expo-image";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Check, Search, TriangleAlert } from "lucide-react-native";
+import { Check, ChevronLeft, Search, TriangleAlert } from "lucide-react-native";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AppState, Pressable, ScrollView, Text, View } from "react-native";
 
-import { SourceChoice, StoredThumb } from "@/components/apply/DocumentCard";
+import { SourceChoice, StoredThumb, UploadLine } from "@/components/apply/DocumentCard";
 import { PerkCard } from "@/components/apply/PerkCard";
 import { InlineNotice } from "@/components/InlineNotice";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { useConfirmedSignOut } from "@/hooks/useConfirmedSignOut";
-import { useDocumentUpload } from "@/hooks/useDocumentUpload";
+import { useDocumentUpload, type SlotUpload } from "@/hooks/useDocumentUpload";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import {
   applyScreenFor,
   currentDocument,
   DOCUMENT_TITLES,
+  hasStarted,
   okCards,
   reuploadTitle,
   sentAtLabel,
@@ -67,21 +69,28 @@ function TimelineStep({ state, title, detail }: { state: "done" | "current" | "t
   );
 }
 
-function ReuploadCard({ asked, replaced, thumbFileId, onRetake, busy, children }: {
+function ReuploadCard({ asked, replaced, thumbFileId, onRetake, upload, onRetry, children }: {
   asked: AskedDocument;
   replaced: boolean;
   /** The new file once replaced, else the one Operations sent back. */
   thumbFileId: string | null;
   onRetake: () => void;
-  busy: boolean;
+  /** The new photo on its way, or one that failed. */
+  upload?: SlotUpload;
+  onRetry: () => void;
   children?: ReactNode;
 }) {
   const title = DOCUMENT_TITLES[asked.kind];
+  const going = Boolean(upload && !upload.error);
   return (
     <View className={replaced ? "gap-3 rounded-card border border-outline bg-surface p-3" : "gap-3 rounded-card border-2 border-warning bg-surface p-3"}>
       <View className="flex-row items-center gap-3">
         <View className="h-10 w-14 items-center justify-center overflow-hidden rounded-field bg-surface-variant">
-          {thumbFileId ? <StoredThumb key={thumbFileId} fileId={thumbFileId} label={title} /> : null}
+          {upload && upload.file.mimeType !== "application/pdf" ? (
+            <Image source={{ uri: upload.file.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" />
+          ) : thumbFileId ? (
+            <StoredThumb key={thumbFileId} fileId={thumbFileId} label={title} />
+          ) : null}
         </View>
         <View className="min-w-0 flex-1">
           <Text className="text-body-lg font-bold text-text-primary">{title}</Text>
@@ -96,16 +105,16 @@ function ReuploadCard({ asked, replaced, thumbFileId, onRetake, busy, children }
           <Text className="text-body text-text-primary">{`"${asked.reason}"`}</Text>
         </View>
       )}
-      {replaced ? null : (
+      {replaced || upload ? null : (
         <Pressable
           onPress={onRetake}
-          disabled={busy}
           accessibilityRole="button"
           className="min-h-12 items-center justify-center rounded-field bg-accent px-4"
         >
-          <Text className="text-body-lg font-bold text-accent-on">{busy ? "Sending…" : `Retake ${title} photo`}</Text>
+          <Text className="text-body-lg font-bold text-accent-on">{/photo$/i.test(title) ? `Retake ${title}` : `Retake ${title} photo`}</Text>
         </Pressable>
       )}
+      {upload ? <UploadLine upload={upload} onRetry={going ? undefined : onRetry} /> : null}
       {children}
     </View>
   );
@@ -124,6 +133,7 @@ function ReuploadCard({ asked, replaced, thumbFileId, onRetake, busy, children }
  */
 export default function ApplicationStatus() {
   const router = useRouter();
+  const colors = useThemeColors();
   const user = useSession((s) => s.user);
   const refreshUser = useSession((s) => s.refreshUser);
   const application = useRiderApply((s) => s.application);
@@ -140,7 +150,7 @@ export default function ApplicationStatus() {
     if (!userId) return;
     const next = await useRiderApply.getState().load(userId);
     // Approved, refused or suspended: the account itself has moved on.
-    if (next && applyScreenFor(next) === null) void refreshUser();
+    if (next && applyScreenFor(next) === null && !hasStarted(next)) void refreshUser();
   }, [userId, refreshUser]);
 
   useFocusEffect(
@@ -159,13 +169,23 @@ export default function ApplicationStatus() {
   );
 
   const screen = applyScreenFor(application);
-  // Still filling in documents: that is a different screen.
+  // A Starter rider reaches this from the map's banner and keeps working, so
+  // the review state is read directly rather than through the gate's screen.
+  const started = hasStarted(application) && application?.approvalCase?.status === "pending";
+  const reviewState = application?.riderVerification?.status;
+  const leave = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)/map");
+  }, [router]);
+  // Still filling in documents: that is a different screen. A Starter whose
+  // re-upload is sent goes back to work.
   useEffect(() => {
     if (screen === "documents") router.replace("/apply/documents");
-  }, [screen, router]);
+    else if (started && reviewState && reviewState !== "needs_reupload") leave();
+  }, [screen, started, reviewState, router, leave]);
 
   const documents = application?.documents ?? [];
-  const reupload = screen === "needs_reupload";
+  const reupload = reviewState === "needs_reupload";
   const askedKinds = asked.map((item) => item.kind);
   const outstanding = asked.filter((item) => !currentDocument(documents, item.kind));
   const allReplaced = reupload && asked.length > 0 && outstanding.length === 0;
@@ -192,6 +212,19 @@ export default function ApplicationStatus() {
   return (
     <Screen>
       <View className="flex-1">
+        {started ? (
+          <View className="gg-page flex-row items-center pb-1 pt-3">
+            <Pressable
+              onPress={leave}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              hitSlop={4}
+              className="h-11 w-11 items-center justify-center rounded-pill border border-outline bg-surface"
+            >
+              <ChevronLeft size={20} color={colors.textPrimary} strokeWidth={2.25} />
+            </Pressable>
+          </View>
+        ) : null}
         <ScrollView className="flex-1" contentContainerClassName="gg-page gap-4 pb-3 pt-4">
           <View className="gap-3">
             <IconDisc tone={reupload ? "reupload" : "review"} />
@@ -200,7 +233,9 @@ export default function ApplicationStatus() {
             </Text>
             <Text className="text-body-lg text-text-secondary">
               {reupload
-                ? "Fix it and we'll check again. Everything else is fine."
+                ? started
+                  ? "Fix it and we'll check again. Everything else is fine, and you can keep riding meanwhile."
+                  : "Fix it and we'll check again. Everything else is fine."
                 : "Ops usually finishes within 1 business day. We'll send a notification when you're approved."}
             </Text>
           </View>
@@ -217,7 +252,8 @@ export default function ApplicationStatus() {
                     ?? documents.find((document) => document.kind === item.kind)?.fileId
                     ?? null
                   }
-                  busy={upload.sending === item.kind}
+                  upload={upload.uploads[item.kind]}
+                  onRetry={() => upload.retry(item.kind)}
                   onRetake={() => upload.open(item.kind)}
                 >
                   {upload.choosing === item.kind ? (
@@ -264,8 +300,8 @@ export default function ApplicationStatus() {
         </ScrollView>
 
         <View className="gg-page gap-3 pb-4 pt-2">
-          {upload.error ?? error ? (
-            <InlineNotice tone="error" icon="circle-x" title="Not sent" body={(upload.error ?? error) as string} />
+          {upload.pickError ?? error ? (
+            <InlineNotice tone="error" icon="circle-x" title="Not sent" body={(upload.pickError ?? error) as string} />
           ) : null}
           {reupload ? (
             <PrimaryButton
@@ -277,13 +313,15 @@ export default function ApplicationStatus() {
           ) : (
             <SecondaryButton label="Message GRIDGO Ops" onPress={() => router.push("/chat")} size="large" />
           )}
-          <Pressable
-            onPress={() => void signOut()}
-            accessibilityRole="button"
-            className="min-h-11 items-center justify-center"
-          >
-            <Text className="text-button text-text-secondary">Sign out</Text>
-          </Pressable>
+          {started ? null : (
+            <Pressable
+              onPress={() => void signOut()}
+              accessibilityRole="button"
+              className="min-h-11 items-center justify-center"
+            >
+              <Text className="text-button text-text-secondary">Sign out</Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </Screen>

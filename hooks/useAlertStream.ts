@@ -6,6 +6,7 @@ import { invalidate, liveGeneration, subscribeLive, type LiveResource } from "@/
 import { useSession } from "@/store/session";
 import { useNotifications } from "@/store/notifications";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useRiderApply } from "@/store/riderApply";
 
 const TRIP_RESOURCES = new Set<LiveResource | "*">(["*", "orders", "dispatch", "identity", "approvals", "escalations"]);
 
@@ -38,6 +39,15 @@ export function useAlertStream(enabled = true): void {
       try {
         if (resources.has("*") || resources.has("identity") || resources.has("approvals")) {
           await useSession.getState().refreshUser();
+        }
+        // A Starter rider's count moves on accept and cancel, and their
+        // review state on any decision: re-read the rider projection too.
+        if (
+          (resources.has("*") || resources.has("identity") || resources.has("approvals") || resources.has("dispatch"))
+          && useSession.getState().user?.verificationStatus === "pending"
+          && userId
+        ) {
+          await useRiderApply.getState().load(userId);
         }
         if (!current()) return;
         if (resources.has("*") || resources.has("orders") || resources.has("dispatch") || resources.has("identity") || resources.has("escalations")) {

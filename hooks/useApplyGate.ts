@@ -2,7 +2,8 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { ApplyGate } from "@/lib/authGate";
 import { verificationStatusOf } from "@/lib/riderApproval";
-import { applyScreenFor } from "@/lib/riderOnboarding";
+import { applyScreenFor, type RiderApplication } from "@/lib/riderOnboarding";
+import { starterStanding } from "@/lib/riderStarter";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
 
@@ -23,14 +24,21 @@ export function useApplyGate(): ApplyGate {
   if (!user) return "none";
   const verification = verificationStatusOf(user);
   if (verification === "approved") return awaiting ? "approved_unseen" : "none";
+  // Refused: new documents send the application back to review by themselves.
+  if (verification === "rejected") return "open";
   if (verification !== "pending") return "none";
   if (owner !== user.id || status === "idle" || status === "loading") {
     // A re-read behind the screen already on show keeps its answer.
-    if (owner === user.id && application) return applyScreenFor(application) ? "applying" : "none";
+    if (owner === user.id && application) return gateFor(application);
     return "unknown";
   }
   if (status === "failed") return "none";
-  return applyScreenFor(application) ? "applying" : "none";
+  return gateFor(application);
+}
+
+function gateFor(application: RiderApplication | null): ApplyGate {
+  if (applyScreenFor(application)) return "applying";
+  return starterStanding(application) ? "open" : "none";
 }
 
 /**
@@ -48,7 +56,10 @@ function draftHasHydrated(): boolean {
 export function useRiderApplyLoader(): void {
   const userId = useSession((s) => s.user?.id ?? null);
   const email = useSession((s) => s.user?.email ?? "");
-  const pending = useSession((s) => (s.user ? verificationStatusOf(s.user) === "pending" : false));
+  // Pending, refused and suspended riders all read the rider projection: it
+  // carries the Starter count, the review state and Operations' reason.
+  const standing = useSession((s) => (s.user ? verificationStatusOf(s.user) : null));
+  const pending = standing !== null && standing !== "approved";
   // Re-read after subscribing, so a rehydration that lands between render and
   // subscription is never missed.
   const draftHydrated = useSyncExternalStore(subscribeDraftHydration, draftHasHydrated, draftHasHydrated);
@@ -62,7 +73,8 @@ export function useRiderApplyLoader(): void {
     // has no account yet, and their draft must survive a relaunch.
     if (signedOut) useRiderApply.getState().reset();
     if (userId && pending) void useRiderApply.getState().load(userId);
-  }, [userId, pending]);
+    // A decision (refused → back under review, say) reads the projection again.
+  }, [userId, pending, standing]);
 
   // A draft left on this phone by someone else never reaches this account
   // (including an account switch that skips signed-out). Checked once the

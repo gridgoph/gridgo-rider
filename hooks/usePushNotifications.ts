@@ -12,7 +12,7 @@ import { loadExpoNotifications } from "@/lib/expoNotifications";
 import { currentOffer, serverClockOffsetMs } from "@/lib/dispatchOffer";
 import { readDispatchOffers } from "@/lib/offerRead";
 import { offerAlertOrderId, parsePushData, PUSH_FOREGROUND_BEHAVIOR, pushTargetRoute } from "@/lib/push";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { currentApproval } from "@/hooks/useApproval";
 import { traceStartup } from "@/lib/startupTrace";
 import { useNotifications } from "@/store/notifications";
 import { useOfferOpening } from "@/store/offerOpening";
@@ -167,7 +167,7 @@ export function usePushNotifications(): void {
     const opening = useOfferOpening.getState();
     // Approval decides whether there is an offer read at all: every dispatch
     // route answers 403 before it, so an unapproved rider takes the inbox path.
-    const offerRead = offerId != null && approvalPresentation(session).canWork;
+    const offerRead = offerId != null && currentApproval().canWork;
     if (offerId && !offerRead && opening.orderId === offerId) opening.clear();
     if (offerRead && (opening.orderId !== offerId || opening.status !== "opening")) opening.begin(offerId);
     let threadId: string | null = null;

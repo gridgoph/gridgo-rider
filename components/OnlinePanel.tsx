@@ -16,6 +16,10 @@ type Props = {
   lastOutcome: string | null;
   /** Why the offers did not load, with the retry beside it. */
   loadError: string | null;
+  /** A Starter rider whose five orders are used: why no offer will come. */
+  limitLine?: string | null;
+  /** Why this account takes no offers, when it is not simply waiting for review. */
+  blockedLine?: string | null;
   onToggle: () => void;
 };
 
@@ -27,20 +31,22 @@ type Props = {
  * own rotation, so an offer can still be reserved for a rider who is offline
  * here — and the panel says so, rather than letting it time out unseen.
  */
-export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOutcome, loadError, onToggle }: Props) {
+export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOutcome, loadError, limitLine, blockedLine, onToggle }: Props) {
   const colors = useThemeColors();
   const title = !canWork ? "Not taking jobs yet" : online ? "You're online" : "You're offline";
   const body = !canWork
-    ? "Offers open once Operations approves your account."
+    ? blockedLine || "Offers open once Operations approves your account."
     : loadError
       ? loadError
-      : online
-        ? closedLine
-          ? `${closedLine} Offers appear here then.`
-          : "Waiting for an offer. It appears here with your fee and a countdown."
-        : offerWaiting
-          ? "An offer is waiting for you. Go online to see it before it times out."
-          : "Go online to get delivery offers on the map.";
+      : limitLine
+        ? limitLine
+        : online
+          ? closedLine
+            ? `${closedLine} Offers appear here then.`
+            : "Waiting for an offer. It appears here with your fee and a countdown."
+          : offerWaiting
+            ? "An offer is waiting for you. Go online to see it before it times out."
+            : "Go online to get delivery offers on the map.";
 
   return (
     <View className="gap-2 rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-3" testID="online-panel">

@@ -27,15 +27,24 @@ export type AttentionSummary = {
   spoken: string;
 } | null;
 
-export function attentionSummary(flags: Partial<Record<AttentionKey, boolean>>): AttentionSummary {
+/** The approval line for a refused or suspended account, which is not "in review". */
+export function approvalAttentionLabel(status: string): string {
+  return status === "rejected" ? "Account not accredited" : status === "suspended" ? "Account suspended" : LABELS.approval;
+}
+
+export function attentionSummary(
+  flags: Partial<Record<AttentionKey, boolean>>,
+  overrides: Partial<Record<AttentionKey, string>> = {},
+): AttentionSummary {
   const keys = ORDER.filter((key) => flags[key]);
   if (!keys.length) return null;
-  const label = keys.length === 1 ? LABELS[keys[0]] : `${keys.length} things need you`;
+  const labelOf = (key: AttentionKey) => overrides[key] ?? LABELS[key];
+  const label = keys.length === 1 ? labelOf(keys[0]) : `${keys.length} things need you`;
   const tone = keys.includes("location") || keys.includes("approval") ? "warning" : "info";
   return {
     keys,
     label,
     tone,
-    spoken: `${keys.map((key) => LABELS[key]).join(", ")}. Opens the details.`,
+    spoken: `${keys.map(labelOf).join(", ")}. Opens the details.`,
   };
 }

@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import * as api from "@/lib/api";
+import { starterStanding } from "@/lib/riderStarter";
 import {
   applyScreenFor,
   isRiderDocumentKind,
@@ -154,7 +155,8 @@ export const useRiderApply = create<RiderApplyState>()(
         try {
           const application = await api.getRiderApplication();
           if (get().applicationOwner !== userId) return null;
-          const waiting = applyScreenFor(application) !== null;
+          // A Starter rider waits on Operations too, while working.
+          const waiting = applyScreenFor(application) !== null || starterStanding(application) !== null;
           set((state) => ({
             application,
             status: "ready",

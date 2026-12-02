@@ -5,7 +5,7 @@ import { accountHold } from "@/lib/accountHold";
 import * as api from "@/lib/api";
 import { subscribeLive } from "@/lib/live";
 import { callWindow, ringingIncoming } from "@/lib/orderCalls";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useCall } from "@/store/call";
 import { useSession } from "@/store/session";
@@ -31,7 +31,9 @@ export function useIncomingCalls(): void {
   const router = useRouter();
 
   const userId = useSession((s) => s.user?.id ?? null);
-  const canWork = useSession((s) => approvalPresentation(s.user).canWork && accountHold(s.user) == null);
+  const approved = useApproval().canWork;
+  const unheld = useSession((s) => accountHold(s.user) == null);
+  const canWork = approved && unheld;
 
   // A different account never inherits a call, ringing or live.
   useEffect(() => () => useCall.getState().reset(), [userId]);

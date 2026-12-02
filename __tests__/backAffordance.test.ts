@@ -136,9 +136,14 @@ describe("every route is reachable and escapable", () => {
     const steps = [...screens.entries()]
       .filter(([, options]) => options.includes("applyStepScreenOptions"))
       .map(([name]) => name);
-    expect(steps).toEqual(["apply/about", "apply/vehicle", "apply/documents", "apply/review"]);
+    expect(steps).toEqual(["apply/about", "apply/vehicle", "apply/documents", "apply/payout", "wallet/payout", "apply/review"]);
     for (const route of steps) {
-      const source = readFileSync(join(APP, `${route}.tsx`), "utf8");
+      let source = readFileSync(join(APP, `${route}.tsx`), "utf8");
+      // A route that only renders a shared screen is checked through it.
+      const shared = /import \{ (\w+Screen) \} from "@\/components\/(\w+)";/.exec(source);
+      if (shared && !source.includes("<StepFrame")) {
+        source = readFileSync(join(APP, "..", "components", `${shared[2]}.tsx`), "utf8");
+      }
       expect(source).toMatch(/<StepFrame[\s\S]*onBack=\{/);
     }
     const frame = readFileSync(join(APP, "..", "components", "apply", "StepFrame.tsx"), "utf8");

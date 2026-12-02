@@ -6,7 +6,7 @@ import { useActiveTrip } from "@/store/activeTrip";
 import { useSession } from "@/store/session";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { accountHold } from "@/lib/accountHold";
-import { approvalPresentation } from "@/lib/riderApproval";
+import { useApproval } from "@/hooks/useApproval";
 import { shouldShareLocation } from "@/lib/riderOrder";
 import { setTripLocationTarget, startTripLocationUpdates, stopTripLocationUpdates } from "@/lib/tripLocationTask";
 
@@ -21,13 +21,14 @@ import { setTripLocationTarget, startTripLocationUpdates, stopTripLocationUpdate
  */
 export function useTripTracking(): void {
   const user = useSession((s) => s.user);
+  const canWork = useApproval().canWork;
   const trip = useActiveTrip((s) => s.order);
   const [foreground, setForeground] = useState(() => AppState.currentState !== "background" && AppState.currentState !== "inactive");
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => setForeground(state === "active"));
     return () => sub.remove();
   }, []);
-  const mine = Boolean(user && !accountHold(user) && trip && trip.riderId === user.id && approvalPresentation(user).canWork);
+  const mine = Boolean(user && !accountHold(user) && trip && trip.riderId === user.id && canWork);
   const enabled = mine && foreground;
   const tracked = mine && Boolean(trip) && shouldShareLocation(trip?.state ?? "");
   const location = useRiderLocation({enabled});
