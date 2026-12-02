@@ -224,7 +224,7 @@ export default function DocumentsStep() {
   const licenseUpload = upload.uploads.drivers_license ?? upload.uploads.drivers_license_back ?? null;
   const licenseStatus = front && back
     ? front.expiresOn
-      ? `Front and back · expires ${formatLicenseExpiry(front.expiresOn)}`
+      ? `Added · expires ${formatLicenseExpiry(front.expiresOn)}`
       : "Front and back added"
     : front
       ? "Front added · add the back"

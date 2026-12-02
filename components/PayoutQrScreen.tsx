@@ -95,12 +95,14 @@ export function PayoutQrScreen({ from }: { from: "apply" | "wallet" }) {
         ? { uri: null, pdf: false, fileId: account.qr.fileId }
         : null;
   const changed = !account || picked !== null || accountName.trim() !== account.accountName || holder !== account.holder;
+  // From Wallet there is no next step, only the save.
+  const goal = from === "wallet" ? "save" : "continue";
   const note = !qrFileId
-    ? "Add your payout QR to continue"
+    ? `Add your payout QR to ${goal}`
     : !accountName.trim()
-      ? "Enter the account name to continue"
+      ? `Enter the account name to ${goal}`
       : !agreed && changed
-        ? "Tick the box to continue"
+        ? `Tick the box to ${goal}`
         : null;
 
   function done() {
@@ -172,7 +174,7 @@ export function PayoutQrScreen({ from }: { from: "apply" | "wallet" }) {
       <View className="gap-4">
         <DocumentCard
           title="QR photo"
-          status={qrFileId ? (picked ? "Added · save to use it" : "Added") : "Photo or screenshot of the QR"}
+          status={qrFileId ? (picked ? "Added · save to use it" : "Added") : "Photo or screenshot"}
           tone={qrFileId ? "done" : "todo"}
           thumbs={[thumb]}
           icon="qr"
