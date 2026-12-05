@@ -65,9 +65,14 @@ describe("useTripOrder reads (gridgo-rider#249)", () => {
     await act(async () => {
       a = track(result.current.reload("refresh"));
     });
-    setLiveOwner("someone_else");
-    await act(async () => first.resolve(order));
+    // The old request is still stalled: the change of account alone settles it.
+    await act(async () => setLiveOwner("someone_else"));
     expect(a.value).toBe("failed");
+
+    // Its late answer changes nothing.
+    await act(async () => first.resolve({ ...order, state: "cancelled" } as api.Order));
+    expect(a.value).toBe("failed");
+    expect(result.current.order?.state).toBe("out_for_delivery");
   });
 
   it("never answers an old account's read with a read made for the new one", async () => {
@@ -78,7 +83,8 @@ describe("useTripOrder reads (gridgo-rider#249)", () => {
     await act(async () => {
       a = track(result.current.reload("refresh"));
     });
-    setLiveOwner("someone_else");
+    await act(async () => setLiveOwner("someone_else"));
+    expect(a.value).toBe("failed");
     getOrder.mockResolvedValueOnce(order);
     let b!: ReturnType<typeof track>;
     await act(async () => {

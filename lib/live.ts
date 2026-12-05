@@ -8,10 +8,17 @@ const listeners = new Set<Listener>();
 let owner: string | null = null;
 let generation = 0;
 export const liveGeneration = () => generation;
+const ownerListeners = new Set<() => void>();
 export function setLiveOwner(next: string | null): void {
   if (owner === next) return;
   owner = next;
   generation += 1;
+  for (const listener of ownerListeners) listener();
+}
+/** Hear the account change the moment it happens, e.g. to settle reads made for the old one. */
+export function subscribeLiveOwner(listener: () => void): () => void {
+  ownerListeners.add(listener);
+  return () => { ownerListeners.delete(listener); };
 }
 export function assertLiveGeneration(expected: number): void {
   if (expected !== generation) throw new Error("The account changed. Open this screen again.");

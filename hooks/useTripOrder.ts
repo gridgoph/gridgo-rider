@@ -1,5 +1,5 @@
 import { useReadVersion } from "@/hooks/useReadVersion";
-import { liveGeneration } from "@/lib/live";
+import { liveGeneration, subscribeLiveOwner } from "@/lib/live";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -31,8 +31,22 @@ export function useTripOrder(orderId: string | null) {
   const nextRead = useReadVersion();
   // Callers still waiting on a read, with the job and account they asked about.
   const waiting = useRef<{ orderId: string; generation: number; resolve: (read: TripOrderRead) => void }[]>([]);
-  useEffect(() => () => {
-    for (const entry of waiting.current.splice(0)) entry.resolve("failed");
+  useEffect(() => {
+    // The account changed: nothing can answer a read made for the old one, so
+    // its waiters settle now rather than when their stalled request returns.
+    // Waiters for the current account stay for the newest valid read.
+    const unsubscribe = subscribeLiveOwner(() => {
+      const now = liveGeneration();
+      waiting.current = waiting.current.filter((entry) => {
+        if (entry.generation === now) return true;
+        entry.resolve("failed");
+        return false;
+      });
+    });
+    return () => {
+      unsubscribe();
+      for (const entry of waiting.current.splice(0)) entry.resolve("failed");
+    };
   }, []);
   /**
    * Resolves once a copy of the job read no earlier than this call is adopted
@@ -46,7 +60,8 @@ export function useTripOrder(orderId: string | null) {
    * acknowledgement receipt behind "Try again" on every resume, and waiting
    * for its own slower answer kept it on "Checking" (gridgo-rider#249). A read
    * whose account changed under it (a Starter approved while signed in, say)
-   * is `failed` as soon as it lands: no read for the new account may answer it.
+   * is `failed` the moment the account changes (`subscribeLiveOwner`), without
+   * waiting for its request: no read for the new account may answer it.
    */
   const load = useCallback((): Promise<TripOrderRead> => {
     const current = nextRead();
