@@ -1,4 +1,4 @@
-import type { CatalogShopSummary } from "@/lib/api";
+import type { RiderPickupShop } from "@/lib/api";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import {
   GRIDGO_OFFICE_PLACE_ID,
@@ -9,7 +9,7 @@ import {
   withGridgoOffice,
 } from "@/lib/directoryShops";
 
-const lovis: CatalogShopSummary = {
+const lovis: RiderPickupShop = {
   supplierId: "user_lovis_printshop",
   shopName: "Lovis Printshop",
   shop: {
@@ -17,8 +17,6 @@ const lovis: CatalogShopSummary = {
     lng: 125.61613995306057,
     label: "Iñigo, Corner Cervantes St, Poblacion, Davao City",
   },
-  categories: ["marketing_collateral"],
-  itemCount: 8,
 };
 
 describe("directoryShopFromCatalog", () => {

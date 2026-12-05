@@ -2411,43 +2411,44 @@ export async function deleteNotification(id: string): Promise<{ id: string; dele
   return request(`/notifications/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** Approved shop on the public catalog, with the pin a rider drives to. */
-export type CatalogShopPoint = {
-  lat: number;
-  lng: number;
-  label: string;
-};
-
-export type CatalogShopSummary = {
+/** Public pickup point from the rider's map projection. */
+export type RiderPickupShop = {
   supplierId: string;
   shopName: string;
-  shop: CatalogShopPoint | null;
-  categories: string[];
-  itemCount: number;
+  shop: { lat: number; lng: number; label: string } | null;
 };
 
-const CATALOG_SHOP_PAGE_CAP = 25;
+/** One budget covers token minting, the network, and every page of this snapshot. */
+export const PICKUP_DIRECTORY_TIMEOUT_MS = 45_000;
 
-/**
- * Every approved shop with a live listing.
- *
- * `GET /catalog/shops` pages; the Map tab needs the whole set so it follows
- * `nextCursor` rather than stopping at the first page.
- */
-export async function listCatalogShops(): Promise<CatalogShopSummary[]> {
-  const shops: CatalogShopSummary[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < CATALOG_SHOP_PAGE_CAP; page += 1) {
-    const query: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    const pageBody = await request<{
-      shops?: CatalogShopSummary[];
-      nextCursor?: string | null;
-    }>(`/catalog/shops${query}`);
-    shops.push(...(pageBody.shops ?? []));
-    if (!pageBody.nextCursor) break;
-    cursor = pageBody.nextCursor;
+export async function listRiderPickupShops(signal?: AbortSignal): Promise<RiderPickupShop[]> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
+  const deadline = setTimeout(abort, PICKUP_DIRECTORY_TIMEOUT_MS);
+  try {
+    const shops: RiderPickupShop[] = [];
+    const cursors = new Set<string>();
+    let query = "?view=rider-map";
+    for (;;) {
+      const page = await request<{ view?: string; shops: RiderPickupShop[]; nextCursor: string | null }>(
+        `/catalog/shops${query}`, { signal: controller.signal },
+      );
+      // An older API ignores the view. Its generic catalog can include unapproved suppliers.
+      if (page.view !== "rider-map" || !Array.isArray(page.shops)) throw new Error("Pickup directory unavailable.");
+      shops.push(...page.shops);
+      if (page.nextCursor === null) return shops;
+      if (!page.nextCursor || typeof page.nextCursor !== "string" || cursors.has(page.nextCursor)) {
+        throw new Error("Invalid pickup directory cursor.");
+      }
+      cursors.add(page.nextCursor);
+      query = `?view=rider-map&cursor=${encodeURIComponent(page.nextCursor)}`;
+    }
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener("abort", abort);
   }
-  return shops;
 }
 
 export type Health = {

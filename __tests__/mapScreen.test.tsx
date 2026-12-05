@@ -17,6 +17,7 @@ import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 import { invalidate } from "@/lib/live";
 
+let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
@@ -24,7 +25,10 @@ jest.mock("expo-router", () => ({
   useRouter: () => jest.requireMock("expo-router").router,
   useFocusEffect: (callback: () => void) => {
     const { useEffect } = jest.requireActual<typeof import("react")>("react");
-    useEffect(callback, [callback]);
+    const focused = mockFocused;
+    useEffect(() => {
+      if (focused) return callback();
+    }, [callback, focused]);
   },
 }));
 
@@ -32,7 +36,7 @@ jest.mock("@/lib/api", () => ({
   ...jest.requireActual("@/lib/api"),
   listDispatchOffers: jest.fn(),
   listOrders: jest.fn(),
-  listCatalogShops: jest.fn(),
+  listRiderPickupShops: jest.fn(),
   acceptOffer: jest.fn(),
   declineOffer: jest.fn(),
   recordShopMilestone: jest.fn(),
@@ -55,6 +59,7 @@ jest.mock("@/components/BrowseMap", () => {
     }) => (
       <View>
         <Pressable testID="browse-map" accessibilityLabel="City map" onPress={() => onSelectPlace?.("user_lovis_printshop")} />
+        <Text testID="map-pins">{places.map(place => place.id).join(",")}</Text>
         <Text testID="map-badges">
           {places
             .filter((place) => place.badge)
@@ -188,7 +193,8 @@ beforeEach(async () => {
   jest.clearAllMocks();
   // The online choice persists; a test that went online must not leak into the next.
   await AsyncStorage.clear();
-  jest.useFakeTimers({ now: new Date(SERVER_NOW), advanceTimers: true });
+  jest.useFakeTimers({ now: new Date(SERVER_NOW) });
+  mockFocused = true;
   mockParams = {};
   // A read held for a late joiner must not carry into the next test.
   forgetOfferRead();
@@ -206,7 +212,7 @@ beforeEach(async () => {
   api.listOrders.mockResolvedValue([]);
   api.getRiderApplication.mockResolvedValue(null);
   api.getRiderCommissionFree.mockResolvedValue(null);
-  api.listCatalogShops.mockResolvedValue([
+  api.listRiderPickupShops.mockResolvedValue([
     {
       supplierId: "user_lovis_printshop",
       shopName: "Lovis Printshop",
@@ -232,11 +238,53 @@ describe("the map home", () => {
 
   it("opens a shop from its pin, and closes it", async () => {
     await renderMap(<MapScreen />);
-    await waitFor(() => expect(api.listCatalogShops).toHaveBeenCalled());
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalled());
     await act(async () => fireEvent.press(screen.getByTestId("browse-map")));
     expect(screen.getByText("Lovis Printshop")).toBeTruthy();
     await act(async () => fireEvent.press(screen.getByLabelText("Close shop details")));
     expect(screen.queryByText("Lovis Printshop")).toBeNull();
+  });
+
+  it("picks up an approval while open, removes a closed shop, and reloads after reconnect", async () => {
+    await renderMap(<MapScreen />);
+    const pins = () => screen.getByTestId("map-pins").props.children;
+    await waitFor(() => expect(pins()).toBe("gridgo-office,user_lovis_printshop"));
+    api.listRiderPickupShops.mockResolvedValue([{
+      supplierId: "new_shop", shopName: "New shop", shop: { lat: 7.08, lng: 125.61, label: "Obrero" },
+    }]);
+    await act(async () => invalidate("approvals"));
+    await waitFor(() => expect(pins()).toBe("gridgo-office,new_shop"));
+    api.listRiderPickupShops.mockResolvedValue([]);
+    await act(async () => invalidate("availability"));
+    await waitFor(() => expect(pins()).toBe("gridgo-office"));
+    api.listRiderPickupShops.mockClear();
+    await act(async () => invalidate("*"));
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalled());
+  });
+
+  it("coalesces focus and live reads and retains the last complete map on failure", async () => {
+    const shop = { supplierId: "approved", shopName: "Approved shop", shop: { lat: 7.08, lng: 125.61, label: "Shop" } };
+    let complete!: (shops: typeof shop[]) => void;
+    api.listRiderPickupShops.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
+      .mockRejectedValueOnce(new Error("Second page timed out"));
+    await renderMap(<MapScreen />);
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalledTimes(1));
+    await act(async () => { invalidate("*"); invalidate("catalog"); invalidate("services"); jest.advanceTimersByTime(100); });
+    expect(api.listRiderPickupShops).toHaveBeenCalledTimes(1);
+    await act(async () => complete([shop]));
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("map-pins").props.children).toBe("gridgo-office,approved");
+  });
+
+  it("fetches the current pins when Map regains focus after a missed change", async () => {
+    const { rerender } = await renderMap(<MapScreen />);
+    await waitFor(() => expect(screen.getByTestId("map-pins").props.children).toContain("user_lovis_printshop"));
+    mockFocused = false;
+    await rerender(<MapScreen />);
+    api.listRiderPickupShops.mockResolvedValue([]);
+    mockFocused = true;
+    await rerender(<MapScreen />);
+    await waitFor(() => expect(screen.getByTestId("map-pins").props.children).toBe("gridgo-office"));
   });
 
   it("shows one offer once online: the rider's own pay, the countdown, distance and cargo", async () => {
@@ -248,7 +296,7 @@ describe("the map home", () => {
     expect(screen.getByText(/2\.4 km/)).toBeTruthy();
     expect(screen.getByText("Tarpaulin 3×6 ft")).toBeTruthy();
     // The shop the offer leaves from carries a badge on the map.
-    expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1");
+    await waitFor(() => expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1"));
   });
 
   it("opens an offer tapped from a push even while offline", async () => {

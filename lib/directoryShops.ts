@@ -1,11 +1,11 @@
 /**
  * Live print-shop directory for the Map tab.
  *
- * Pins come from `GET /catalog/shops` — the same shop points the API stores
+ * Pins come from `GET /catalog/shops?view=rider-map` — the same shop points the API stores
  * for pickup — plus GRIDGO Office, which is not a catalog shop. Shops
  * without a usable lat/lng are dropped rather than guessed.
  */
-import type { CatalogShopSummary } from "@/lib/api";
+import type { RiderPickupShop } from "@/lib/api";
 import { isValidLatLng, type LatLng } from "@/lib/geo";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 
@@ -43,7 +43,7 @@ export function withGridgoOffice(shops: readonly DirectoryShop[]): DirectoryShop
 }
 
 export function directoryShopFromCatalog(
-  shop: CatalogShopSummary,
+  shop: RiderPickupShop,
 ): DirectoryShop | null {
   const point = shop.shop;
   if (!point || !isValidLatLng({ lat: point.lat, lng: point.lng })) return null;
@@ -59,7 +59,7 @@ export function directoryShopFromCatalog(
 }
 
 export function directoryShopsFromCatalog(
-  shops: readonly CatalogShopSummary[],
+  shops: readonly RiderPickupShop[],
 ): DirectoryShop[] {
   const mapped: DirectoryShop[] = [];
   for (const shop of shops) {
