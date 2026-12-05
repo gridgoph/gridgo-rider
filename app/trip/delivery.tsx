@@ -53,7 +53,7 @@ import {
 } from "@/lib/handoverCode";
 import { evidenceBlockReason, UPLOAD_IDLE, type EvidenceUpload } from "@/lib/proofEvidence";
 import { receiptSignatureEvidence } from "@/lib/proofPhoto";
-import { receiptSignatureBlockReason, signatureFileRefused } from "@/lib/receiptSignature";
+import { receiptSignatureBlockReason, signatureFileRefused, signerNameProblem } from "@/lib/receiptSignature";
 import {
   endsAtOffice,
   isBalanceConfirmed,
@@ -146,7 +146,16 @@ export default function DeliveryProofScreen() {
   // The receiving person's signature on the digital receipt. In memory only:
   // it belongs to this handover and nothing else.
   const padRef = useRef<SignaturePadHandle>(null);
-  const [signerName, setSignerName] = useState("");
+  // The name as typed lives in its field (`ReceiptSignature`). The screen keeps
+  // the latest text for sending and, as state, only whether it is usable yet:
+  // a letter that does not change that answer re-renders nothing here
+  // (gridgo-rider#249).
+  const signerNameRef = useRef("");
+  const [nameProblem, setNameProblem] = useState<string | null>(() => signerNameProblem(""));
+  const changeSignerName = useCallback((name: string) => {
+    signerNameRef.current = name;
+    setNameProblem(signerNameProblem(name));
+  }, []);
   const [signed, setSigned] = useState(false);
   const [inked, setInked] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -276,7 +285,7 @@ export default function DeliveryProofScreen() {
     setReminded(false);
     setPhotoConsent(false);
     setPromptOpen(false);
-    setSignerName("");
+    setNameProblem(signerNameProblem(""));
     setSigned(false);
     setInked(false);
     setSignatureUpload(UPLOAD_IDLE);
@@ -286,7 +295,10 @@ export default function DeliveryProofScreen() {
     setDeliveryKey(null);
   }
 
-  useEffect(() => { signatureUploadRef.current = UPLOAD_IDLE; }, [id]);
+  useEffect(() => {
+    signatureUploadRef.current = UPLOAD_IDLE;
+    signerNameRef.current = "";
+  }, [id]);
 
   // The card follows the door photo: by then the package is in the client's
   // hands, which is when the lines are said.
@@ -394,7 +406,7 @@ export default function DeliveryProofScreen() {
             ? "Photograph the package where you left it at the office. If the camera will not open, capture a signature instead."
             : "Photograph the package at the door. If the camera will not open, capture a signature instead.",
         ) ?? (digitalReceipt
-          ? receiptSignatureBlockReason({ signerName, signed, upload: signatureUpload })
+          ? receiptSignatureBlockReason({ nameProblem, signed, upload: signatureUpload })
           : null) ?? reminderBlock;
 
   async function confirmDelivery() {
@@ -410,7 +422,7 @@ export default function DeliveryProofScreen() {
           ? {
               arNumber: receiptArNumber,
               fileId: await storeReceiptSignature(order.id),
-              signerName: signerName.trim(),
+              signerName: signerNameRef.current.trim(),
             }
           : null;
       const body = {
@@ -681,9 +693,9 @@ export default function DeliveryProofScreen() {
                   receiver={who}
                   signing={
                     <ReceiptSignature
+                      key={id ?? ""}
                       padRef={padRef}
-                      signerName={signerName}
-                      onSignerName={setSignerName}
+                      onSignerName={changeSignerName}
                       inked={inked}
                       onSignedChange={setSigned}
                       onInkChange={signatureChanged}

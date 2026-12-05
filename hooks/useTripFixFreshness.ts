@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { Order } from "@/lib/api";
+import { ARRIVAL_MAX_ACCURACY_METRES } from "@/lib/arrival";
 import { classifyLocation, type LocationFreshness } from "@/lib/locationFreshness";
 import { locationAudience } from "@/lib/riderOrder";
 import { useTripLocation } from "@/store/tripLocation";
@@ -40,4 +41,32 @@ export function useTripFixFreshness(trip: Order | null, enabled = true): Locatio
 /** A fix that is stale or switched off is location trouble for the map's chip. */
 export function fixNeedsAttention(freshness: LocationFreshness | null): boolean {
   return freshness?.level === "stale" || freshness?.level === "off";
+}
+
+/**
+ * Whether the map's chip should say "Location needs a fix" on a job.
+ *
+ * Only when the position really is poor: stale or switched off, or a live fix
+ * whose reported accuracy is worse than the arrival limit
+ * (`ARRIVAL_MAX_ACCURACY_METRES`). A fresh, accurate fix is the answer to
+ * every switch the health card checks, so a phone setting that could one day
+ * spoil it (battery optimisation, say) is not a warning while the shop or
+ * client can see the rider — the chip said "needs a fix" over "Position is
+ * live · within 17 m" on a Redmi 9 (gridgo-rider#249). Settings still count
+ * while there is no good fix yet, since they may be why.
+ */
+export function locationNeedsAttention({
+  freshness,
+  accuracyMetres,
+  settingIssues,
+}: {
+  freshness: LocationFreshness | null;
+  accuracyMetres: number | null;
+  settingIssues: number;
+}): boolean {
+  if (fixNeedsAttention(freshness)) return true;
+  if (freshness?.level === "live") {
+    return accuracyMetres != null && Number.isFinite(accuracyMetres) && accuracyMetres > ARRIVAL_MAX_ACCURACY_METRES;
+  }
+  return settingIssues > 0;
 }

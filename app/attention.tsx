@@ -9,10 +9,11 @@ import { PushEnableCard } from "@/components/PushEnableCard";
 import { Screen } from "@/components/Screen";
 import { useAttention } from "@/hooks/useAttention";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
-import { fixNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
+import { locationNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
 import { useApproval } from "@/hooks/useApproval";
 import { locationAudience } from "@/lib/riderOrder";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useTripLocation } from "@/store/tripLocation";
 
 /**
  * What the map's warning chip stands for, in full (#180).
@@ -27,7 +28,10 @@ export default function AttentionScreen() {
   const audience = trip ? locationAudience(trip.state) : null;
   const health = useLocationHealth({ enabled: canWork && audience != null, watcher: audience ?? "client" });
   const freshness = useTripFixFreshness(trip, canWork);
-  const attention = useAttention(health.issues.length + (fixNeedsAttention(freshness) ? 1 : 0));
+  const accuracy = useTripLocation((s) => s.accuracy);
+  const attention = useAttention(
+    locationNeedsAttention({ freshness, accuracyMetres: accuracy, settingIssues: health.issues.length }) ? 1 : 0,
+  );
 
   return (
     <Screen edges={[]}>

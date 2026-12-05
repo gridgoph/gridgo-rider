@@ -153,6 +153,13 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** Let fake time pass, and everything it wakes settle. */
+async function later(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+}
+
 let appStateListeners: ((state: AppStateStatus) => void)[] = [];
 async function appGoes(state: AppStateStatus) {
   await act(async () => {
@@ -625,20 +632,49 @@ describe("the acknowledgement receipt at the door", () => {
       expect(api.recordDelivery).not.toHaveBeenCalled();
     });
 
-    it("holds the delivery when the receipt fails to load, until a retry brings it", async () => {
-      api.getOrder.mockResolvedValue(atDoor);
-      api.getAcknowledgementReceipt.mockRejectedValueOnce(refused(500, "internal"));
-      await render(<DeliveryProofScreen />);
-      await screen.findByText("The receipt did not load");
+    describe("when the receipt fails to load (gridgo-rider#249)", () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+      afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      });
 
-      expect(held()).toBe(true);
-      await fireEvent.press(confirm());
-      expect(api.recordDelivery).not.toHaveBeenCalled();
+      it("holds the delivery and brings the receipt back by itself, never opening on Try again", async () => {
+        api.getOrder.mockResolvedValue(atDoor);
+        api.getAcknowledgementReceipt.mockRejectedValueOnce(refused(500, "internal"));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
 
-      await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-      await screen.findByText("AR-0000000001");
-      await sign();
-      expect(held()).toBe(false);
+        expect(screen.getByLabelText("Loading the receipt")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        expect(held()).toBe(true);
+        await fireEvent.press(confirm());
+        expect(api.recordDelivery).not.toHaveBeenCalled();
+
+        await later(1_000);
+        await screen.findByText("AR-0000000001");
+        await sign();
+        expect(held()).toBe(false);
+      });
+
+      it("names a lasting failure with Try again, and keeps trying meanwhile", async () => {
+        api.getOrder.mockResolvedValue(atDoor);
+        api.getAcknowledgementReceipt.mockRejectedValue(refused(500, "internal"));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
+        await later(1_000);
+        await later(2_000);
+
+        await screen.findByText("The receipt did not load");
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(3);
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+        api.getAcknowledgementReceipt.mockResolvedValue(receipt);
+        await later(4_000);
+        await screen.findByText("AR-0000000001");
+      });
     });
 
     it("delivers on an API without the receipt route", async () => {
@@ -700,21 +736,70 @@ describe("the acknowledgement receipt at the door", () => {
       expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(2);
     });
 
-    it("stays hidden when the job cannot be read again, and offers to try", async () => {
+    it("opens again on return when a live refresh overtakes its own check of the job", async () => {
       await render(<DeliveryProofScreen />);
       await screen.findByText("AR-0000000001");
       await appGoes("background");
 
-      api.getOrder.mockRejectedValueOnce(new TypeError("Network request failed"));
+      // Coming back re-reads every screen; that read starts after the check's own.
+      const check = deferred<Order>();
+      api.getOrder.mockReturnValueOnce(check.promise);
       await appGoes("active");
+      await act(async () => {
+        void mockLiveRefresh?.();
+      });
+      await act(async () => check.resolve(atDoor));
 
-      await screen.findByText("The receipt is hidden");
-      expect(screen.queryByText("AR-0000000001")).toBeNull();
-      expect(amounts()).toEqual([]);
-      expect(held()).toBe(true);
-
-      await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
       await screen.findByText("AR-0000000001");
+      expect(screen.queryByText("The receipt is hidden")).toBeNull();
+    });
+
+    describe("when the job cannot be read again on return (gridgo-rider#249)", () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+      afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      });
+
+      it("stays hidden, checks again by itself, and opens without Try again", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValueOnce(new TypeError("Network request failed"));
+        await appGoes("active");
+
+        expect(screen.getByLabelText("Checking this job before the receipt opens again")).toBeTruthy();
+        expect(screen.queryByText("The receipt is hidden")).toBeNull();
+        expect(screen.queryByText("AR-0000000001")).toBeNull();
+        expect(amounts()).toEqual([]);
+        expect(held()).toBe(true);
+
+        await later(1_000);
+        await screen.findByText("AR-0000000001");
+      });
+
+      it("names a lasting failure with Try again, which checks at once", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValue(new TypeError("Network request failed"));
+        await appGoes("active");
+        await later(1_000);
+        await later(2_000);
+
+        await screen.findByText("The receipt is hidden");
+        expect(screen.queryByText("AR-0000000001")).toBeNull();
+        expect(amounts()).toEqual([]);
+        expect(held()).toBe(true);
+
+        api.getOrder.mockResolvedValue(atDoor);
+        await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+        await screen.findByText("AR-0000000001");
+      });
     });
 
     it("does not come back when the job moved on while the app was away", async () => {

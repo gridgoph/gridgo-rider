@@ -5,7 +5,9 @@ import { AppState } from "react-native";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import * as api from "@/lib/api";
 import {
+  RECEIPT_QUIET_FAILURES,
   receiptProblem,
+  receiptRetryDelayMs,
   receiptStage,
   type AcknowledgementReceipt,
   type ReceiptLoad,
@@ -38,6 +40,7 @@ type Options = {
 
 const UNVERIFIED: ReceiptProblem = {
   kind: "retry",
+  transient: true,
   title: "The receipt is hidden",
   body:
     "GRIDGO shows it again once it has checked this job is still yours to hand over. Check this phone's connection and try again.",
@@ -55,6 +58,12 @@ const UNVERIFIED: ReceiptProblem = {
  * (`verify`), and until that succeeds the receipt stays hidden — a phone that
  * was away while Operations cancelled or reassigned the job has no business
  * showing the old one. Nothing here is persisted or logged.
+ *
+ * Neither check needs the rider to recover it: a failed read of the job or of
+ * the receipt is tried again by itself with backoff (`receiptRetryDelayMs`).
+ * A dropped connection shows as still loading for the first quiet failures,
+ * then the card names it and offers "Try again" while the retries go on
+ * (gridgo-rider#249).
  *
  * Reads first and issues only when nothing is issued yet, so opening the
  * screen again never asks for a number. Issuing twice is safe anyway: the
@@ -89,21 +98,25 @@ export function useAcknowledgementReceipt(
   // last one held or asked for is dropped, and it reopens only once checked.
   const [session, setSession] = useState(0);
   const [verified, setVerified] = useState(true);
-  const [verifyFailed, setVerifyFailed] = useState(false);
+  // Failed checks of the job since it last went out of sight; each one
+  // schedules the next check (`verifyRun`).
+  const [verifyFailures, setVerifyFailures] = useState(0);
+  const [verifyRun, setVerifyRun] = useState(0);
   const [wasVisible, setWasVisible] = useState(visible);
   if (wasVisible !== visible) {
     setWasVisible(visible);
     if (!visible) {
       setSession((n) => n + 1);
       setVerified(false);
-      setVerifyFailed(false);
+      setVerifyFailures(0);
     }
   }
 
   const assignment = order && stage === "at_door" ? `${order.id}|${order.riderId}|${order.riderAssignedAt ?? ""}` : null;
   const openKey = assignment && visible && verified ? `${assignment}#${session}` : null;
 
-  const [held, setHeld] = useState<{ key: string; load: ReceiptLoad } | null>(null);
+  // `failures` counts failed reads in a row for this key, for the backoff.
+  const [held, setHeld] = useState<{ key: string; load: ReceiptLoad; failures: number } | null>(null);
   if (held && held.key !== openKey) setHeld(null);
 
   const latest = useRef({ onOrder, verify, onClosed, session });
@@ -112,12 +125,16 @@ export function useAcknowledgementReceipt(
   }, [onOrder, verify, onClosed, session]);
 
   const nextRead = useReadVersion();
-  const read = useCallback(() => {
+  /** `quiet`: an automatic retry, which keeps what is on the card until it answers. */
+  const read = useCallback((quiet = false) => {
     const current = nextRead();
     if (!openKey || !orderId) return Promise.resolve();
     const key = openKey;
-    const adopt = (load: ReceiptLoad) => setHeld((now) => (now?.key === key ? { key, load } : now));
-    setHeld({ key, load: { status: "loading" } });
+    const adopt = (load: ReceiptLoad, failed = false) =>
+      setHeld((now) => (now?.key === key ? { key, load, failures: failed ? now.failures + 1 : 0 } : now));
+    if (!quiet) {
+      setHeld((now) => ({ key, load: { status: "loading" }, failures: now?.key === key ? now.failures : 0 }));
+    }
     return api
       .getAcknowledgementReceipt(orderId)
       .catch((e: unknown) => {
@@ -137,7 +154,7 @@ export function useAcknowledgementReceipt(
       .catch((e: unknown) => {
         if (!current()) return;
         const problem = receiptProblem(e);
-        adopt({ status: "problem", problem });
+        adopt({ status: "problem", problem }, true);
         if (problem.kind === "closed" || problem.kind === "gone") latest.current.onClosed();
       });
     // `cashMark` is a dependency for its change alone: a moved money record re-reads.
@@ -160,7 +177,9 @@ export function useAcknowledgementReceipt(
       try {
         const result = await api.collectCashAtDoor(orderId, input, key);
         if (result.receipt.orderId !== orderId) throw new Error("receipt_order_mismatch");
-        setHeld((now) => (now?.key === target || !now ? { key: target, load: { status: "ready", receipt: result.receipt } } : now));
+        setHeld((now) =>
+          now?.key === target || !now ? { key: target, load: { status: "ready", receipt: result.receipt }, failures: 0 } : now,
+        );
         return true;
       } finally {
         setCollecting(false);
@@ -173,8 +192,19 @@ export function useAcknowledgementReceipt(
     void read();
   }, [read]);
 
+  // A receipt that failed to load or issue is read again by itself.
+  const readFailures =
+    held && held.key === openKey && held.load.status === "problem" && held.load.problem.kind === "retry"
+      ? held.failures
+      : 0;
+  useEffect(() => {
+    if (!readFailures) return;
+    const timer = setTimeout(() => void read(true), receiptRetryDelayMs(readFailures));
+    return () => clearTimeout(timer);
+  }, [readFailures, read]);
+
   const inWindow = stage === "before_arrival" || stage === "at_door";
-  const checking = inWindow && visible && !verified && !verifyFailed;
+  const checking = inWindow && visible && !verified;
   useEffect(() => {
     if (!checking) return;
     let live = true;
@@ -183,13 +213,23 @@ export function useAcknowledgementReceipt(
       .catch(() => false)
       .then((ok) => {
         if (!live) return;
-        if (ok) setVerified(true);
-        else setVerifyFailed(true);
+        if (ok) {
+          setVerified(true);
+          setVerifyFailures(0);
+        } else {
+          setVerifyFailures((n) => n + 1);
+        }
       });
     return () => {
       live = false;
     };
-  }, [checking]);
+  }, [checking, verifyRun]);
+  // A check that failed is made again by itself.
+  useEffect(() => {
+    if (!checking || !verifyFailures) return;
+    const timer = setTimeout(() => setVerifyRun((n) => n + 1), receiptRetryDelayMs(verifyFailures));
+    return () => clearTimeout(timer);
+  }, [checking, verifyFailures]);
 
   const [arriving, setArriving] = useState(false);
   const [arrivalError, setArrivalError] = useState<string | null>(null);
@@ -204,7 +244,7 @@ export function useAcknowledgementReceipt(
       if (latest.current.session !== startedIn) return;
       latest.current.onOrder(next);
       setVerified(true);
-      setVerifyFailed(false);
+      setVerifyFailures(0);
     } catch (e) {
       if (latest.current.session !== startedIn) return;
       setArrivalError(
@@ -215,19 +255,26 @@ export function useAcknowledgementReceipt(
     }
   }, [orderId, arriving]);
 
+  // The rider asking sooner: the check or the read now, not at the next backoff.
   const retry = useCallback(() => {
-    if (verifyFailed) {
-      setVerifyFailed(false);
+    if (!verified) {
+      setVerifyRun((n) => n + 1);
       return Promise.resolve();
     }
     return read();
-  }, [verifyFailed, read]);
+  }, [verified, read]);
 
   let load: ReceiptLoad = { status: "none" };
   if (stage === "at_door" && visible) {
-    if (verifyFailed) load = { status: "problem", problem: UNVERIFIED };
-    else if (!verified) load = { status: "checking" };
-    else load = held?.key === openKey ? held.load : { status: "loading" };
+    if (!verified) {
+      load = verifyFailures > RECEIPT_QUIET_FAILURES ? { status: "problem", problem: UNVERIFIED } : { status: "checking" };
+    } else if (held?.key === openKey) {
+      const quietFailure =
+        held.load.status === "problem" && held.load.problem.transient && held.failures <= RECEIPT_QUIET_FAILURES;
+      load = quietFailure ? { status: "loading" } : held.load;
+    } else {
+      load = { status: "loading" };
+    }
   }
 
   return { stage, load, retry, arrive, arriving, arrivalError, collect, collecting };

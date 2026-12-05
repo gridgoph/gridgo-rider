@@ -1,6 +1,6 @@
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import * as api from "@/lib/api";
 
@@ -25,17 +25,29 @@ export function useTripOrder(orderId: string | null) {
   }
 
   const nextRead = useReadVersion();
-  /** Resolves true only when this read's copy of the job was adopted. */
+  const newest = useRef<Promise<boolean> | null>(null);
+  /**
+   * Resolves true only when a copy of the job read no earlier than this call
+   * was adopted: this read's own, or — when a newer read superseded it — that
+   * newer read's.
+   *
+   * Superseded is not failed. Every return to the foreground re-reads every
+   * screen (`useAlertStream` → `invalidate("*")`), so the delivery screen's own
+   * check of the job always raced a newer read; answering false for it hid the
+   * acknowledgement receipt behind "Try again" on every resume (gridgo-rider#249).
+   */
   const load = useCallback((): Promise<boolean> => {
     const current = nextRead();
     if (!orderId) return Promise.resolve(false);
-    return api.getOrder(orderId).then((next) => {
-      if (!current()) return false;
+    const superseded = (): Promise<boolean> | false =>
+      newest.current && newest.current !== read ? newest.current : false;
+    const read: Promise<boolean> = api.getOrder(orderId).then((next) => {
+      if (!current()) return superseded();
       setOrder(next);
       setError(null);
       return true;
     }).catch((e: unknown) => {
-      if (!current()) return false;
+      if (!current()) return superseded();
       if (e instanceof api.ApiError && (e.status === 403 || e.status === 404)) setOrder(null);
       setError(
         api.apiErrorMessage(e, "Could not load this job. Check your connection and try again."),
@@ -44,6 +56,8 @@ export function useTripOrder(orderId: string | null) {
     }).finally(() => {
       if (current()) setLoading(false);
     });
+    newest.current = read;
+    return read;
   }, [orderId, nextRead]);
 
   const reload = useCallback((mode: "load" | "refresh" = "load") => {

@@ -1,6 +1,12 @@
 import { act, renderHook } from "@testing-library/react-native";
 
-import { FRESHNESS_TICK_MS, fixNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
+import {
+  FRESHNESS_TICK_MS,
+  fixNeedsAttention,
+  locationNeedsAttention,
+  useTripFixFreshness,
+} from "@/hooks/useTripFixFreshness";
+import { classifyLocation } from "@/lib/locationFreshness";
 import type { Order } from "@/lib/api";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 
@@ -41,4 +47,31 @@ it("treats location switched off as trouble, and a missing first fix as not yet"
   const waiting = await renderHook(() => useTripFixFreshness(toShop));
   expect(waiting.result.current?.level).toBe("waiting");
   expect(fixNeedsAttention(waiting.result.current)).toBe(false);
+});
+
+describe("the map's location chip (gridgo-rider#249)", () => {
+  const live = classifyLocation({ fixAtMs: NOW - 2_000, nowMs: NOW, permission: "granted", accuracyMetres: 17 });
+  const stale = classifyLocation({ fixAtMs: NOW - 60_000, nowMs: NOW, permission: "granted" });
+  const waiting = classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "granted" });
+
+  it("stays quiet over a fresh, accurate fix, even with a phone setting flagged", () => {
+    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 17, settingIssues: 0 })).toBe(false);
+    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 17, settingIssues: 2 })).toBe(false);
+    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 80, settingIssues: 1 })).toBe(false);
+    // No accuracy reported is not evidence of a poor one.
+    expect(locationNeedsAttention({ freshness: live, accuracyMetres: null, settingIssues: 1 })).toBe(false);
+  });
+
+  it("warns when the position really is poor: stale, off, or less accurate than the arrival limit", () => {
+    expect(locationNeedsAttention({ freshness: stale, accuracyMetres: 17, settingIssues: 0 })).toBe(true);
+    const off = classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "denied" });
+    expect(locationNeedsAttention({ freshness: off, accuracyMetres: null, settingIssues: 0 })).toBe(true);
+    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 81, settingIssues: 0 })).toBe(true);
+  });
+
+  it("counts phone settings while there is no fix yet, since they may be why", () => {
+    expect(locationNeedsAttention({ freshness: waiting, accuracyMetres: null, settingIssues: 1 })).toBe(true);
+    expect(locationNeedsAttention({ freshness: waiting, accuracyMetres: null, settingIssues: 0 })).toBe(false);
+    expect(locationNeedsAttention({ freshness: null, accuracyMetres: null, settingIssues: 0 })).toBe(false);
+  });
 });

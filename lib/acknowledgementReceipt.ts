@@ -179,7 +179,24 @@ export type ReceiptProblem = {
   kind: "closed" | "unsupported" | "retry" | "gone";
   title: string;
   body: string;
+  /**
+   * A dropped connection or a failing server, not an answer about this job:
+   * retried quietly a few times before the card names it (`RECEIPT_QUIET_FAILURES`).
+   */
+  transient?: boolean;
 };
+
+/**
+ * A `retry` problem is tried again by itself: after 1 s, 2 s, 4 s, 8 s, 16 s,
+ * then every 30 s while the handover stays on screen. "Try again" stays as
+ * the rider's own way to ask sooner, never as the only way back.
+ */
+export function receiptRetryDelayMs(failures: number): number {
+  return Math.min(30_000, 1_000 * 2 ** Math.max(0, failures - 1));
+}
+
+/** Transient failures shown as still loading before the card names the problem. */
+export const RECEIPT_QUIET_FAILURES = 2;
 
 const CLOSED: ReceiptProblem = {
   kind: "closed",
@@ -220,6 +237,7 @@ export function receiptProblem(error: unknown): ReceiptProblem {
     default:
       return {
         kind: "retry",
+        transient: true,
         title: "The receipt did not load",
         body:
           status !== null && status >= 500
