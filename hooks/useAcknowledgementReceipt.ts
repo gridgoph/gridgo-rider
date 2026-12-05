@@ -41,6 +41,7 @@ type Options = {
 const UNVERIFIED: ReceiptProblem = {
   kind: "retry",
   transient: true,
+  autoRetry: true,
   title: "The receipt is hidden",
   body:
     "GRIDGO shows it again once it has checked this job is still yours to hand over. Check this phone's connection and try again.",
@@ -60,7 +61,8 @@ const UNVERIFIED: ReceiptProblem = {
  * showing the old one. Nothing here is persisted or logged.
  *
  * Neither check needs the rider to recover it: a failed read of the job or of
- * the receipt is tried again by itself with backoff (`receiptRetryDelayMs`).
+ * the receipt is tried again by itself with backoff, a bounded number of
+ * times (`receiptRetryDelayMs`).
  * A dropped connection shows as still loading for the first quiet failures,
  * then the card names it and offers "Try again" while the retries go on
  * (gridgo-rider#249).
@@ -98,10 +100,12 @@ export function useAcknowledgementReceipt(
   // last one held or asked for is dropped, and it reopens only once checked.
   const [session, setSession] = useState(0);
   const [verified, setVerified] = useState(true);
-  // Failed checks of the job since it last went out of sight; each one
-  // schedules the next check (`verifyRun`).
+  // Failed checks of the job since it last went out of sight, and the run
+  // (`verifyRun`) that last failed: only that failure may queue the next check,
+  // so a check the rider starts replaces the queued one instead of racing it.
   const [verifyFailures, setVerifyFailures] = useState(0);
   const [verifyRun, setVerifyRun] = useState(0);
+  const [failedRun, setFailedRun] = useState<number | null>(null);
   const [wasVisible, setWasVisible] = useState(visible);
   if (wasVisible !== visible) {
     setWasVisible(visible);
@@ -194,12 +198,13 @@ export function useAcknowledgementReceipt(
 
   // A receipt that failed to load or issue is read again by itself.
   const readFailures =
-    held && held.key === openKey && held.load.status === "problem" && held.load.problem.kind === "retry"
+    held && held.key === openKey && held.load.status === "problem" && held.load.problem.autoRetry
       ? held.failures
       : 0;
   useEffect(() => {
-    if (!readFailures) return;
-    const timer = setTimeout(() => void read(true), receiptRetryDelayMs(readFailures));
+    const delay = receiptRetryDelayMs(readFailures);
+    if (delay === null) return;
+    const timer = setTimeout(() => void read(true), delay);
     return () => clearTimeout(timer);
   }, [readFailures, read]);
 
@@ -218,18 +223,21 @@ export function useAcknowledgementReceipt(
           setVerifyFailures(0);
         } else {
           setVerifyFailures((n) => n + 1);
+          setFailedRun(verifyRun);
         }
       });
     return () => {
       live = false;
     };
   }, [checking, verifyRun]);
-  // A check that failed is made again by itself.
+  // A check that failed is made again by itself, a bounded number of times.
+  const retryCheck = checking && failedRun === verifyRun;
   useEffect(() => {
-    if (!checking || !verifyFailures) return;
-    const timer = setTimeout(() => setVerifyRun((n) => n + 1), receiptRetryDelayMs(verifyFailures));
+    const delay = retryCheck ? receiptRetryDelayMs(verifyFailures) : null;
+    if (delay === null) return;
+    const timer = setTimeout(() => setVerifyRun((n) => n + 1), delay);
     return () => clearTimeout(timer);
-  }, [checking, verifyFailures]);
+  }, [retryCheck, verifyFailures]);
 
   const [arriving, setArriving] = useState(false);
   const [arrivalError, setArrivalError] = useState<string | null>(null);

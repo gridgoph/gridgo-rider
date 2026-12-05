@@ -410,7 +410,7 @@ export default function MapHomeScreen() {
     locationNeedsAttention({
       freshness: tripFreshness,
       accuracyMetres: tripLocation.accuracy,
-      settingIssues: locationHealth.issues.length,
+      issues: locationHealth.issues.map((issue) => issue.key),
     })
       ? 1
       : 0,

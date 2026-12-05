@@ -323,6 +323,34 @@ export default function DeliveryProofScreen() {
   const digitalReceipt = receiptCard && receipt.stage === "at_door" && receipt.load.status === "ready";
   const receiptArNumber = receipt.load.status === "ready" ? receipt.load.receipt.arNumber : null;
 
+  /*
+    The signing form is mounted only while the receipt is open for signing.
+    Whenever it goes — the app backgrounded, the code refused, the receipt
+    re-checked — its name field and pad come back empty, so everything held
+    for them goes with it: the name, its validity, the signed flag and any
+    file stored for the old ink. What Confirm sends is always what the form
+    shows.
+  */
+  const signingShown = digitalReceipt && !noShowReported;
+  const [signingWasShown, setSigningWasShown] = useState(signingShown);
+  if (signingWasShown !== signingShown) {
+    setSigningWasShown(signingShown);
+    if (!signingShown) {
+      setNameProblem(signerNameProblem(""));
+      setSigned(false);
+      setInked(false);
+      setSignatureUpload(UPLOAD_IDLE);
+      setSignatureFileId(null);
+    }
+  }
+  const resetSignatureAttempt = signatureAttempt.reset;
+  useEffect(() => {
+    if (signingShown) return;
+    signerNameRef.current = "";
+    signatureUploadRef.current = UPLOAD_IDLE;
+    resetSignatureAttempt();
+  }, [signingShown, resetSignatureAttempt]);
+
   function reportSignatureUpload(phase: EvidenceUpload) {
     signatureUploadRef.current = phase;
     setSignatureUpload(phase);
@@ -416,13 +444,15 @@ export default function DeliveryProofScreen() {
     // Drop unfinished optional work first, so a late upload cannot land on a
     // job that has already closed without it.
     if (withoutPackagePhoto) packagePhoto.clear();
+    // The name as validated now, before anything is awaited.
+    const signerName = signerNameRef.current.trim();
     try {
       const signature =
         digitalReceipt && receiptArNumber
           ? {
               arNumber: receiptArNumber,
               fileId: await storeReceiptSignature(order.id),
-              signerName: signerNameRef.current.trim(),
+              signerName,
             }
           : null;
       const body = {

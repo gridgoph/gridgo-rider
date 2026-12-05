@@ -30,7 +30,11 @@ export default function AttentionScreen() {
   const freshness = useTripFixFreshness(trip, canWork);
   const accuracy = useTripLocation((s) => s.accuracy);
   const attention = useAttention(
-    locationNeedsAttention({ freshness, accuracyMetres: accuracy, settingIssues: health.issues.length }) ? 1 : 0,
+    locationNeedsAttention({
+      freshness,
+      accuracyMetres: accuracy,
+      issues: health.issues.map((issue) => issue.key),
+    }) ? 1 : 0,
   );
 
   return (

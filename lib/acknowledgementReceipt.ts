@@ -184,15 +184,25 @@ export type ReceiptProblem = {
    * retried quietly a few times before the card names it (`RECEIPT_QUIET_FAILURES`).
    */
   transient?: boolean;
+  /**
+   * Worth asking again without the rider: a dropped connection, or a payment
+   * still settling. Missing customer or amount data is not — asking again
+   * returns the same answer until someone fixes the order.
+   */
+  autoRetry?: boolean;
 };
 
 /**
- * A `retry` problem is tried again by itself: after 1 s, 2 s, 4 s, 8 s, 16 s,
- * then every 30 s while the handover stays on screen. "Try again" stays as
- * the rider's own way to ask sooner, never as the only way back.
+ * An `autoRetry` problem is tried again by itself after 1 s, 2 s, 4 s, 8 s and
+ * 16 s — `RECEIPT_AUTO_RETRIES` attempts — and then waits for "Try again",
+ * which stays as the rider's way to ask sooner and the way back afterwards.
  */
-export function receiptRetryDelayMs(failures: number): number {
-  return Math.min(30_000, 1_000 * 2 ** Math.max(0, failures - 1));
+export const RECEIPT_AUTO_RETRIES = 5;
+
+/** The wait before automatic retry number `failures` (1-based), or null once they are spent. */
+export function receiptRetryDelayMs(failures: number): number | null {
+  if (failures < 1 || failures > RECEIPT_AUTO_RETRIES) return null;
+  return 1_000 * 2 ** (failures - 1);
 }
 
 /** Transient failures shown as still loading before the card names the problem. */
@@ -229,7 +239,7 @@ export function receiptProblem(error: unknown): ReceiptProblem {
     case "acknowledgement_not_available":
       return { ...CLOSED, body: riderRefusal(code)!.message };
     case "acknowledgement_payment_pending":
-      return { kind: "retry", title: "Payment not settled", body: riderRefusal(code)!.message };
+      return { kind: "retry", autoRetry: true, title: "Payment not settled", body: riderRefusal(code)!.message };
     case "acknowledgement_amount_unavailable":
     case "acknowledgement_amount_mismatch":
     case "acknowledgement_customer_unavailable":
@@ -238,6 +248,7 @@ export function receiptProblem(error: unknown): ReceiptProblem {
       return {
         kind: "retry",
         transient: true,
+        autoRetry: true,
         title: "The receipt did not load",
         body:
           status !== null && status >= 500

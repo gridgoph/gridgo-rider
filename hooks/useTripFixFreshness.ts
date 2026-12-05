@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import type { Order } from "@/lib/api";
 import { ARRIVAL_MAX_ACCURACY_METRES } from "@/lib/arrival";
+import type { LocationIssueKey } from "@/lib/locationHealth";
 import { classifyLocation, type LocationFreshness } from "@/lib/locationFreshness";
 import { locationAudience } from "@/lib/riderOrder";
 import { useTripLocation } from "@/store/tripLocation";
@@ -43,30 +44,36 @@ export function fixNeedsAttention(freshness: LocationFreshness | null): boolean 
   return freshness?.level === "stale" || freshness?.level === "off";
 }
 
+/** Health issues that mean no position is shared at all, whatever the last fix says. */
+const SHARING_OFF: readonly LocationIssueKey[] = ["location_off", "permission_off"];
+
 /**
  * Whether the map's chip should say "Location needs a fix" on a job.
  *
- * Only when the position really is poor: stale or switched off, or a live fix
- * whose reported accuracy is worse than the arrival limit
- * (`ARRIVAL_MAX_ACCURACY_METRES`). A fresh, accurate fix is the answer to
- * every switch the health card checks, so a phone setting that could one day
- * spoil it (battery optimisation, say) is not a warning while the shop or
- * client can see the rider — the chip said "needs a fix" over "Position is
- * live · within 17 m" on a Redmi 9 (gridgo-rider#249). Settings still count
- * while there is no good fix yet, since they may be why.
+ * Only when the position really is poor: location switched off (on the phone
+ * or for GRIDGO — the last fix may still look recent, but nothing new will
+ * come), a fix that is stale or off, or a live fix whose reported accuracy is
+ * worse than the arrival limit (`ARRIVAL_MAX_ACCURACY_METRES`). A setting
+ * that only might spoil sharing (battery optimisation, low power, approximate
+ * location) is not a warning by itself, with or without a fix: the chip said
+ * "needs a fix" over "Position is live · within 17 m" on a Redmi 9
+ * (gridgo-rider#249).
  */
 export function locationNeedsAttention({
   freshness,
   accuracyMetres,
-  settingIssues,
+  issues,
 }: {
   freshness: LocationFreshness | null;
   accuracyMetres: number | null;
-  settingIssues: number;
+  issues: readonly LocationIssueKey[];
 }): boolean {
+  if (issues.some((key) => SHARING_OFF.includes(key))) return true;
   if (fixNeedsAttention(freshness)) return true;
-  if (freshness?.level === "live") {
-    return accuracyMetres != null && Number.isFinite(accuracyMetres) && accuracyMetres > ARRIVAL_MAX_ACCURACY_METRES;
-  }
-  return settingIssues > 0;
+  return (
+    freshness?.level === "live" &&
+    accuracyMetres != null &&
+    Number.isFinite(accuracyMetres) &&
+    accuracyMetres > ARRIVAL_MAX_ACCURACY_METRES
+  );
 }

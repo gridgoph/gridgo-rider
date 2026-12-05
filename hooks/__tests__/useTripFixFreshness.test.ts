@@ -53,25 +53,38 @@ describe("the map's location chip (gridgo-rider#249)", () => {
   const live = classifyLocation({ fixAtMs: NOW - 2_000, nowMs: NOW, permission: "granted", accuracyMetres: 17 });
   const stale = classifyLocation({ fixAtMs: NOW - 60_000, nowMs: NOW, permission: "granted" });
   const waiting = classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "granted" });
+  const chip = (
+    freshness: ReturnType<typeof classifyLocation> | null,
+    accuracyMetres: number | null,
+    issues: Parameters<typeof locationNeedsAttention>[0]["issues"] = [],
+  ) => locationNeedsAttention({ freshness, accuracyMetres, issues });
 
-  it("stays quiet over a fresh, accurate fix, even with a phone setting flagged", () => {
-    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 17, settingIssues: 0 })).toBe(false);
-    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 17, settingIssues: 2 })).toBe(false);
-    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 80, settingIssues: 1 })).toBe(false);
+  it("stays quiet over a fresh, accurate fix, even with a battery setting flagged", () => {
+    expect(chip(live, 17)).toBe(false);
+    expect(chip(live, 17, ["battery_optimized", "low_power"])).toBe(false);
     // No accuracy reported is not evidence of a poor one.
-    expect(locationNeedsAttention({ freshness: live, accuracyMetres: null, settingIssues: 1 })).toBe(false);
+    expect(chip(live, null, ["battery_optimized"])).toBe(false);
   });
 
-  it("warns when the position really is poor: stale, off, or less accurate than the arrival limit", () => {
-    expect(locationNeedsAttention({ freshness: stale, accuracyMetres: 17, settingIssues: 0 })).toBe(true);
-    const off = classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "denied" });
-    expect(locationNeedsAttention({ freshness: off, accuracyMetres: null, settingIssues: 0 })).toBe(true);
-    expect(locationNeedsAttention({ freshness: live, accuracyMetres: 81, settingIssues: 0 })).toBe(true);
+  it("draws the line at the arrival accuracy limit", () => {
+    expect(chip(live, 80)).toBe(false);
+    expect(chip(live, 81)).toBe(true);
   });
 
-  it("counts phone settings while there is no fix yet, since they may be why", () => {
-    expect(locationNeedsAttention({ freshness: waiting, accuracyMetres: null, settingIssues: 1 })).toBe(true);
-    expect(locationNeedsAttention({ freshness: waiting, accuracyMetres: null, settingIssues: 0 })).toBe(false);
-    expect(locationNeedsAttention({ freshness: null, accuracyMetres: null, settingIssues: 0 })).toBe(false);
+  it("warns when location is switched off, even while the last fix still looks recent", () => {
+    expect(chip(live, 17, ["location_off"])).toBe(true);
+    expect(chip(live, 17, ["permission_off"])).toBe(true);
+    expect(chip(waiting, null, ["location_off"])).toBe(true);
+  });
+
+  it("warns for a stale or switched-off fix", () => {
+    expect(chip(stale, 17)).toBe(true);
+    expect(chip(classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "denied" }), null)).toBe(true);
+  });
+
+  it("does not warn while waiting for the first fix over a battery setting alone", () => {
+    expect(chip(waiting, null, ["battery_optimized"])).toBe(false);
+    expect(chip(waiting, null)).toBe(false);
+    expect(chip(null, null)).toBe(false);
   });
 });
