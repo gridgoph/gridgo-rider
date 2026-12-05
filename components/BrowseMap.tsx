@@ -94,7 +94,7 @@ export function BrowseMap({
         ref={frameRef}
         html={html}
         interactive={interactive}
-        accessibilityLabel="Map of Davao with supplier placeholders"
+        accessibilityLabel="Map of Davao pickup shops and GRIDGO Office"
         onReady={() => {
           readyRef.current = true;
           frameRef.current?.post(JSON.stringify(model));

@@ -11,6 +11,10 @@ import type { DirectoryShop } from "@/lib/directoryShops";
 import type { LatLng } from "@/lib/geo";
 import type { MapPlace, MapView } from "@/lib/mapHtml";
 
+/** Camera used when the rider recenters before a GPS fix arrives. */
+export const DAVAO_MAP_CENTER: LatLng = { lat: 7.1907, lng: 125.4553 };
+export const DAVAO_MAP_ZOOM = 13;
+
 export type BrowseMapTap = {
   type: "place";
   id: string;
