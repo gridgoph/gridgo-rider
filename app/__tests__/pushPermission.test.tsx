@@ -6,6 +6,7 @@ import PushPermissionSheet from "@/app/push-permission";
 import * as api from "@/lib/api";
 import { PUSH_CHANNEL_ID } from "@/lib/push";
 import { usePush } from "@/store/push";
+import { resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
 import { openPushPrompt, resetPushPromptForTests, usePushPromptStore } from "@/store/pushPrompt";
 import { useSession } from "@/store/session";
 
@@ -43,6 +44,7 @@ beforeEach(() => {
     busy: false,
     error: null,
   });
+  resetLiveOfferForTests();
   openPushPrompt(Date.UTC(2026, 8, 25));
 });
 
@@ -129,4 +131,19 @@ it("creates the channel, raises the dialog, then registers the token", async () 
   expect(usePush.getState().permission).toBe("granted");
   await waitFor(() => expect(mockBack).toHaveBeenCalled());
   register.mockRestore();
+});
+
+it("steps aside, unanswered, when a job offer arrives under it (gridgo-rider#248)", async () => {
+  const before = usePushPromptStore.getState().previous;
+  await render(<PushPermissionSheet />);
+  await act(async () => {
+    useLiveOffer.setState({
+      covered: { orderId: "ord_offer", expiresAt: null, readSentAt: Date.now(), holdMs: 30_000 },
+    });
+  });
+  expect(mockBack).toHaveBeenCalledTimes(1);
+  // Not counted as seen: the explainer may come back once the offer has gone.
+  expect(usePushPromptStore.getState().open).toBe(false);
+  expect(usePushPromptStore.getState().memory).toEqual(before);
+  expect(mocked.requestPermissionsAsync).not.toHaveBeenCalled();
 });

@@ -51,6 +51,13 @@ import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
 import { currentTripStep, tripRail, tripStepAction, TRIP_STEPS } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
+import {
+  clearCoveredOffer,
+  COVERED_OFFER_COPY,
+  setShownOffer,
+  useLiveOffer,
+  type CoveredOffer,
+} from "@/store/liveOffer";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
 import { askConfirm } from "@/store/sheets";
 import { useRiderApply } from "@/store/riderApply";
@@ -116,6 +123,8 @@ export default function MapHomeScreen() {
 
   const [focused, setFocused] = useState(true);
   const [offers, setOffers] = useState<api.Order[] | null>(null);
+  // When the offers on screen were asked for: a covered offer is judged only on a read at least as new.
+  const [offersSentAt, setOffersSentAt] = useState<number | null>(null);
   const [clockOffset, setClockOffset] = useState(0);
   const [offersError, setOffersError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -160,6 +169,7 @@ export default function MapHomeScreen() {
       setClockOffset(serverClockOffsetMs(result.serverTime, (result.sentAt + result.receivedAt) / 2));
       setNow(Date.now());
       setOffers(result.offers);
+      setOffersSentAt(result.sentAt);
       setOffersError(null);
       traceStartup("offer_adopt", { offers: result.offers.length });
     } catch (e) {
@@ -293,6 +303,39 @@ export default function MapHomeScreen() {
     );
     void reloadOffers();
   }, [offer, showOffer, clockOffset, reloadOffers]);
+
+  // Sheets hold while an offer is drawn here (`store/liveOffer.ts`).
+  const shownOfferId = showOffer && offer ? offer.id : null;
+  useEffect(() => {
+    setShownOffer(shownOfferId);
+  }, [shownOfferId]);
+  useEffect(() => () => setShownOffer(null), []);
+
+  /*
+    An offer that arrived while a sheet covered this map (gridgo-rider#248).
+    Once a read at least as new as the one that found it is in hand, it is
+    either on screen now, or it ran out (or was taken back) under the sheet —
+    and the rider is told so rather than nothing.
+  */
+  const covered = useLiveOffer((s) => s.covered);
+  const coverSettles = Boolean(
+    covered &&
+      focused &&
+      (inTrip || !approval.canWork || (offersSentAt != null && offersSentAt >= covered.readSentAt)),
+  );
+  const [settledCover, setSettledCover] = useState<CoveredOffer | null>(null);
+  if (covered && coverSettles && settledCover !== covered) {
+    setSettledCover(covered);
+    if (!inTrip && approval.canWork && !(showOffer && offer?.id === covered.orderId)) {
+      const expiresAt = Date.parse(covered.expiresAt ?? "");
+      setLastOutcome(
+        Number.isFinite(expiresAt) && expiresAt <= serverNow ? COVERED_OFFER_COPY.timedOut : COVERED_OFFER_COPY.gone,
+      );
+    }
+  }
+  useEffect(() => {
+    if (settledCover) clearCoveredOffer(settledCover.orderId);
+  }, [settledCover]);
 
   // The rider: their own fix while idle, the trip's tracked fix on a job.
   const idleLocation = useRiderLocation({ enabled: focused && !inTrip });

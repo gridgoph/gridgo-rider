@@ -12,6 +12,7 @@ import { useThemeColors } from "@/hooks/useTheme";
 import { APP_UPDATE_COPY as COPY, APP_UPDATE_SOURCE } from "@/lib/appUpdate";
 import { rootStackOwner } from "@/lib/riderApproval";
 import { settleUpdateSheet, useAppUpdate, type UpdateOutcome } from "@/store/appUpdate";
+import { offerArriving, useLiveOffer } from "@/store/liveOffer";
 import { useSession } from "@/store/session";
 
 /**
@@ -23,7 +24,9 @@ import { useSession } from "@/store/session";
  * phone; Android's installer takes over from there, which is why "Update
  * completed" is said on the next launch rather than here.
  *
- * `hooks/useAppUpdateCheck.ts` decides when this opens.
+ * `hooks/useAppUpdateCheck.ts` decides when this opens. A job offer that
+ * arrives while it is up closes it unanswered, so it comes back once the offer
+ * has gone (gridgo-rider#248).
  */
 export default function AppUpdateSheet() {
   // Pinned to the finding it opened with: the content holds still while the
@@ -35,6 +38,7 @@ export default function AppUpdateSheet() {
   const colors = useThemeColors();
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
+  const offerArrived = useLiveOffer(offerArriving);
 
   useEffect(() => {
     // Reached with nothing to say (a stale deep link): leave at once.
@@ -49,6 +53,13 @@ export default function AppUpdateSheet() {
       settleUpdateSheet(replaced ? "interrupted" : "later", { sheet });
     };
   }, [sheet, owner]);
+
+  // An offer's clock is running: step aside for it, unanswered.
+  useEffect(() => {
+    if (!sheet || !offerArrived) return;
+    settleUpdateSheet("interrupted", { sheet });
+    router.back();
+  }, [sheet, offerArrived]);
 
   if (!sheet) return null;
 

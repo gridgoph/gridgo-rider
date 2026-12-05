@@ -16,6 +16,7 @@ import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 import { invalidate } from "@/lib/live";
+import { COVERED_OFFER_COPY, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
 
 let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
@@ -303,6 +304,74 @@ describe("the map home", () => {
     mockParams = { offer: "ord_offer" };
     await renderMap(<MapScreen />);
     expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+  });
+
+  describe("an offer that arrived while a sheet covered the map (gridgo-rider#248)", () => {
+    beforeEach(() => resetLiveOfferForTests());
+
+    it("tells the sheets an offer is on screen, and lets them go when it leaves", async () => {
+      setRiderOnline(rider.id, true);
+      await renderMap(<MapScreen />);
+      await screen.findByTestId("offer-sheet");
+      expect(useLiveOffer.getState().shownId).toBe("ord_offer");
+
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      await act(async () => invalidate("dispatch"));
+      await waitFor(() => expect(screen.queryByTestId("offer-sheet")).toBeNull());
+      expect(useLiveOffer.getState().shownId).toBeNull();
+    });
+
+    it("shows the offer once the sheet has stepped aside, and settles the hand-over", async () => {
+      setRiderOnline(rider.id, true);
+      mockFocused = false;
+      const { rerender } = await renderMap(<MapScreen />);
+      // Found by the root watch while the map had no focus.
+      useLiveOffer.setState({
+        covered: { orderId: "ord_offer", expiresAt: "2026-11-18T03:00:20.000Z", readSentAt: Date.now(), holdMs: 20_000 },
+      });
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+      await waitFor(() => expect(useLiveOffer.getState().covered).toBeNull());
+      expect(screen.queryByText(COVERED_OFFER_COPY.timedOut)).toBeNull();
+    });
+
+    it("says plainly that an offer timed out under the sheet, rather than nothing", async () => {
+      setRiderOnline(rider.id, true);
+      mockFocused = false;
+      const { rerender } = await renderMap(<MapScreen />);
+      useLiveOffer.setState({
+        covered: {
+          orderId: "ord_offer",
+          expiresAt: "2026-11-18T02:59:50.000Z",
+          readSentAt: Date.now() - 40_000,
+          holdMs: 0,
+          lapsed: true,
+        },
+      });
+      // By the time the map is in front again, the server has moved it on.
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      expect(await screen.findByText(COVERED_OFFER_COPY.timedOut)).toBeTruthy();
+      expect(screen.queryByTestId("offer-sheet")).toBeNull();
+      expect(useLiveOffer.getState().covered).toBeNull();
+    });
+
+    it("waits for a read at least as new as the one that found the offer", async () => {
+      setRiderOnline(rider.id, true);
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      await renderMap(<MapScreen />);
+      await waitFor(() => expect(api.listDispatchOffers).toHaveBeenCalled());
+      // Found by a read the map has not seen yet.
+      await act(async () => {
+        useLiveOffer.setState({
+          covered: { orderId: "ord_offer", expiresAt: "2026-11-18T03:00:20.000Z", readSentAt: Date.now() + 5_000, holdMs: 20_000 },
+        });
+      });
+      expect(useLiveOffer.getState().covered).not.toBeNull();
+      expect(screen.queryByText(COVERED_OFFER_COPY.gone)).toBeNull();
+    });
   });
 
   describe("an offer opened from its alert", () => {

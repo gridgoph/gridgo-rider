@@ -36,6 +36,7 @@ import { UpdateBlockedContent, UpdateRequiredOverlay } from "@/components/Update
 import { colors, type ThemeName, typography } from "@/constants/theme";
 import { useAppFonts } from "@/hooks/useAppFonts";
 import { useAppUpdateCheck } from "@/hooks/useAppUpdateCheck";
+import { useCoveredOfferWatch } from "@/hooks/useCoveredOfferWatch";
 import { usePlayUpdateCheck } from "@/hooks/usePlayUpdateCheck";
 import { useArrivalAlert } from "@/hooks/useArrivalAlert";
 import { useAuthGate } from "@/hooks/useAuthGate";
@@ -60,6 +61,7 @@ import { rootStackOwner } from "@/lib/riderApproval";
 import { bounceToIsolatedDevWebHost, GRIDGO_DEV_WEB_HOST } from "@/lib/devWebHost";
 import { retireTesterProgram } from "@/lib/retireTesterProgram";
 import { traceStartup } from "@/lib/startupTrace";
+import { useLiveOffer } from "@/store/liveOffer";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import { bindApiUnauthorizedHandler, useSession } from "@/store/session";
 
@@ -131,6 +133,10 @@ function AppShell() {
   // Whether this build is too old to carry a job: the published minimum,
   // read at launch and on foreground, and any 426 (lib/minimumBuild.ts).
   useMinimumBuildCheck();
+  // A job offer is never left behind a sheet: while the update notice or the
+  // notifications explainer covers the map, offers are still read, and one
+  // that arrives closes the sheet (gridgo-rider#248, store/liveOffer.ts).
+  useCoveredOfferWatch();
   const updateBlock = useUpdateBlock();
   const blocked = updateBlock === "full";
 
@@ -173,6 +179,12 @@ function AppShell() {
   const openingOffer = useOfferOpening((s) => isOpeningOffer(s.status));
   if (openingOffer && introPlaying) {
     traceStartup("intro_skipped", { via: "tap" });
+    setIntroPlaying(false);
+  }
+  // Nor does it play over an offer the map is already drawing.
+  const offerShown = useLiveOffer((s) => s.shownId != null);
+  if (offerShown && introPlaying) {
+    traceStartup("intro_skipped", { via: "offer" });
     setIntroPlaying(false);
   }
   usePlayUpdateCheck(!introPlaying && launchReady && !openingOffer);

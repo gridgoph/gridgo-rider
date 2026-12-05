@@ -11,6 +11,7 @@ import { pushPromptCopy, pushPromptReasons, type PushPromptReason } from "@/lib/
 import { useApproval } from "@/hooks/useApproval";
 import { rootStackOwner } from "@/lib/riderApproval";
 import { usePush } from "@/store/push";
+import { offerArriving, useLiveOffer } from "@/store/liveOffer";
 import { closePushPrompt } from "@/store/pushPrompt";
 import { useSession } from "@/store/session";
 
@@ -45,6 +46,7 @@ export default function PushPermissionSheet() {
   const enable = usePush((s) => s.enable);
   const colors = useThemeColors();
   const [working, setWorking] = useState(false);
+  const offerArrived = useLiveOffer(offerArriving);
 
   useEffect(
     () => () => {
@@ -53,6 +55,14 @@ export default function PushPermissionSheet() {
     },
     [owner],
   );
+
+  // A job offer arrived under the sheet: step aside, unanswered, so the
+  // explainer is offered again another time rather than counted as seen.
+  useEffect(() => {
+    if (!offerArrived) return;
+    closePushPrompt("interrupted");
+    router.back();
+  }, [offerArrived]);
 
   const copy = pushPromptCopy(mode);
   const reasons = pushPromptReasons(awaitingApproval);

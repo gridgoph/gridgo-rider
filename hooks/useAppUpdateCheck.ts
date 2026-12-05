@@ -19,6 +19,7 @@ import {
   startAppUpdate,
   useAppUpdate,
 } from "@/store/appUpdate";
+import { offerNeedsTheScreen, useLiveOffer } from "@/store/liveOffer";
 import { afterNativePresentation, useSheets } from "@/store/sheets";
 
 /**
@@ -64,11 +65,14 @@ export function updateSheetHold(input: {
   navigatorReady: boolean;
   appState: AppStateStatus;
   confirmOpen: boolean;
+  /** A job offer is on the map, or on its way there (`store/liveOffer.ts`). */
+  offerUp?: boolean;
   segments: readonly string[];
 }): string | null {
   if (!input.ready) return "the opening is still playing";
   if (!input.navigatorReady) return "the navigator has not mounted";
   if (input.appState !== "active") return `the app is ${input.appState}, not in front`;
+  if (input.offerUp) return "a job offer is on screen";
   if (input.confirmOpen) return "another sheet is open";
   if (!canPresentUpdateSheet(input.segments)) {
     return `route "/${input.segments.join("/")}" is about to be replaced or is a sheet`;
@@ -83,7 +87,9 @@ export function updateSheetHold(input: {
  * be replaceable by someone who cannot sign in to it. Reads on launch and on
  * return to the foreground (throttled in `lib/appUpdate.ts`); presents only
  * once the opening has finished, the launch redirect has landed, the app is in
- * front and no other sheet is up.
+ * front, no job offer is up and no other sheet is up. An offer that arrives
+ * while the sheet is open closes it (`app/app-update.tsx`), and the sheet
+ * comes back once the offer has gone.
  *
  * Development builds and Expo Go have no real `versionCode`, so this does
  * nothing there unless `EXPO_PUBLIC_UPDATE_CHECK_FORCE_VERSION_CODE` is set.
@@ -100,6 +106,7 @@ export function useAppUpdateCheck({ ready }: { ready: boolean }): void {
   const confirmOpen = useSheets((s) => Boolean(s.confirm && !s.confirm.settled));
   const pending = useAppUpdate((s) => Boolean(nextUpdateSheet(s)));
   const open = useAppUpdate((s) => Boolean(s.open));
+  const offerUp = useLiveOffer(offerNeedsTheScreen);
 
   useEffect(() => {
     if (!installed) return;
@@ -118,6 +125,7 @@ export function useAppUpdateCheck({ ready }: { ready: boolean }): void {
     navigatorReady: Boolean(rootNavigatorKey),
     appState,
     confirmOpen,
+    offerUp,
     segments,
   });
   const presentable = hold === null;
@@ -133,7 +141,7 @@ export function useAppUpdateCheck({ ready }: { ready: boolean }): void {
     let cancelled = false;
     // Let a sheet that just closed finish leaving before the next one arrives.
     void afterNativePresentation().then(() => {
-      if (cancelled) return;
+      if (cancelled || offerNeedsTheScreen(useLiveOffer.getState())) return;
       const sheet = openUpdateSheet();
       if (!sheet) return;
       logUpdateCheck(`presenting the ${sheet.kind === "available" ? "update" : "update completed"} sheet`);

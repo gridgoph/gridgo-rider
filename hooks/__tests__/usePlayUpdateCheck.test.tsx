@@ -7,6 +7,7 @@ import type { Order } from "@/lib/api";
 import * as api from "@/lib/api";
 import { loadPlayUpdate } from "@/lib/playUpdate";
 import { useActiveTrip } from "@/store/activeTrip";
+import { resetLiveOfferForTests, setShownOffer } from "@/store/liveOffer";
 import { useSession } from "@/store/session";
 
 const mockRequireNative = jest.fn();
@@ -40,6 +41,7 @@ const trip = { id: "o1", riderId: rider.id, state: "out_for_delivery" } as Order
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  resetLiveOfferForTests();
   await AsyncStorage.clear();
   now = 1_800_000_000_000;
   jest.spyOn(Date, "now").mockImplementation(() => now);
@@ -389,6 +391,24 @@ it("defers Play consent while an offer acceptance is pending", async () => {
   expect(mockRequireNative).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
   expect(native.startFlexibleUpdate).toHaveBeenCalledTimes(1);
+});
+
+it("never asks to restart over a job offer, and asks once it has left (gridgo-rider#248)", async () => {
+  await renderHook(() => usePlayUpdateCheck(true));
+  setShownOffer("ord_offer");
+  await act(async () => downloaded());
+  expect(Alert.alert).not.toHaveBeenCalled();
+  await act(async () => setShownOffer(null));
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+});
+
+it("does not restart from an old prompt once a job offer is up", async () => {
+  await renderHook(() => usePlayUpdateCheck(true));
+  await act(async () => downloaded());
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  setShownOffer("ord_offer");
+  await act(async () => jest.mocked(Alert.alert).mock.calls[0]?.[2]?.[1].onPress?.());
+  expect(native.completeUpdate).not.toHaveBeenCalled();
 });
 
 it("does not reuse an idle read from the previous rider session", async () => {

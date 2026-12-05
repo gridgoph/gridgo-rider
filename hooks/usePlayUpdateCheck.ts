@@ -7,15 +7,20 @@ import { installChannel } from "@/lib/buildDistribution";
 import { loadPlayUpdate } from "@/lib/playUpdate";
 import { canInterruptTrip, useActiveTrip } from "@/store/activeTrip";
 import { useSession } from "@/store/session";
+import { offerNeedsTheScreen, useLiveOffer } from "@/store/liveOffer";
 
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 // A newly installed version gets its own first check, even within four hours.
 const CHECK_KEY = `gridgo:play-update-check:${Constants.expoConfig?.android?.versionCode ?? 0}`;
 
-/** Unknown trip state is not permission to interrupt a rider's job. */
+/**
+ * Unknown trip state is not permission to interrupt a rider's job, and a job
+ * offer on screen is never interrupted either (gridgo-rider#248).
+ */
 function canInterruptRider(): boolean {
   const session = useSession.getState();
   return session.hydrated && !session.loading && !session.sessionWait &&
+    !offerNeedsTheScreen(useLiveOffer.getState()) &&
     canInterruptTrip(session.user?.id ?? null);
 }
 
@@ -109,12 +114,17 @@ export function usePlayUpdateCheck(ready: boolean): void {
     };
     const unsubscribeTrip = useActiveTrip.subscribe(resume);
     const unsubscribeSession = useSession.subscribe(resume);
+    // Likewise once a job offer has left the screen.
+    const unsubscribeOffer = useLiveOffer.subscribe((next, previous) => {
+      if (offerNeedsTheScreen(previous) && !offerNeedsTheScreen(next)) resume();
+    });
     return () => {
       disposed = true;
       subscription.remove();
       nativeSubscription?.remove();
       unsubscribeTrip();
       unsubscribeSession();
+      unsubscribeOffer();
     };
   }, [ready]);
 }

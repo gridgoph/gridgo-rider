@@ -70,9 +70,18 @@ describe("the update prompt", () => {
       "the app is background, not in front",
     );
     expect(updateSheetHold({ ...clear, confirmOpen: true })).toBe("another sheet is open");
+    // gridgo-rider#248: an offer's clock is running, so the notice waits.
+    expect(updateSheetHold({ ...clear, offerUp: true })).toBe("a job offer is on screen");
     expect(updateSheetHold({ ...clear, segments: [] })).toBe(
       'route "/" is about to be replaced or is a sheet',
     );
+  });
+
+  it("steps aside for an arriving job offer without counting it as an answer", () => {
+    const route = read("app/app-update.tsx");
+    expect(route).toContain("useLiveOffer(offerArriving)");
+    expect(route).toContain('settleUpdateSheet("interrupted", { sheet })');
+    expect(read("app/_layout.tsx")).toContain("useCoveredOfferWatch();");
   });
 
   it("does not count the stack being replaced under the sheet as Later", () => {
