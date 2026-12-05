@@ -16,7 +16,7 @@ import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 import { invalidate } from "@/lib/live";
-import { COVERED_OFFER_COPY, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
+import { COVERED_OFFER_COPY, reportMissedOffers, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
 
 let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
@@ -356,6 +356,41 @@ describe("the map home", () => {
       expect(await screen.findByText(COVERED_OFFER_COPY.timedOut)).toBeTruthy();
       expect(screen.queryByTestId("offer-sheet")).toBeNull();
       expect(useLiveOffer.getState().covered).toBeNull();
+    });
+
+    it("hand-off: shows the offer from the read that found it, while a newer read is still pending", async () => {
+      setRiderOnline(rider.id, true);
+      mockFocused = false;
+      const { rerender } = await renderMap(<MapScreen />);
+      // The shell's read under the sheet found it…
+      api.listDispatchOffers.mockResolvedValueOnce({ offers: [offered], serverTime: SERVER_NOW });
+      let hit!: Awaited<ReturnType<typeof readDispatchOffers>>;
+      await act(async () => {
+        hit = await readDispatchOffers(rider.id);
+      });
+      useLiveOffer.setState({
+        covered: { orderId: "ord_offer", expiresAt: "2026-11-18T03:00:20.000Z", readSentAt: hit.sentAt, holdMs: 20_000 },
+      });
+      // …and a hint queued behind it started a newer read that has not answered.
+      api.listDispatchOffers.mockReturnValueOnce(new Promise(() => undefined));
+      void readDispatchOffers(rider.id);
+      const calls = api.listDispatchOffers.mock.calls.length;
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+      expect(api.listDispatchOffers.mock.calls.length).toBe(calls);
+      await waitFor(() => expect(useLiveOffer.getState().covered).toBeNull());
+    });
+
+    it("says an offer the inbox shows ended unseen, once, when the map is in front", async () => {
+      setRiderOnline(rider.id, true);
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      await renderMap(<MapScreen />);
+      await act(async () => reportMissedOffers("A job offer came in while GRIDGO was not in front, and it is no longer available."));
+      expect(
+        await screen.findByText("A job offer came in while GRIDGO was not in front, and it is no longer available."),
+      ).toBeTruthy();
+      await waitFor(() => expect(useLiveOffer.getState().missedNote).toBeNull());
     });
 
     it("waits for a read at least as new as the one that found the offer", async () => {

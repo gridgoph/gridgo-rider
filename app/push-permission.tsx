@@ -1,11 +1,11 @@
-import { router } from "expo-router";
 import { BadgeCheck, ClipboardCheck, MessageCircle, Package, type LucideIcon } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Text, View } from "react-native";
 
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { SheetSurface } from "@/components/SheetSurface";
+import { useSheetExit } from "@/hooks/useSheetExit";
 import { useThemeColors } from "@/hooks/useTheme";
 import { pushPromptCopy, pushPromptReasons, type PushPromptReason } from "@/lib/push";
 import { useApproval } from "@/hooks/useApproval";
@@ -48,26 +48,39 @@ export default function PushPermissionSheet() {
   const [working, setWorking] = useState(false);
   const offerArrived = useLiveOffer(offerArriving);
 
+  // This route, once: never a blind back (see the hook).
+  const { dismiss } = useSheetExit();
+  const yielded = useRef(false);
+  const asking = useRef(false);
+
   useEffect(
     () => () => {
       const replaced = rootStackOwner(useSession.getState().user) !== owner;
-      closePushPrompt(replaced ? "interrupted" : "answered");
+      closePushPrompt(replaced || yielded.current ? "interrupted" : "answered");
     },
     [owner],
   );
 
-  // A job offer arrived under the sheet: step aside, unanswered, so the
-  // explainer is offered again another time rather than counted as seen.
+  /*
+    A job offer arrived under the sheet: step aside, unanswered, so the
+    explainer is offered again another time rather than counted as seen.
+    Not while the rider's own tap is with the OS dialog or the settings
+    hand-off: that answer is theirs, and the sheet closes the moment it is in.
+  */
+  const [answering, setAnswering] = useState(false);
   useEffect(() => {
-    if (!offerArrived) return;
-    closePushPrompt("interrupted");
-    router.back();
-  }, [offerArrived]);
+    if (!offerArrived || answering) return;
+    yielded.current = true;
+    dismiss();
+  }, [offerArrived, answering, dismiss]);
 
   const copy = pushPromptCopy(mode);
   const reasons = pushPromptReasons(awaitingApproval);
 
   async function turnOn() {
+    if (asking.current || yielded.current) return;
+    asking.current = true;
+    setAnswering(true);
     setWorking(true);
     try {
       if (mode === "blocked") await Linking.openSettings();
@@ -78,7 +91,7 @@ export default function PushPermissionSheet() {
     } finally {
       setWorking(false);
     }
-    router.back();
+    dismiss();
   }
 
   return (
@@ -98,7 +111,7 @@ export default function PushPermissionSheet() {
             label={copy.dismiss}
             size="large"
             disabled={working}
-            onPress={() => router.back()}
+            onPress={dismiss}
           />
         </>
       }

@@ -5,10 +5,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { isCompactOfferRoute, OFFER_LEFT_LINES, ShellOffer } from "@/components/ShellOffer";
 import type { Order } from "@/lib/api";
 import { invalidate } from "@/lib/live";
-import { DECLINED_LINE } from "@/lib/offerActions";
+import { DECLINED_LINE, resetOfferAnswersForTests } from "@/lib/offerActions";
 import { forgetOfferRead } from "@/lib/offerRead";
 import { useActiveTrip } from "@/store/activeTrip";
 import { COVERED_OFFER_COPY, resetLiveOfferForTests, setMapFocused, useLiveOffer } from "@/store/liveOffer";
+import { OFFER_WINDOW_MAX_MS } from "@/lib/missedOffers";
+import { useNotifications } from "@/store/notifications";
 import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 
@@ -87,6 +89,8 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   forgetOfferRead();
   resetLiveOfferForTests();
+  resetOfferAnswersForTests();
+  useNotifications.setState({ ownerId: null, items: null } as never);
   resetRiderOnlineForTests();
   mockSegments = ["(tabs)", "jobs"];
   useSession.setState({ user: rider, loading: false, error: null } as never);
@@ -250,5 +254,92 @@ describe("where breaking off is unsafe: a compact banner", () => {
     expect(isCompactOfferRoute(["trip", "handoff"])).toBe(true);
     expect(isCompactOfferRoute(["trip", "pickup"])).toBe(false);
     expect(isCompactOfferRoute(["(tabs)", "jobs"])).toBe(false);
+  });
+});
+
+describe("offers that ended where no screen could show them (review of gridgo-rider#250)", () => {
+  it("says so from the inbox when an offer ran out while GRIDGO was in the background", async () => {
+    offers([]);
+    await render(<ShellOffer />);
+    await act(async () => {
+      useNotifications.setState({
+        ownerId: rider.id,
+        items: [
+          {
+            id: "n_offer",
+            userId: rider.id,
+            title: "New job offer",
+            body: "A job near you",
+            read: false,
+            at: new Date(Date.now() - OFFER_WINDOW_MAX_MS - 5_000).toISOString(),
+            type: "rider_job_offered",
+            orderId: "ord_missed",
+          },
+        ],
+      } as never);
+    });
+    expect(
+      await screen.findByText("A job offer came in while GRIDGO was not in front, and it is no longer available."),
+    ).toBeTruthy();
+    // Said once.
+    await waitFor(() => expect(useLiveOffer.getState().missedNote).toBeNull());
+  });
+
+  it("does not report an offer the rider saw on screen", async () => {
+    offers([offer(300)]);
+    await render(<ShellOffer />);
+    await screen.findByTestId("shell-offer");
+    offers([]);
+    await screen.findByText(OFFER_LEFT_LINES.timedOut);
+    await act(async () => {
+      useNotifications.setState({
+        ownerId: rider.id,
+        items: [
+          {
+            id: "n_offer",
+            userId: rider.id,
+            title: "New job offer",
+            body: "",
+            read: false,
+            at: new Date(Date.now() - OFFER_WINDOW_MAX_MS - 5_000).toISOString(),
+            type: "rider_job_offered",
+            orderId: "ord_offer",
+          },
+        ],
+      } as never);
+    });
+    expect(useLiveOffer.getState().missedNote).toBeNull();
+  });
+});
+
+describe("launch and resume: no automatic sheet before the first offer read answers", () => {
+  it("holds the sheets until a read answers, then lets them go", async () => {
+    let answer!: (value: unknown) => void;
+    api.listDispatchOffers.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await render(<ShellOffer />);
+    expect(useLiveOffer.getState().checking).toBe(true);
+    await act(async () => answer({ offers: [], serverTime: new Date().toISOString() }));
+    await waitFor(() => expect(useLiveOffer.getState().checking).toBe(false));
+  });
+
+  it("checks again on every return to the front, and a live offer is on screen at once", async () => {
+    offers([]);
+    const listeners: ((state: string) => void)[] = [];
+    jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
+      listeners.push(listener as (state: string) => void);
+      return { remove: jest.fn() } as never;
+    });
+    await render(<ShellOffer />);
+    await waitFor(() => expect(useLiveOffer.getState().checking).toBe(false));
+
+    // Back from the background: the alert stream asks for everything again.
+    offers([offer()]);
+    await act(async () => {
+      for (const listener of listeners) listener("active");
+    });
+    expect(useLiveOffer.getState().checking).toBe(true);
+    await act(async () => invalidate("*"));
+    expect(await screen.findByTestId("shell-offer")).toBeTruthy();
+    expect(useLiveOffer.getState().checking).toBe(false);
   });
 });

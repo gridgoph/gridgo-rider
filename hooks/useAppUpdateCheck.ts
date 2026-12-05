@@ -67,11 +67,14 @@ export function updateSheetHold(input: {
   confirmOpen: boolean;
   /** A job offer is on the map, or on its way there (`store/liveOffer.ts`). */
   offerUp?: boolean;
+  /** Launch or resume, and no offer read has answered yet. */
+  offerChecking?: boolean;
   segments: readonly string[];
 }): string | null {
   if (!input.ready) return "the opening is still playing";
   if (!input.navigatorReady) return "the navigator has not mounted";
   if (input.appState !== "active") return `the app is ${input.appState}, not in front`;
+  if (input.offerChecking) return "waiting for the first job-offer read";
   if (input.offerUp) return "a job offer is on screen";
   if (input.confirmOpen) return "another sheet is open";
   if (!canPresentUpdateSheet(input.segments)) {
@@ -107,6 +110,7 @@ export function useAppUpdateCheck({ ready }: { ready: boolean }): void {
   const pending = useAppUpdate((s) => Boolean(nextUpdateSheet(s)));
   const open = useAppUpdate((s) => Boolean(s.open));
   const offerUp = useLiveOffer(offerNeedsTheScreen);
+  const offerChecking = useLiveOffer((s) => s.checking);
 
   useEffect(() => {
     if (!installed) return;
@@ -126,6 +130,7 @@ export function useAppUpdateCheck({ ready }: { ready: boolean }): void {
     appState,
     confirmOpen,
     offerUp,
+    offerChecking,
     segments,
   });
   const presentable = hold === null;

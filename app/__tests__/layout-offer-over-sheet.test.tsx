@@ -94,6 +94,12 @@ jest.mock("expo-router", () => {
     Stack,
     router,
     useRouter: () => router,
+    // The sheet leaves by a targeted pop of its own route; here that is the same as back.
+    useNavigation: () => ({
+      getState: () => ({ key: "root-stack", routes: [{ key: "tabs" }, { key: "sheet-route" }] }),
+      dispatch: () => router.back(),
+    }),
+    useRoute: () => ({ key: "sheet-route" }),
     // The rider is on the map, which is home.
     useSegments: () => ["(tabs)", "map"],
     useRootNavigationState: () => ({ key: "root" }),
@@ -226,7 +232,7 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
     await act(async () => {
       fireEvent.press(screen.getByText("Done"));
     });
-    expect(await screen.findByText("That offer timed out. GRIDGO has offered it to the next rider.")).toBeTruthy();
+    expect(await screen.findByText("That offer timed out.")).toBeTruthy();
   });
 
   it("never opens the notice over an offer the map is drawing", async () => {
@@ -249,6 +255,26 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
       setShownOffer(null);
     });
     expect(await screen.findByText(COMPLETED, {}, { timeout: 3000 })).toBeTruthy();
+  });
+
+  it("cold launch with a live offer: the offer is on screen and the notice waits", async () => {
+    // The offer is already there when the app opens; its read is a little slow.
+    let answer!: (value: unknown) => void;
+    api.listDispatchOffers.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await render(createElement(RootLayout));
+    await act(async () => {
+      useSession.setState({ user: rider });
+    });
+    await waitFor(() => expect(useAppUpdate.getState().completed).not.toBeNull());
+    // Waiting on the first offer read, not presenting.
+    await waitFor(() =>
+      expect(console.info).toHaveBeenCalledWith("[update-check] holding the sheet: waiting for the first job-offer read"),
+    );
+    expect(router.push).not.toHaveBeenCalledWith("/app-update");
+    await act(async () => answer({ offers: [offerExpiringIn(30_000)], serverTime: new Date().toISOString() }));
+    expect(await screen.findByTestId("shell-offer")).toBeTruthy();
+    expect(screen.queryByText(COMPLETED)).toBeNull();
+    expect(router.push).not.toHaveBeenCalledWith("/app-update");
   });
 
   it("does not read offers for a rider who is offline", async () => {

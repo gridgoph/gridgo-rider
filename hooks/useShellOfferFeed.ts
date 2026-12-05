@@ -9,15 +9,19 @@ import { readDispatchOffers } from "@/lib/offerRead";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useAppUpdate } from "@/store/appUpdate";
 import {
+  beginOfferCheck,
   clearCoveredOffer,
+  endOfferCheck,
   lapseCoveredOffer,
   offerArrivedWhileCovered,
   offerArriving,
+  OFFER_CHECK_LIMIT_MS,
   useLiveOffer,
 } from "@/store/liveOffer";
 import { usePushPromptStore } from "@/store/pushPrompt";
 import { useIsRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
+import { useSheets } from "@/store/sheets";
 
 /** Under the offer's 30 seconds with room to spare; a live dispatch hint is quicker still. */
 export const SHELL_OFFER_POLL_MS = 10_000;
@@ -34,18 +38,28 @@ export function coveredOfferHoldMs(expiresAt: string | null, serverOffsetMs: num
 }
 
 /**
- * The sheets that step aside for a job offer: the update notice and the
- * notifications explainer. Each opens on its own, unasked, and each is a
+ * The sheets that step aside for a job offer: the update notice, the
+ * notifications explainer, and a confirmation the rider has not answered yet
+ * (Sign out, Clear notifications), which is answered the safe way. Each is a
  * native sheet nothing in React can draw over — so each closes instead.
  */
-export function offerYieldingSheetOpen(input: { updateSheet: boolean; pushPrompt: boolean }): boolean {
-  return input.updateSheet || input.pushPrompt;
+export function offerYieldingSheetOpen(input: { updateSheet: boolean; pushPrompt: boolean; confirm: boolean }): boolean {
+  return input.updateSheet || input.pushPrompt || input.confirm;
+}
+
+export function useYieldingSheetOpen(): boolean {
+  const updateSheet = useAppUpdate((s) => s.open != null);
+  const pushPrompt = usePushPromptStore((s) => s.open);
+  const confirm = useSheets((s) => Boolean(s.confirm && !s.confirm.settled));
+  return offerYieldingSheetOpen({ updateSheet, pushPrompt, confirm });
 }
 
 function yieldingSheetOpenNow(): boolean {
+  const confirm = useSheets.getState().confirm;
   return offerYieldingSheetOpen({
     updateSheet: useAppUpdate.getState().open != null,
     pushPrompt: usePushPromptStore.getState().open,
+    confirm: Boolean(confirm && !confirm.settled),
   });
 }
 
@@ -118,6 +132,8 @@ export function useShellOfferFeed(): ShellOfferFeed {
         setNow(Date.now());
         const offer = currentOffer(offers, userId, Date.now() + offsetMs);
         if (offer && yieldingSheetOpenNow()) {
+          // The hit is what the hand-off needs; a queued hint must not race it.
+          again = false;
           offerArrivedWhileCovered({
             orderId: offer.id,
             expiresAt: offer.dispatchOffer?.expiresAt ?? null,
@@ -168,6 +184,34 @@ export function useShellOfferFeed(): ShellOfferFeed {
     const handle = setTimeout(() => lapseCoveredOffer(coveredId), holdMs);
     return () => clearTimeout(handle);
   }, [coveredId, holdMs]);
+
+  /*
+    Launch and every return to the front: until an offer read answers, the
+    automatic sheets wait — a live offer may already be there, unread.
+    Bounded, so a phone with no connection still gets its sheets.
+  */
+  const waitingForWork = Boolean(userId) && online && canWork && !inTrip;
+  useEffect(() => {
+    if (!waitingForWork) {
+      endOfferCheck();
+      return;
+    }
+    let limit: ReturnType<typeof setTimeout> | null = null;
+    const begin = () => {
+      beginOfferCheck();
+      if (limit) clearTimeout(limit);
+      limit = setTimeout(endOfferCheck, OFFER_CHECK_LIMIT_MS);
+    };
+    if (AppState.currentState === "active") begin();
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") begin();
+    });
+    return () => {
+      sub.remove();
+      if (limit) clearTimeout(limit);
+      endOfferCheck();
+    };
+  }, [waitingForWork]);
 
   // An offer is one account's: a different rider on this phone owes nothing about it.
   useEffect(() => clearCoveredOffer, [userId]);

@@ -4,6 +4,7 @@ import { closedFromRefusal, dispatchClosedSentence } from "@/lib/dispatchHours";
 import { offerIdOf } from "@/lib/dispatchOffer";
 import { forgetOfferRead } from "@/lib/offerRead";
 import { useActiveTrip } from "@/store/activeTrip";
+import { noteOfferSeen } from "@/store/liveOffer";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
 
@@ -16,9 +17,33 @@ import { useSession } from "@/store/session";
  * and adopts what it answers.
  */
 
+/**
+ * One answer per offer at a time, held synchronously and shared by every
+ * surface: a second press before the screen re-renders, the other button, or
+ * the other card all find it taken (review of gridgo-rider#250). Released when
+ * the request settles, so a refused answer can be tried again.
+ */
+const answering = new Set<string>();
+
+function answerKey(offer: api.Order): string {
+  return offerIdOf(offer) ?? offer.id;
+}
+
+/** Whether Accept or Decline is already on its way for this offer. */
+export function offerAnswerInFlight(offer: api.Order): boolean {
+  return answering.has(answerKey(offer));
+}
+
+/** Test seam. */
+export function resetOfferAnswersForTests(): void {
+  answering.clear();
+}
+
 export type OfferActionResult =
   | { ok: true }
-  | { ok: false; message: string; closed: api.OperatingStatus | null };
+  | { ok: false; message: string; closed: api.OperatingStatus | null }
+  /** Another answer for this offer is already on its way: nothing was sent. */
+  | { ok: false; inFlight: true };
 
 /**
  * `onAccepted` runs before the trip is adopted, so a screen can mark the offer
@@ -28,6 +53,10 @@ export async function acceptDispatchOffer(
   offer: api.Order,
   { onAccepted }: { onAccepted?: () => void } = {},
 ): Promise<OfferActionResult> {
+  const key = answerKey(offer);
+  if (answering.has(key)) return { ok: false, inFlight: true };
+  answering.add(key);
+  noteOfferSeen(offer.id);
   const finishAcceptance = useActiveTrip.getState().beginOfferAcceptance();
   try {
     const offerId = offerIdOf(offer);
@@ -66,6 +95,7 @@ export async function acceptDispatchOffer(
     };
   } finally {
     finishAcceptance();
+    answering.delete(key);
   }
 }
 
@@ -74,11 +104,17 @@ export const DECLINED_LINE = "Declined. GRIDGO is offering it to the next rider.
 export async function declineDispatchOffer(offer: api.Order): Promise<OfferActionResult> {
   const offerId = offerIdOf(offer);
   if (!offerId) return { ok: false, closed: null, message: "That offer could not be declined. Try again." };
+  const key = answerKey(offer);
+  if (answering.has(key)) return { ok: false, inFlight: true };
+  answering.add(key);
+  noteOfferSeen(offer.id);
   try {
     await api.declineOffer(offer.id, offerId);
     forgetOfferRead();
     return { ok: true };
   } catch (e) {
     return { ok: false, closed: null, message: api.apiErrorMessage(e, "That offer could not be declined. Try again.") };
+  } finally {
+    answering.delete(key);
   }
 }

@@ -52,3 +52,50 @@ it("carries when the request left and its answer arrived, for the server clock",
   expect(read.sentAt).toBe(1_000_000);
   expect(read.receivedAt).toBeGreaterThanOrEqual(read.sentAt);
 });
+
+describe("the answer that found an offer (gridgo-rider#248)", () => {
+  const offer = { id: "ord_offer", state: "ready_for_dispatch" } as api.Order;
+
+  it("is handed to a joiner at once while a newer read is still pending", async () => {
+    list.mockResolvedValueOnce({ offers: [offer], serverTime: null });
+    const hit = await readDispatchOffers("rider");
+    // A hint queued during the hit starts a newer read that never answers.
+    list.mockReturnValueOnce(new Promise(() => undefined));
+    void readDispatchOffers("rider");
+    const joined = await readDispatchOffers("rider", { join: true });
+    expect(joined).toBe(hit);
+    expect(joined.offers).toEqual([offer]);
+  });
+
+  it("is handed over even when the newer read fails", async () => {
+    list.mockResolvedValueOnce({ offers: [offer], serverTime: null });
+    const hit = await readDispatchOffers("rider");
+    list.mockRejectedValueOnce(new Error("offline"));
+    await expect(readDispatchOffers("rider")).rejects.toThrow("offline");
+    await expect(readDispatchOffers("rider", { join: true })).resolves.toBe(hit);
+  });
+
+  it("gives way to a newer answer that has settled, to another account, to an answer, and to time", async () => {
+    list.mockResolvedValueOnce({ offers: [offer], serverTime: null });
+    await readDispatchOffers("rider");
+    jest.advanceTimersByTime(1);
+    // A newer, empty answer: the offer has gone.
+    await readDispatchOffers("rider");
+    const calls = list.mock.calls.length;
+    await readDispatchOffers("rider", { join: true });
+    expect(list.mock.calls.length).toBe(calls);
+
+    list.mockResolvedValueOnce({ offers: [offer], serverTime: null });
+    await readDispatchOffers("rider");
+    await readDispatchOffers("someone-else", { join: true });
+    forgetOfferRead();
+    const before = list.mock.calls.length;
+    await readDispatchOffers("rider", { join: true });
+    expect(list.mock.calls.length).toBe(before + 1);
+
+    list.mockResolvedValueOnce({ offers: [offer], serverTime: null });
+    const hit = await readDispatchOffers("rider");
+    jest.advanceTimersByTime(REUSE_MS + 1);
+    await expect(readDispatchOffers("rider", { join: true })).resolves.not.toBe(hit);
+  });
+});

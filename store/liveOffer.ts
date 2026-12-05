@@ -34,33 +34,88 @@ export type CoveredOffer = {
   lapsed?: boolean;
 };
 
-/** What the map says about an offer that arrived under a sheet and is not on screen now. */
+/**
+ * What the rider is told about an offer that left without an answer. Only
+ * what is known: the deadline says it timed out; who has the job next is not
+ * known here — the rotation may have moved on, or run out — so it is not said.
+ */
+export const OFFER_LEFT_COPY = {
+  timedOut: "That offer timed out.",
+  gone: "That offer is no longer available.",
+} as const;
+
+/** The same, for an offer that arrived under a sheet and is not on screen now. */
 export const COVERED_OFFER_COPY = {
-  timedOut:
-    "A job offer came in while another screen was open, and it timed out before you saw it. GRIDGO has offered it to the next rider.",
+  timedOut: "A job offer came in while another screen was open, and it timed out before you saw it.",
   gone: "A job offer came in while another screen was open, and it is no longer available.",
 } as const;
 
 type State = {
+  /**
+   * The app has just launched or come back to the front for a rider waiting
+   * for work, and no offer read has answered since. Sheets wait for that
+   * answer — briefly, `OFFER_CHECK_LIMIT_MS` at most — so none can open in
+   * the moment before an already-live offer is known.
+   */
+  checking: boolean;
+  /** Said once by whichever surface is in front, then cleared (`lib/missedOffers.ts`). */
+  missedNote: { text: string } | null;
   shownId: string | null;
   shellShownId: string | null;
   mapFocused: boolean;
   covered: CoveredOffer | null;
 };
 
-const INITIAL: State = { shownId: null, shellShownId: null, mapFocused: false, covered: null };
+const INITIAL: State = { checking: false, missedNote: null, shownId: null, shellShownId: null, mapFocused: false, covered: null };
 
 export const useLiveOffer = create<State>(() => INITIAL);
+
+/** The longest sheets wait on the first offer read after launch or resume. */
+export const OFFER_CHECK_LIMIT_MS = 8_000;
+
+export function beginOfferCheck(): void {
+  if (!useLiveOffer.getState().checking) useLiveOffer.setState({ checking: true });
+}
+
+export function endOfferCheck(): void {
+  if (useLiveOffer.getState().checking) useLiveOffer.setState({ checking: false });
+}
+
+/** Offers that reached a screen this session: never reported as missed. */
+const seen = new Set<string>();
+
+export function offerWasSeen(orderId: string): boolean {
+  return seen.has(orderId);
+}
+
+export function seenOffers(): ReadonlySet<string> {
+  return seen;
+}
+
+export function noteOfferSeen(orderId: string): void {
+  seen.add(orderId);
+}
+
+export function reportMissedOffers(text: string): void {
+  useLiveOffer.setState({ missedNote: { text } });
+}
+
+/** Said: forget it — only the note named, so a newer one is never lost. */
+export function takeMissedNote(note: { text: string }): void {
+  if (useLiveOffer.getState().missedNote === note) useLiveOffer.setState({ missedNote: null });
+}
 
 export function setMapFocused(focused: boolean): void {
   if (useLiveOffer.getState().mapFocused !== focused) useLiveOffer.setState({ mapFocused: focused });
 }
 
 export function setShellShownOffer(orderId: string | null): void {
+  if (orderId) seen.add(orderId);
   if (useLiveOffer.getState().shellShownId !== orderId) useLiveOffer.setState({ shellShownId: orderId });
 }
 
 export function setShownOffer(orderId: string | null): void {
+  if (orderId) seen.add(orderId);
   if (useLiveOffer.getState().shownId !== orderId) useLiveOffer.setState({ shownId: orderId });
 }
 
@@ -86,12 +141,13 @@ export function offerArriving(state: State): boolean {
   return state.covered != null && !state.covered.lapsed;
 }
 
-/** Whether a sheet must stay shut: an offer is up, or on its way to the map. */
+/** Whether a sheet must stay shut: an offer is up, on its way to the screen, or not yet known after a launch or resume. */
 export function offerNeedsTheScreen(state: State): boolean {
-  return state.shownId != null || state.shellShownId != null || offerArriving(state);
+  return state.checking || state.shownId != null || state.shellShownId != null || offerArriving(state);
 }
 
 /** Test seam. */
 export function resetLiveOfferForTests(): void {
   useLiveOffer.setState(INITIAL);
+  seen.clear();
 }

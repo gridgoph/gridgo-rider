@@ -38,7 +38,7 @@ import {
   serverClockOffsetMs,
 } from "@/lib/dispatchOffer";
 import type { MapView } from "@/lib/mapHtml";
-import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE } from "@/lib/offerActions";
+import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE, offerAnswerInFlight } from "@/lib/offerActions";
 import { readDispatchOffers } from "@/lib/offerRead";
 import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
@@ -54,8 +54,10 @@ import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import {
   clearCoveredOffer,
   COVERED_OFFER_COPY,
+  OFFER_LEFT_COPY,
   setMapFocused,
   setShownOffer,
+  takeMissedNote,
   useLiveOffer,
   type CoveredOffer,
 } from "@/store/liveOffer";
@@ -299,8 +301,8 @@ export default function MapHomeScreen() {
     const expiresAt = Date.parse(previous.dispatchOffer?.expiresAt ?? "");
     setLastOutcome(
       Number.isFinite(expiresAt) && expiresAt <= Date.now() + clockOffset
-        ? "That offer timed out. GRIDGO has offered it to the next rider."
-        : "That offer is no longer available.",
+        ? OFFER_LEFT_COPY.timedOut
+        : OFFER_LEFT_COPY.gone,
     );
     void reloadOffers();
   }, [offer, showOffer, clockOffset, reloadOffers]);
@@ -347,6 +349,17 @@ export default function MapHomeScreen() {
   useEffect(() => {
     if (settledCover) clearCoveredOffer(settledCover.orderId);
   }, [settledCover]);
+
+  // Offers the inbox shows ended unseen (`hooks/useMissedOffers.ts`): said here when the map is in front.
+  const missedNote = useLiveOffer((s) => s.missedNote);
+  const [saidNote, setSaidNote] = useState<{ text: string } | null>(null);
+  if (missedNote && focused && saidNote !== missedNote) {
+    setSaidNote(missedNote);
+    setLastOutcome(missedNote.text);
+  }
+  useEffect(() => {
+    if (saidNote) takeMissedNote(saidNote);
+  }, [saidNote]);
 
   // The rider: their own fix while idle, the trip's tracked fix on a job.
   const idleLocation = useRiderLocation({ enabled: focused && !inTrip });
@@ -421,7 +434,8 @@ export default function MapHomeScreen() {
   }
 
   async function accept() {
-    if (!offer || offerBusy) return;
+    // Held synchronously across every card: a second press before this re-renders finds it taken.
+    if (!offer || offerBusy || offerAnswerInFlight(offer)) return;
     setOfferBusy("accept");
     setOfferError(null);
     const answered = offer;
@@ -432,7 +446,7 @@ export default function MapHomeScreen() {
         setOffers(NO_ORDERS);
       },
     });
-    if (!result.ok) {
+    if (!result.ok && !("inFlight" in result)) {
       if (result.closed) adoptHours(result.closed);
       setOfferError(result.message);
       void reloadOffers();
@@ -441,7 +455,7 @@ export default function MapHomeScreen() {
   }
 
   async function decline() {
-    if (!offer || !offerIdOf(offer) || offerBusy) return;
+    if (!offer || !offerIdOf(offer) || offerBusy || offerAnswerInFlight(offer)) return;
     setOfferBusy("decline");
     setOfferError(null);
     const answered = offer;
@@ -451,7 +465,7 @@ export default function MapHomeScreen() {
       offerBarrier();
       setOffers((current) => current?.filter((order) => order.id !== answered.id) ?? current);
       setLastOutcome(DECLINED_LINE);
-    } else {
+    } else if (!("inFlight" in result)) {
       setOfferError(result.message);
     }
     void reloadOffers();

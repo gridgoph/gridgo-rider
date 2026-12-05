@@ -6,14 +6,20 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InlineNotice } from "@/components/InlineNotice";
 import { OfferSheet } from "@/components/OfferSheet";
-import { useShellOfferFeed } from "@/hooks/useShellOfferFeed";
+import { useMissedOffers } from "@/hooks/useMissedOffers";
+import { useShellOfferFeed, useYieldingSheetOpen } from "@/hooks/useShellOfferFeed";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import { countdownLabel, countdownSpoken, offerFractionLeft, offerSecondsLeft } from "@/lib/dispatchOffer";
-import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE } from "@/lib/offerActions";
-import { useAppUpdate } from "@/store/appUpdate";
-import { clearCoveredOffer, COVERED_OFFER_COPY, setShellShownOffer, useLiveOffer } from "@/store/liveOffer";
-import { usePushPromptStore } from "@/store/pushPrompt";
+import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE, offerAnswerInFlight } from "@/lib/offerActions";
+import {
+  clearCoveredOffer,
+  COVERED_OFFER_COPY,
+  OFFER_LEFT_COPY,
+  setShellShownOffer,
+  takeMissedNote,
+  useLiveOffer,
+} from "@/store/liveOffer";
 
 /**
  * Screens where a full offer card would interrupt something unsafe to break
@@ -26,10 +32,7 @@ export function isCompactOfferRoute(segments: readonly string[]): boolean {
   return COMPACT_ROUTES.has(segments.join("/"));
 }
 
-export const OFFER_LEFT_LINES = {
-  timedOut: "That offer timed out. GRIDGO has offered it to the next rider.",
-  gone: "That offer is no longer available.",
-} as const;
+export const OFFER_LEFT_LINES = OFFER_LEFT_COPY;
 
 /** The map is home: after an accept the trip panel is where the job goes on. */
 function goToMap(segments: readonly string[]) {
@@ -56,9 +59,7 @@ export function ShellOffer() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   // A native sheet is drawn above anything here: it closes for the offer instead.
-  const updateSheet = useAppUpdate((s) => s.open != null);
-  const pushPrompt = usePushPromptStore((s) => s.open);
-  const sheetOpen = updateSheet || pushPrompt;
+  const sheetOpen = useYieldingSheetOpen();
   const covered = useLiveOffer((s) => s.covered);
 
   const [busy, setBusy] = useState<"accept" | "decline" | null>(null);
@@ -107,8 +108,22 @@ export function ShellOffer() {
     if (settledCover) clearCoveredOffer(settledCover.orderId);
   }, [settledCover]);
 
+  // Offers the inbox shows ended unseen (`hooks/useMissedOffers.ts`): said here off the map.
+  useMissedOffers();
+  const missedNote = useLiveOffer((s) => s.missedNote);
+  const mapFocused = useLiveOffer((s) => s.mapFocused);
+  const [saidNote, setSaidNote] = useState<{ text: string } | null>(null);
+  if (missedNote && !mapFocused && !visible && saidNote !== missedNote) {
+    setSaidNote(missedNote);
+    setNotice(missedNote.text);
+  }
+  useEffect(() => {
+    if (saidNote) takeMissedNote(saidNote);
+  }, [saidNote]);
+
   async function accept() {
-    if (!visible || busy) return;
+    // Held synchronously across every card: a second press before this re-renders finds it taken.
+    if (!visible || busy || offerAnswerInFlight(visible)) return;
     const answered = visible;
     setBusy("accept");
     setError(null);
@@ -120,14 +135,14 @@ export function ShellOffer() {
     });
     setBusy(null);
     if (result.ok) goToMap(segments);
-    else {
+    else if (!("inFlight" in result)) {
       setError(result.message);
       reload();
     }
   }
 
   async function decline() {
-    if (!visible || busy) return;
+    if (!visible || busy || offerAnswerInFlight(visible)) return;
     const answered = visible;
     setBusy("decline");
     setError(null);
@@ -137,7 +152,7 @@ export function ShellOffer() {
       setAnsweredId(answered.id);
       drop(answered.id);
       setNotice(DECLINED_LINE);
-    } else setError(result.message);
+    } else if (!("inFlight" in result)) setError(result.message);
     reload();
   }
 

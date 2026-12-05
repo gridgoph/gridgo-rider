@@ -1,5 +1,6 @@
 import * as api from "@/lib/api";
 import { traceStartup } from "@/lib/startupTrace";
+import { endOfferCheck } from "@/store/liveOffer";
 
 /**
  * One `GET /dispatch/offers` where two callers want the same answer.
@@ -38,8 +39,26 @@ type Entry = {
 
 let last: Entry | null = null;
 
+/**
+ * The newest answer that carried an offer, kept apart from `last`
+ * (gridgo-rider#248). The app shell keeps reading while the map is covered,
+ * so by the time the map comes back into focus a newer read may already be
+ * in flight — slow, or about to fail — while an answer that found a live
+ * offer is in hand. A joining read is given that answer at once rather than
+ * waiting out the offer's clock on the newer one.
+ */
+let lastWithOffer: { userId: string | null; read: OfferRead; at: number } | null = null;
+
 export function readDispatchOffers(userId: string | null, options: { join?: boolean } = {}): Promise<OfferRead> {
   const held = last;
+  const found = lastWithOffer;
+  if (options.join && found && found.userId === userId && Date.now() - found.at <= REUSE_MS) {
+    const newerSettled = held && held.userId === userId && held.settledAt != null && held.settledAt > found.at;
+    if (!newerSettled) {
+      traceStartup("offer_read_start", { via: "joined" });
+      return Promise.resolve(found.read);
+    }
+  }
   if (options.join && held && held.userId === userId) {
     if (held.settledAt == null) {
       held.joined = true;
@@ -57,7 +76,12 @@ export function readDispatchOffers(userId: string | null, options: { join?: bool
   const promise = api.listDispatchOffers().then((result) => {
     const receivedAt = Date.now();
     traceStartup("offer_read_end", { ok: true, ms: receivedAt - sentAt, offers: result.offers.length });
-    return { ...result, sentAt, receivedAt };
+    const read = { ...result, sentAt, receivedAt };
+    // An answer is in: whatever it says, the sheets need not wait on it any more.
+    endOfferCheck();
+    if (read.offers.length) lastWithOffer = { userId, read, at: receivedAt };
+    else if (lastWithOffer?.userId === userId && lastWithOffer.at < receivedAt) lastWithOffer = null;
+    return read;
   });
   const entry: Entry = { userId, promise, settledAt: null, joined: false };
   last = entry;
@@ -80,4 +104,5 @@ export function readDispatchOffers(userId: string | null, options: { join?: bool
 /** Drop any held read: the rider acted, so the next read must be new. */
 export function forgetOfferRead(): void {
   last = null;
+  lastWithOffer = null;
 }

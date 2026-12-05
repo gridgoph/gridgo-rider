@@ -72,6 +72,10 @@ describe("the update prompt", () => {
     expect(updateSheetHold({ ...clear, confirmOpen: true })).toBe("another sheet is open");
     // gridgo-rider#248: an offer's clock is running, so the notice waits.
     expect(updateSheetHold({ ...clear, offerUp: true })).toBe("a job offer is on screen");
+    // Launch or resume: an offer may already be live and not yet read.
+    expect(updateSheetHold({ ...clear, offerUp: true, offerChecking: true })).toBe(
+      "waiting for the first job-offer read",
+    );
     expect(updateSheetHold({ ...clear, segments: [] })).toBe(
       'route "/" is about to be replaced or is a sheet',
     );
@@ -80,13 +84,17 @@ describe("the update prompt", () => {
   it("steps aside for an arriving job offer without counting it as an answer", () => {
     const route = read("app/app-update.tsx");
     expect(route).toContain("useLiveOffer(offerArriving)");
-    expect(route).toContain('settleUpdateSheet("interrupted", { sheet })');
+    // Settled as interrupted once the sheet has actually gone, never while it is still mounted.
+    expect(route).toContain('replaced || yielded.current ? "interrupted" : "later"');
+    // And it leaves by its own route, never a blind back (review of gridgo-rider#250).
+    expect(route).toContain("useSheetExit()");
+    expect(route).not.toContain("router.back()");
     expect(read("app/_layout.tsx")).toContain("<ShellOffer />");
   });
 
   it("does not count the stack being replaced under the sheet as Later", () => {
     const route = read("app/app-update.tsx");
-    expect(route).toContain('settleUpdateSheet(replaced ? "interrupted" : "later", { sheet })');
+    expect(route).toContain('settleUpdateSheet(replaced || yielded.current ? "interrupted" : "later", { sheet })');
     // The layout keys its stack on the same owner the sheet compares.
     expect(read("app/_layout.tsx")).toContain("useSession((s) => rootStackOwner(s.user))");
   });

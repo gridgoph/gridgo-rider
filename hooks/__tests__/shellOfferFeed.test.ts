@@ -1,5 +1,8 @@
 import { coveredOfferHoldMs, offerYieldingSheetOpen, UNTIMED_OFFER_HOLD_MS } from "@/hooks/useShellOfferFeed";
 
+// The hook's module reaches the sheets store, which imports the router; these are pure helpers.
+jest.mock("expo-router", () => ({ router: { push: jest.fn(), back: jest.fn() } }));
+
 /**
  * How long an offer found under a sheet keeps the sheets shut (gridgo-rider#248).
  * Read on the server's clock, like the countdown, and never longer than the offer lives.
@@ -24,9 +27,11 @@ describe("coveredOfferHoldMs", () => {
 });
 
 describe("offerYieldingSheetOpen", () => {
-  it("watches while the update notice or the notifications explainer is up", () => {
-    expect(offerYieldingSheetOpen({ updateSheet: true, pushPrompt: false })).toBe(true);
-    expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: true })).toBe(true);
-    expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: false })).toBe(false);
+  it("watches while the update notice, the notifications explainer or a confirmation is up", () => {
+    expect(offerYieldingSheetOpen({ updateSheet: true, pushPrompt: false, confirm: false })).toBe(true);
+    expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: true, confirm: false })).toBe(true);
+    // Sign out or Clear notifications, still unanswered.
+    expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: false, confirm: true })).toBe(true);
+    expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: false, confirm: false })).toBe(false);
   });
 });

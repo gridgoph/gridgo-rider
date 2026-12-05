@@ -32,6 +32,7 @@ import {
 import { BrandIntro } from "@/components/BrandIntro";
 import { OngoingCallBar } from "@/components/OngoingCallBar";
 import { SessionShell } from "@/components/SessionShell";
+import { PlayRestartNotice } from "@/components/PlayRestartNotice";
 import { ShellOffer } from "@/components/ShellOffer";
 import { UpdateBlockedContent, UpdateRequiredOverlay } from "@/components/UpdateRequired";
 import { colors, type ThemeName, typography } from "@/constants/theme";
@@ -229,6 +230,7 @@ function AppShell() {
               map; and the update and notifications sheets close for one
               (gridgo-rider#248, components/ShellOffer.tsx).
             */}
+            <PlayRestartNotice />
             <ShellOffer />
           </UpdateBlockedContent>
           {/* Neither sheet is drawn over a job offer that is still opening. */}

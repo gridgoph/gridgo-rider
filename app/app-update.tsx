@@ -1,6 +1,5 @@
-import { router } from "expo-router";
 import { CircleCheck } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Text, View } from "react-native";
 
 import { InlineNotice } from "@/components/InlineNotice";
@@ -8,6 +7,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { SheetSurface } from "@/components/SheetSurface";
 import { SpecRow } from "@/components/SpecRow";
+import { useSheetExit } from "@/hooks/useSheetExit";
 import { useThemeColors } from "@/hooks/useTheme";
 import { APP_UPDATE_COPY as COPY, APP_UPDATE_SOURCE } from "@/lib/appUpdate";
 import { rootStackOwner } from "@/lib/riderApproval";
@@ -39,34 +39,42 @@ export default function AppUpdateSheet() {
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const offerArrived = useLiveOffer(offerArriving);
+  // This route, once: never a blind back (see the hook).
+  const { dismiss } = useSheetExit();
+  const yielded = useRef(false);
 
   useEffect(() => {
     // Reached with nothing to say (a stale deep link): leave at once.
-    if (!sheet) {
-      router.back();
-      return;
-    }
+    if (!sheet) dismiss();
+  }, [sheet, dismiss]);
+
+  useEffect(() => {
+    if (!sheet) return;
     // Every way out that is not a button still has to be recorded — except
-    // the stack being replaced under it, which is nobody's "Later".
+    // the stack being replaced under it, or a job offer it stepped aside
+    // for, neither of which is anybody's "Later".
     return () => {
       const replaced = rootStackOwner(useSession.getState().user) !== owner;
-      settleUpdateSheet(replaced ? "interrupted" : "later", { sheet });
+      settleUpdateSheet(replaced || yielded.current ? "interrupted" : "later", { sheet });
     };
   }, [sheet, owner]);
 
-  // An offer's clock is running: step aside for it, unanswered.
+  // An offer's clock is running: step aside for it, unanswered. The finding
+  // stays open until the sheet has actually gone, then is settled on unmount.
   useEffect(() => {
     if (!sheet || !offerArrived) return;
-    settleUpdateSheet("interrupted", { sheet });
-    router.back();
-  }, [sheet, offerArrived]);
+    yielded.current = true;
+    dismiss();
+  }, [sheet, offerArrived, dismiss]);
 
   if (!sheet) return null;
 
   const shown = sheet;
   function leave(outcome: UpdateOutcome) {
+    // An answer that lands after the sheet stepped aside answers nothing.
+    if (yielded.current) return;
     settleUpdateSheet(outcome, { sheet: shown });
-    router.back();
+    dismiss();
   }
 
   async function update() {

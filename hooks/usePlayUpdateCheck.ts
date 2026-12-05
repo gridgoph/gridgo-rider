@@ -1,13 +1,16 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { useEffect } from "react";
-import { Alert, AppState } from "react-native";
+import { AppState } from "react-native";
 
 import { installChannel } from "@/lib/buildDistribution";
 import { loadPlayUpdate } from "@/lib/playUpdate";
 import { canInterruptTrip, useActiveTrip } from "@/store/activeTrip";
 import { useSession } from "@/store/session";
 import { offerNeedsTheScreen, useLiveOffer } from "@/store/liveOffer";
+import { presentPlayRestart } from "@/store/playRestart";
+import { useRiderOnline } from "@/store/riderOnline";
+import { currentApproval } from "@/hooks/useApproval";
 
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 // A newly installed version gets its own first check, even within four hours.
@@ -24,7 +27,23 @@ function canInterruptRider(): boolean {
     canInterruptTrip(session.user?.id ?? null);
 }
 
-/** Play owns consent and download. GRIDGO only asks before restarting. */
+/**
+ * Play's consent screen is a native hand-off nothing can draw over and that
+ * cannot step aside, so it is never started while the rider is waiting for
+ * work: online, approved and between jobs (review of gridgo-rider#250). An
+ * offer could arrive under it at any moment. It starts once they go offline.
+ */
+function riderWaitingForWork(): boolean {
+  const userId = useSession.getState().user?.id ?? null;
+  if (!userId || !useRiderOnline.getState().online[userId]) return false;
+  return currentApproval().canWork && useActiveTrip.getState().order == null;
+}
+
+/**
+ * Play owns consent and download. GRIDGO only asks before restarting — in an
+ * in-app notice that steps aside for a job offer, never a native alert
+ * (`store/playRestart.ts`).
+ */
 export function usePlayUpdateCheck(ready: boolean): void {
   useEffect(() => {
     if (!ready || installChannel() !== "play") return;
@@ -41,7 +60,7 @@ export function usePlayUpdateCheck(ready: boolean): void {
     function promptRestart() {
       if (disposed || !downloaded || prompted || AppState.currentState !== "active" || !canInterruptRider()) return;
       prompted = true;
-      Alert.alert("Update ready", "Restart to finish updating.", [
+      presentPlayRestart("Update ready", "Restart to finish updating.", [
         { text: "Later", style: "cancel" },
         {
           text: "Restart now",
@@ -60,6 +79,9 @@ export function usePlayUpdateCheck(ready: boolean): void {
 
     async function check() {
       if (disposed || checking || AppState.currentState !== "active" || !canInterruptRider()) return;
+      // Not even a read while waiting for work: a read can lead straight to Play's consent
+      // screen, and the four-hour throttle must not be spent on a check that cannot act.
+      if (!downloaded && riderWaitingForWork()) return;
       checking = true;
       try {
         if (lastCheck === null) {
@@ -87,7 +109,13 @@ export function usePlayUpdateCheck(ready: boolean): void {
         if (info.downloaded) {
           downloaded = true;
           promptRestart();
-        } else if (info.available && info.flexibleAllowed && AppState.currentState === "active" && canInterruptRider()) {
+        } else if (
+          info.available &&
+          info.flexibleAllowed &&
+          AppState.currentState === "active" &&
+          canInterruptRider() &&
+          !riderWaitingForWork()
+        ) {
           await updates.startFlexibleUpdate();
         }
       } catch {
@@ -114,7 +142,9 @@ export function usePlayUpdateCheck(ready: boolean): void {
     };
     const unsubscribeTrip = useActiveTrip.subscribe(resume);
     const unsubscribeSession = useSession.subscribe(resume);
-    // Likewise once a job offer has left the screen.
+    // Likewise once the rider stops waiting for work.
+    const unsubscribeOnline = useRiderOnline.subscribe(resume);
+    // And once a job offer has left the screen.
     const unsubscribeOffer = useLiveOffer.subscribe((next, previous) => {
       if (offerNeedsTheScreen(previous) && !offerNeedsTheScreen(next)) resume();
     });
@@ -125,6 +155,7 @@ export function usePlayUpdateCheck(ready: boolean): void {
       unsubscribeTrip();
       unsubscribeSession();
       unsubscribeOffer();
+      unsubscribeOnline();
     };
   }, [ready]);
 }

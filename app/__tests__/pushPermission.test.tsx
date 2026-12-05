@@ -20,7 +20,16 @@ import { useSession } from "@/store/session";
  */
 
 const mockBack = jest.fn();
-jest.mock("expo-router", () => ({ router: { back: () => mockBack(), push: jest.fn() } }));
+// A targeted pop of the sheet's own route stands in for the old back.
+const mockNavigation = {
+  getState: () => ({ key: "root-stack", routes: [{ key: "tabs" }, { key: "sheet-route" }] }),
+  dispatch: jest.fn(() => mockBack()),
+};
+jest.mock("expo-router", () => ({
+  router: { back: jest.fn(), push: jest.fn() },
+  useNavigation: () => mockNavigation,
+  useRoute: () => ({ key: "sheet-route" }),
+}));
 
 const mocked = Notifications as jest.Mocked<typeof Notifications>;
 const granted = { status: "granted", granted: true, canAskAgain: true };
@@ -135,15 +144,57 @@ it("creates the channel, raises the dialog, then registers the token", async () 
 
 it("steps aside, unanswered, when a job offer arrives under it (gridgo-rider#248)", async () => {
   const before = usePushPromptStore.getState().previous;
-  await render(<PushPermissionSheet />);
+  const view = await render(<PushPermissionSheet />);
   await act(async () => {
     useLiveOffer.setState({
       covered: { orderId: "ord_offer", expiresAt: null, readSentAt: Date.now(), holdMs: 30_000 },
     });
   });
-  expect(mockBack).toHaveBeenCalledTimes(1);
+  // Its own route, once.
+  expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1);
+  expect(mockNavigation.dispatch).toHaveBeenCalledWith({
+    type: "POP",
+    payload: { count: 1 },
+    source: "sheet-route",
+    target: "root-stack",
+  });
+  // Still mounted while it animates away: not marked closed under itself.
+  expect(usePushPromptStore.getState().open).toBe(true);
+  await view.unmount();
   // Not counted as seen: the explainer may come back once the offer has gone.
   expect(usePushPromptStore.getState().open).toBe(false);
   expect(usePushPromptStore.getState().memory).toEqual(before);
   expect(mocked.requestPermissionsAsync).not.toHaveBeenCalled();
+});
+
+it("does not step aside while the rider's own tap is with the OS dialog, then closes once", async () => {
+  let grant!: (value: unknown) => void;
+  mocked.requestPermissionsAsync.mockReturnValue(new Promise((resolve) => { grant = resolve; }) as never);
+  mocked.getPermissionsAsync.mockResolvedValue({ status: "undetermined", granted: false, canAskAgain: true } as never);
+  await render(<PushPermissionSheet />);
+  await act(async () => fireEvent.press(screen.getByText("Turn on notifications")));
+  await act(async () => {
+    useLiveOffer.setState({
+      covered: { orderId: "ord_offer", expiresAt: null, readSentAt: Date.now(), holdMs: 30_000 },
+    });
+  });
+  expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+  await act(async () => grant(granted));
+  await waitFor(() => expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1));
+});
+
+it("a late answer after it stepped aside dismisses nothing", async () => {
+  let open!: () => void;
+  jest.spyOn(Linking, "openSettings").mockReturnValue(new Promise<void>((resolve) => { open = resolve; }));
+  usePush.setState({ permission: "blocked" });
+  const view = await render(<PushPermissionSheet />);
+  await act(async () => {
+    useLiveOffer.setState({
+      covered: { orderId: "ord_offer", expiresAt: null, readSentAt: Date.now(), holdMs: 30_000 },
+    });
+  });
+  expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1);
+  await view.unmount();
+  open?.();
+  expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1);
 });
