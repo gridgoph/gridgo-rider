@@ -14,6 +14,7 @@ jest.mock("@/lib/api", () => ({
   acceptOffer: jest.fn(),
   declineOffer: jest.fn(),
   recordShopMilestone: jest.fn(),
+  listOrders: jest.fn(),
 }));
 const mocked = api as jest.Mocked<typeof api>;
 
@@ -51,8 +52,38 @@ beforeEach(() => {
     loading: false,
     reconciling: false,
     acceptingOffer: false,
+    error: null,
     reconciledRiderId: "user_rider",
   } as never);
+});
+
+const realRefresh = useActiveTrip.getState().refresh;
+afterEach(() => useActiveTrip.setState({ refresh: realRefresh }));
+
+it("never sends Accept after the latest trip read failed, even if an earlier one was empty (review of gridgo-rider#250)", async () => {
+  // The real store and handler: one empty read…
+  useActiveTrip.setState({
+    order: null,
+    loaded: false,
+    loading: false,
+    reconciling: false,
+    acceptingOffer: false,
+    error: null,
+    reconciledRiderId: null,
+  } as never);
+  mocked.listOrders.mockResolvedValueOnce([]);
+  await useActiveTrip.getState().refresh("user_rider", "refresh");
+  // …then one failed refresh.
+  mocked.listOrders.mockRejectedValueOnce(new TypeError("Network request failed"));
+  await useActiveTrip.getState().refresh("user_rider", "refresh");
+  expect(useActiveTrip.getState().error).not.toBeNull();
+
+  mocked.listOrders.mockReturnValueOnce(new Promise(() => undefined));
+  const calls = mocked.listOrders.mock.calls.length;
+  await expect(acceptDispatchOffer(offer)).resolves.toEqual({ ok: false, closed: null, message: TRIP_UNCONFIRMED_LINE });
+  expect(mocked.acceptOffer).not.toHaveBeenCalled();
+  // The rider is told the app is checking, and it does: the trip is read again.
+  expect(mocked.listOrders.mock.calls.length).toBe(calls + 1);
 });
 
 it("accepts only once a trip read for this rider has found no job (review of gridgo-rider#250)", async () => {
@@ -62,6 +93,7 @@ it("accepts only once a trip read for this rider has found no job (review of gri
     { loaded: true, reconciling: true },
     { loaded: true, reconciledRiderId: "someone_else" },
     { order: { id: "ord_trip", riderId: "user_rider", state: "out_for_delivery" } },
+    { error: "Your trip did not load." },
   ]) {
     useActiveTrip.setState({
       order: null,
@@ -70,6 +102,7 @@ it("accepts only once a trip read for this rider has found no job (review of gri
       reconciling: false,
       acceptingOffer: false,
       reconciledRiderId: "user_rider",
+      error: null,
       refresh: jest.fn(async () => undefined),
       ...unresolved,
     } as never);
