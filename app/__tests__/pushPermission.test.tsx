@@ -183,6 +183,20 @@ it("does not step aside while the rider's own tap is with the OS dialog, then cl
   await waitFor(() => expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1));
 });
 
+it("closes the moment the OS dialog returns; registering the phone carries on without holding the screen (review of gridgo-rider#250)", async () => {
+  mocked.requestPermissionsAsync.mockResolvedValue(granted as never);
+  mocked.getPermissionsAsync.mockResolvedValue(granted as never);
+  // The token never arrives: registration is still in progress.
+  mocked.getDevicePushTokenAsync.mockReturnValue(new Promise(() => undefined) as never);
+  const view = await render(<PushPermissionSheet />);
+  await act(async () => fireEvent.press(screen.getByText("Turn on notifications")));
+  expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1);
+  expect(usePush.getState().busy).toBe(true);
+  // An offer now finds no sheet in its way.
+  await view.unmount();
+  expect(usePushPromptStore.getState().open).toBe(false);
+});
+
 it("a late answer after it stepped aside dismisses nothing", async () => {
   let open!: () => void;
   jest.spyOn(Linking, "openSettings").mockReturnValue(new Promise<void>((resolve) => { open = resolve; }));

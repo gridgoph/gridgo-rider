@@ -39,6 +39,39 @@ function riderWaitingForWork(): boolean {
   return currentApproval().canWork && useActiveTrip.getState().order == null;
 }
 
+/*
+  The restart operation outlives any one mount of the hook (review of
+  gridgo-rider#250). The root layout pauses the hook while an offer alert is
+  opening; a notice already on screen, or a download Play has finished, must
+  still be live when it comes back — "Restart now" acting on the update Play
+  holds, not on a hook that has since been taken down.
+*/
+let playUpdates: ReturnType<typeof loadPlayUpdate> = null;
+let playDownloaded = false;
+/** The restart question has been put to the rider (answered or not) by this process. */
+let playPrompted = false;
+/** The mounted hook's own way to put the question, if one is mounted. */
+let promptWhenMounted: (() => void) | null = null;
+
+function loadPlayUpdatesOnce(): ReturnType<typeof loadPlayUpdate> {
+  if (!playUpdates) {
+    playUpdates = loadPlayUpdate();
+    playUpdates?.addListener("downloaded", () => {
+      playDownloaded = true;
+      promptWhenMounted?.();
+    });
+  }
+  return playUpdates;
+}
+
+/** Test seam. */
+export function resetPlayUpdateForTests(): void {
+  playUpdates = null;
+  playDownloaded = false;
+  playPrompted = false;
+  promptWhenMounted = null;
+}
+
 /**
  * Play owns consent and download. GRIDGO only asks before restarting — in an
  * in-app notice that steps aside for a job offer, never a native alert
@@ -52,36 +85,34 @@ export function usePlayUpdateCheck(ready: boolean): void {
     let disposed = false;
     let checking = false;
     let lastCheck: number | null = null;
-    let downloaded = false;
-    let prompted = false;
-    let nativeSubscription: { remove(): void } | undefined;
-    let updates: ReturnType<typeof loadPlayUpdate> = null;
 
     function promptRestart() {
-      if (disposed || !downloaded || prompted || AppState.currentState !== "active" || !canInterruptRider()) return;
-      prompted = true;
+      if (disposed || !playDownloaded || playPrompted || AppState.currentState !== "active" || !canInterruptRider()) return;
+      playPrompted = true;
       presentPlayRestart("Update ready", "Restart to finish updating.", [
         { text: "Later", style: "cancel" },
         {
           text: "Restart now",
           onPress: () => {
-            // A dispatch may have arrived since this prompt was drawn.
-            if (disposed || AppState.currentState !== "active") return;
+            if (AppState.currentState !== "active") return;
+            // A dispatch may have arrived since this prompt was drawn: ask again after it.
             if (!canInterruptRider()) {
-              prompted = false;
+              playPrompted = false;
+              promptWhenMounted?.();
               return;
             }
-            void updates?.completeUpdate().catch(() => undefined);
+            void playUpdates?.completeUpdate().catch(() => undefined);
           },
         },
       ]);
     }
+    promptWhenMounted = promptRestart;
 
     async function check() {
       if (disposed || checking || AppState.currentState !== "active" || !canInterruptRider()) return;
       // Not even a read while waiting for work: a read can lead straight to Play's consent
       // screen, and the four-hour throttle must not be spent on a check that cannot act.
-      if (!downloaded && riderWaitingForWork()) return;
+      if (!playDownloaded && riderWaitingForWork()) return;
       checking = true;
       try {
         if (lastCheck === null) {
@@ -96,18 +127,12 @@ export function usePlayUpdateCheck(ready: boolean): void {
         lastCheck = now;
         await AsyncStorage.setItem(CHECK_KEY, String(now));
         if (disposed || !canInterruptRider()) return;
-        if (!updates) {
-          updates = loadPlayUpdate();
-          nativeSubscription = updates?.addListener("downloaded", () => {
-            downloaded = true;
-            promptRestart();
-          });
-        }
+        const updates = loadPlayUpdatesOnce();
         if (!updates) return;
         const info = await updates.checkForUpdate();
         if (disposed) return;
         if (info.downloaded) {
-          downloaded = true;
+          playDownloaded = true;
           promptRestart();
         } else if (
           info.available &&
@@ -126,6 +151,8 @@ export function usePlayUpdateCheck(ready: boolean): void {
       }
     }
 
+    // A download finished before this mount (or before a pause) is still owed its question.
+    promptRestart();
     void check();
     const subscription = AppState.addEventListener("change", (state) => {
       useActiveTrip.getState().syncAppState(state);
@@ -150,8 +177,8 @@ export function usePlayUpdateCheck(ready: boolean): void {
     });
     return () => {
       disposed = true;
+      if (promptWhenMounted === promptRestart) promptWhenMounted = null;
       subscription.remove();
-      nativeSubscription?.remove();
       unsubscribeTrip();
       unsubscribeSession();
       unsubscribeOffer();

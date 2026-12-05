@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InlineNotice } from "@/components/InlineNotice";
 import { OfferSheet } from "@/components/OfferSheet";
-import { useMissedOffers } from "@/hooks/useMissedOffers";
+import { SecondaryButton } from "@/components/SecondaryButton";
 import { useShellOfferFeed, useYieldingSheetOpen } from "@/hooks/useShellOfferFeed";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
@@ -17,9 +17,9 @@ import {
   COVERED_OFFER_COPY,
   OFFER_LEFT_COPY,
   setShellShownOffer,
-  takeMissedNote,
   useLiveOffer,
 } from "@/store/liveOffer";
+import { useActiveTrip } from "@/store/activeTrip";
 
 /**
  * Screens where a full offer card would interrupt something unsafe to break
@@ -33,6 +33,9 @@ export function isCompactOfferRoute(segments: readonly string[]): boolean {
 }
 
 export const OFFER_LEFT_LINES = OFFER_LEFT_COPY;
+
+/** What an offer during a job says: the app holds one job at a time. */
+export const OFFER_DURING_TRIP_LINE = "Finish this delivery first to take another job.";
 
 /** The map is home: after an accept the trip panel is where the job goes on. */
 function goToMap(segments: readonly string[]) {
@@ -50,11 +53,16 @@ function goToMap(segments: readonly string[]) {
  * delivery proof and the signature screens it is a compact banner instead,
  * one tap from the full card.
  *
+ * On a job the offer is always the compact banner, with Decline only: the
+ * app holds one job at a time, so accepting could only replace the trip in
+ * progress, and the banner never takes the rider off the screen they are on
+ * or the code or signature they are entering (review of gridgo-rider#250).
+ *
  * An offer that leaves without an answer is said, once, rather than vanishing.
  */
 export function ShellOffer() {
   const feed = useShellOfferFeed();
-  const { offer, watching, serverNowMs, sentAt, drop, reload } = feed;
+  const { offer, watching, inTrip, serverNowMs, sentAt, drop, reload } = feed;
   const segments = useSegments();
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -70,7 +78,7 @@ export function ShellOffer() {
   const [answeredId, setAnsweredId] = useState<string | null>(null);
 
   const visible = offer && !sheetOpen ? offer : null;
-  const compact = Boolean(visible) && isCompactOfferRoute(segments) && expandedId !== visible?.id;
+  const compact = Boolean(visible) && (inTrip || (isCompactOfferRoute(segments) && expandedId !== visible?.id));
 
   useEffect(() => {
     setShellShownOffer(visible ? visible.id : null);
@@ -108,22 +116,18 @@ export function ShellOffer() {
     if (settledCover) clearCoveredOffer(settledCover.orderId);
   }, [settledCover]);
 
-  // Offers the inbox shows ended unseen (`hooks/useMissedOffers.ts`): said here off the map.
-  useMissedOffers();
-  const missedNote = useLiveOffer((s) => s.missedNote);
-  const mapFocused = useLiveOffer((s) => s.mapFocused);
-  const [saidNote, setSaidNote] = useState<{ text: string } | null>(null);
-  if (missedNote && !mapFocused && !visible && saidNote !== missedNote) {
-    setSaidNote(missedNote);
-    setNotice(missedNote.text);
-  }
-  useEffect(() => {
-    if (saidNote) takeMissedNote(saidNote);
-  }, [saidNote]);
+  /*
+    Exactly one surface answers an offer: the map while it is in front, this
+    everywhere else. During the hand-over between them both may still be
+    drawn for a frame, so each checks before it acts.
+  */
+  const mayAnswer = () => inTrip || !useLiveOffer.getState().mapFocused;
 
   async function accept() {
     // Held synchronously across every card: a second press before this re-renders finds it taken.
-    if (!visible || busy || offerAnswerInFlight(visible)) return;
+    if (!visible || busy || offerAnswerInFlight(visible) || !mayAnswer()) return;
+    // Never over a job in progress, even one the trip store learned of a moment ago.
+    if (useActiveTrip.getState().order) return;
     const answered = visible;
     setBusy("accept");
     setError(null);
@@ -142,7 +146,7 @@ export function ShellOffer() {
   }
 
   async function decline() {
-    if (!visible || busy || offerAnswerInFlight(visible)) return;
+    if (!visible || busy || offerAnswerInFlight(visible) || !mayAnswer()) return;
     const answered = visible;
     setBusy("decline");
     setError(null);
@@ -154,6 +158,35 @@ export function ShellOffer() {
       setNotice(DECLINED_LINE);
     } else if (!("inFlight" in result)) setError(result.message);
     reload();
+  }
+
+  if (visible && inTrip) {
+    const seconds = offerSecondsLeft(visible, serverNowMs);
+    return (
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { paddingTop: insets.top + 8 }]}>
+        <View
+          className="mx-4 gap-3 rounded-card border border-outline bg-surface px-4 py-3"
+          accessibilityLiveRegion="polite"
+          testID="shell-offer-trip"
+        >
+          <View className="flex-row items-center gap-3">
+            <BellRing size={20} color={colors.textPrimary} strokeWidth={2} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-body font-bold text-text-primary">
+                New job offer{seconds != null ? ` · ${countdownLabel(seconds)} left` : ""}
+              </Text>
+              <Text className="text-caption text-text-secondary">{OFFER_DURING_TRIP_LINE}</Text>
+            </View>
+          </View>
+          {error ? <Text className="text-caption text-error">{error}</Text> : null}
+          <SecondaryButton
+            label={busy === "decline" ? "Declining…" : "Decline"}
+            onPress={() => void decline()}
+            disabled={busy != null}
+          />
+        </View>
+      </View>
+    );
   }
 
   if (visible && compact) {

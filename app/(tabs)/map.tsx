@@ -57,8 +57,8 @@ import {
   OFFER_LEFT_COPY,
   setMapFocused,
   setShownOffer,
-  takeMissedNote,
   useLiveOffer,
+  withoutAnswered,
   type CoveredOffer,
 } from "@/store/liveOffer";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
@@ -166,7 +166,9 @@ export default function MapHomeScreen() {
       return;
     }
     try {
-      const result = await readDispatchOffers(useSession.getState().user?.id ?? null, { join });
+      // A join names the offer a covered read found, so only an answer that still shows it live is reused.
+      const want = useLiveOffer.getState().covered?.orderId ?? null;
+      const result = await readDispatchOffers(useSession.getState().user?.id ?? null, { join, want });
       if (!read.adopt()) return;
       // Half the round trip is the best guess at when the server read its clock.
       setClockOffset(serverClockOffsetMs(result.serverTime, (result.sentAt + result.receivedAt) / 2));
@@ -224,8 +226,13 @@ export default function MapHomeScreen() {
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
+      // At once, not a render later: exactly one surface may answer an offer.
+      setMapFocused(true);
       void reloadAll(true);
-      return () => setFocused(false);
+      return () => {
+        setFocused(false);
+        setMapFocused(false);
+      };
     }, [reloadAll]),
   );
 
@@ -237,7 +244,10 @@ export default function MapHomeScreen() {
   }, [focused, online, inTrip, approval.canWork, reloadOffers]);
 
   const serverNow = now + clockOffset;
-  const offer = !trip && approval.canWork ? currentOffer(offers ?? NO_ORDERS, userId, serverNow) : null;
+  // Answered anywhere — here or on another screen — never drawn again from an older snapshot.
+  const answered = useLiveOffer((s) => s.answered);
+  const offer =
+    !trip && approval.canWork ? currentOffer(withoutAnswered(offers ?? NO_ORDERS, answered), userId, serverNow) : null;
   const showOffer = Boolean(
     offer &&
       !inTrip &&
@@ -298,6 +308,8 @@ export default function MapHomeScreen() {
       setOfferError(null);
     }
     if (!previous || (offer && offer.id === previous.id) || acted.current.has(previous.id)) return;
+    // Answered on another screen: it left because of the rider, not the clock.
+    if (withoutAnswered([previous], useLiveOffer.getState().answered).length === 0) return;
     const expiresAt = Date.parse(previous.dispatchOffer?.expiresAt ?? "");
     setLastOutcome(
       Number.isFinite(expiresAt) && expiresAt <= Date.now() + clockOffset
@@ -349,17 +361,6 @@ export default function MapHomeScreen() {
   useEffect(() => {
     if (settledCover) clearCoveredOffer(settledCover.orderId);
   }, [settledCover]);
-
-  // Offers the inbox shows ended unseen (`hooks/useMissedOffers.ts`): said here when the map is in front.
-  const missedNote = useLiveOffer((s) => s.missedNote);
-  const [saidNote, setSaidNote] = useState<{ text: string } | null>(null);
-  if (missedNote && focused && saidNote !== missedNote) {
-    setSaidNote(missedNote);
-    setLastOutcome(missedNote.text);
-  }
-  useEffect(() => {
-    if (saidNote) takeMissedNote(saidNote);
-  }, [saidNote]);
 
   // The rider: their own fix while idle, the trip's tracked fix on a job.
   const idleLocation = useRiderLocation({ enabled: focused && !inTrip });
@@ -435,7 +436,8 @@ export default function MapHomeScreen() {
 
   async function accept() {
     // Held synchronously across every card: a second press before this re-renders finds it taken.
-    if (!offer || offerBusy || offerAnswerInFlight(offer)) return;
+    // Only while the map is the surface in front: the shell answers everywhere else.
+    if (!offer || offerBusy || offerAnswerInFlight(offer) || !useLiveOffer.getState().mapFocused) return;
     setOfferBusy("accept");
     setOfferError(null);
     const answered = offer;
@@ -455,7 +457,7 @@ export default function MapHomeScreen() {
   }
 
   async function decline() {
-    if (!offer || !offerIdOf(offer) || offerBusy || offerAnswerInFlight(offer)) return;
+    if (!offer || !offerIdOf(offer) || offerBusy || offerAnswerInFlight(offer) || !useLiveOffer.getState().mapFocused) return;
     setOfferBusy("decline");
     setOfferError(null);
     const answered = offer;

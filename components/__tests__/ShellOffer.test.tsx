@@ -9,8 +9,6 @@ import { DECLINED_LINE, resetOfferAnswersForTests } from "@/lib/offerActions";
 import { forgetOfferRead } from "@/lib/offerRead";
 import { useActiveTrip } from "@/store/activeTrip";
 import { COVERED_OFFER_COPY, resetLiveOfferForTests, setMapFocused, useLiveOffer } from "@/store/liveOffer";
-import { OFFER_WINDOW_MAX_MS } from "@/lib/missedOffers";
-import { useNotifications } from "@/store/notifications";
 import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 
@@ -90,7 +88,6 @@ beforeEach(async () => {
   forgetOfferRead();
   resetLiveOfferForTests();
   resetOfferAnswersForTests();
-  useNotifications.setState({ ownerId: null, items: null } as never);
   resetRiderOnlineForTests();
   mockSegments = ["(tabs)", "jobs"];
   useSession.setState({ user: rider, loading: false, error: null } as never);
@@ -145,22 +142,43 @@ describe("an offer on every tab and screen", () => {
     expect(await screen.findByTestId("shell-offer")).toBeTruthy();
   });
 
-  it("reads nothing for a rider who is offline, unapproved or on a job", async () => {
+  it("reads nothing for a rider who is offline between jobs", async () => {
+    await AsyncStorage.clear();
     resetRiderOnlineForTests();
-    const view = await render(<ShellOffer />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(api.listDispatchOffers).not.toHaveBeenCalled();
-    await view.unmount();
-
-    setRiderOnline(rider.id, true);
-    useActiveTrip.setState({ order: { id: "ord_trip", riderId: rider.id, state: "out_for_delivery" } } as never);
     await render(<ShellOffer />);
     await act(async () => {
       await Promise.resolve();
     });
     expect(api.listDispatchOffers).not.toHaveBeenCalled();
+  });
+
+  it("on a job it keeps reading, map included, and the offer can only be declined (review of gridgo-rider#250)", async () => {
+    useActiveTrip.setState({ order: { id: "ord_trip", riderId: rider.id, state: "out_for_delivery" } } as never);
+    mockSegments = ["(tabs)", "map"];
+    setMapFocused(true);
+    await render(<ShellOffer />);
+    expect(await screen.findByTestId("shell-offer-trip")).toBeTruthy();
+    expect(screen.queryByText("Accept")).toBeNull();
+  });
+
+  it("a full card turns into the decline-only banner the moment the trip store learns of a job", async () => {
+    await render(<ShellOffer />);
+    await screen.findByTestId("shell-offer");
+    await act(async () => {
+      useActiveTrip.setState({ order: { id: "ord_trip", riderId: rider.id, state: "assigned" } } as never);
+    });
+    expect(screen.queryByTestId("shell-offer")).toBeNull();
+    expect(await screen.findByTestId("shell-offer-trip")).toBeTruthy();
+    expect(api.acceptOffer).not.toHaveBeenCalled();
+    expect(useActiveTrip.getState().order?.id).toBe("ord_trip");
+  });
+
+  it("reads the stored online switch itself, for a rider who relaunched online onto a pushed screen", async () => {
+    resetRiderOnlineForTests();
+    await AsyncStorage.setItem("gridgo.riderOnline.v1", JSON.stringify({ [rider.id]: true }));
+    mockSegments = ["settings"];
+    await render(<ShellOffer />);
+    expect(await screen.findByTestId("shell-offer")).toBeTruthy();
   });
 });
 
@@ -257,61 +275,6 @@ describe("where breaking off is unsafe: a compact banner", () => {
   });
 });
 
-describe("offers that ended where no screen could show them (review of gridgo-rider#250)", () => {
-  it("says so from the inbox when an offer ran out while GRIDGO was in the background", async () => {
-    offers([]);
-    await render(<ShellOffer />);
-    await act(async () => {
-      useNotifications.setState({
-        ownerId: rider.id,
-        items: [
-          {
-            id: "n_offer",
-            userId: rider.id,
-            title: "New job offer",
-            body: "A job near you",
-            read: false,
-            at: new Date(Date.now() - OFFER_WINDOW_MAX_MS - 5_000).toISOString(),
-            type: "rider_job_offered",
-            orderId: "ord_missed",
-          },
-        ],
-      } as never);
-    });
-    expect(
-      await screen.findByText("A job offer came in while GRIDGO was not in front, and it is no longer available."),
-    ).toBeTruthy();
-    // Said once.
-    await waitFor(() => expect(useLiveOffer.getState().missedNote).toBeNull());
-  });
-
-  it("does not report an offer the rider saw on screen", async () => {
-    offers([offer(300)]);
-    await render(<ShellOffer />);
-    await screen.findByTestId("shell-offer");
-    offers([]);
-    await screen.findByText(OFFER_LEFT_LINES.timedOut);
-    await act(async () => {
-      useNotifications.setState({
-        ownerId: rider.id,
-        items: [
-          {
-            id: "n_offer",
-            userId: rider.id,
-            title: "New job offer",
-            body: "",
-            read: false,
-            at: new Date(Date.now() - OFFER_WINDOW_MAX_MS - 5_000).toISOString(),
-            type: "rider_job_offered",
-            orderId: "ord_offer",
-          },
-        ],
-      } as never);
-    });
-    expect(useLiveOffer.getState().missedNote).toBeNull();
-  });
-});
-
 describe("launch and resume: no automatic sheet before the first offer read answers", () => {
   it("holds the sheets until a read answers, then lets them go", async () => {
     let answer!: (value: unknown) => void;
@@ -322,7 +285,7 @@ describe("launch and resume: no automatic sheet before the first offer read answ
     await waitFor(() => expect(useLiveOffer.getState().checking).toBe(false));
   });
 
-  it("checks again on every return to the front, and a live offer is on screen at once", async () => {
+  it("checks again on every return to the front, ended only by a read that left after it", async () => {
     offers([]);
     const listeners: ((state: string) => void)[] = [];
     jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
@@ -332,14 +295,24 @@ describe("launch and resume: no automatic sheet before the first offer read answ
     await render(<ShellOffer />);
     await waitFor(() => expect(useLiveOffer.getState().checking).toBe(false));
 
-    // Back from the background: the alert stream asks for everything again.
-    offers([offer()]);
+    // A read is on its way when the phone goes to the background…
+    let late!: (value: unknown) => void;
+    api.listDispatchOffers.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+    await act(async () => invalidate("dispatch"));
+    // …and it comes back to the front with the offer live.
+    let current!: (value: unknown) => void;
+    api.listDispatchOffers.mockReturnValueOnce(new Promise((resolve) => { current = resolve; }));
     await act(async () => {
       for (const listener of listeners) listener("active");
     });
     expect(useLiveOffer.getState().checking).toBe(true);
-    await act(async () => invalidate("*"));
-    expect(await screen.findByTestId("shell-offer")).toBeTruthy();
+    // The answer to the read from before the return cannot end the hold.
+    await act(async () => late({ offers: [], serverTime: new Date().toISOString() }));
+    expect(useLiveOffer.getState().checking).toBe(true);
+    // The read made for the return can, and the offer is on screen.
+    await act(async () => current({ offers: [offer()], serverTime: new Date().toISOString() }));
     expect(useLiveOffer.getState().checking).toBe(false);
+    expect(await screen.findByTestId("shell-offer")).toBeTruthy();
   });
+
 });

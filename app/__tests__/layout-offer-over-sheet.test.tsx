@@ -10,7 +10,7 @@ import { invalidate } from "@/lib/live";
 import { forgetOfferRead } from "@/lib/offerRead";
 import { resetAppUpdateForTests, useAppUpdate } from "@/store/appUpdate";
 import { resetLiveOfferForTests, setShownOffer, useLiveOffer } from "@/store/liveOffer";
-import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
+import { resetRiderOnlineForTests, RIDER_ONLINE_STORAGE_KEY, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 
 /**
@@ -258,6 +258,9 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
   });
 
   it("cold launch with a live offer: the offer is on screen and the notice waits", async () => {
+    // Online only as remembered from the last shift: nothing in memory, and no map mounted to read it.
+    resetRiderOnlineForTests();
+    await AsyncStorage.setItem(RIDER_ONLINE_STORAGE_KEY, JSON.stringify({ [rider.id]: true }));
     // The offer is already there when the app opens; its read is a little slow.
     let answer!: (value: unknown) => void;
     api.listDispatchOffers.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
@@ -278,6 +281,7 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
   });
 
   it("does not read offers for a rider who is offline", async () => {
+    await AsyncStorage.removeItem(RIDER_ONLINE_STORAGE_KEY);
     resetRiderOnlineForTests();
     await launchWithCompletedSheet();
     await act(async () => {

@@ -16,7 +16,8 @@ import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 import { invalidate } from "@/lib/live";
-import { COVERED_OFFER_COPY, reportMissedOffers, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
+import { declineDispatchOffer } from "@/lib/offerActions";
+import { COVERED_OFFER_COPY, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
 
 let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
@@ -192,6 +193,8 @@ function renderMap(ui: ReactElement) {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  // Answered offers are remembered for the session; each test is a new one.
+  resetLiveOfferForTests();
   // The online choice persists; a test that went online must not leak into the next.
   await AsyncStorage.clear();
   jest.useFakeTimers({ now: new Date(SERVER_NOW) });
@@ -382,15 +385,36 @@ describe("the map home", () => {
       await waitFor(() => expect(useLiveOffer.getState().covered).toBeNull());
     });
 
-    it("says an offer the inbox shows ended unseen, once, when the map is in front", async () => {
+    it("an offer declined on another screen never comes back on the map, from its own snapshot or a late read", async () => {
       setRiderOnline(rider.id, true);
-      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
-      await renderMap(<MapScreen />);
-      await act(async () => reportMissedOffers("A job offer came in while GRIDGO was not in front, and it is no longer available."));
-      expect(
-        await screen.findByText("A job offer came in while GRIDGO was not in front, and it is no longer available."),
-      ).toBeTruthy();
-      await waitFor(() => expect(useLiveOffer.getState().missedNote).toBeNull());
+      // The server is slow to drop it from the pool: every read still lists it.
+      api.listDispatchOffers.mockResolvedValue({ offers: [offered], serverTime: SERVER_NOW });
+      api.declineOffer.mockResolvedValue({ ok: true });
+      const { rerender } = await renderMap(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+
+      // The rider opens Jobs; the shell's read is on its way, slowly.
+      mockFocused = false;
+      await rerender(<MapScreen />);
+      let late!: (value: unknown) => void;
+      api.listDispatchOffers.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+      const before = readDispatchOffers(rider.id);
+      // The shell's Decline: the same action the map uses.
+      await act(async () => {
+        await declineDispatchOffer(offered);
+      });
+
+      // Back to the map; then the read from before the decline answers, still listing it.
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      await act(async () => {
+        late({ offers: [offered], serverTime: SERVER_NOW });
+        await before;
+      });
+      await act(async () => invalidate("dispatch"));
+      expect(screen.queryByTestId("offer-sheet")).toBeNull();
+      expect(screen.queryByText("That offer is no longer available.")).toBeNull();
+      expect(api.declineOffer).toHaveBeenCalledTimes(1);
     });
 
     it("waits for a read at least as new as the one that found the offer", async () => {

@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { HeaderHeightContext } from "expo-router/react-navigation";
-import { ScrollView } from "react-native";
+import { Alert, ScrollView } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { SupportChatConversation } from "@/components/SupportChatConversation";
+import * as api from "@/lib/api";
+import { settleConfirm, useSheets } from "@/store/sheets";
 
 /**
  * gridgo-client#128: opening the keyboard in the Operations chat hid the
@@ -15,8 +17,10 @@ import { SupportChatConversation } from "@/components/SupportChatConversation";
 
 const mockAvoidingProps = jest.fn();
 
+const mockBack = jest.fn();
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ back: jest.fn(), canGoBack: () => true }),
+  router: { push: jest.fn(), back: jest.fn() },
+  useRouter: () => ({ back: mockBack, canGoBack: () => true }),
 }));
 
 jest.mock("react-native-keyboard-controller", () => {
@@ -49,6 +53,7 @@ jest.mock("@/lib/api", () => ({
   markSupportChatRead: jest.fn(async () => ({ thread: null, unreadCount: 0 })),
   getSupportChatThread: jest.fn(async () => ({ messages: mockMessages })),
   sendSupportChatMessage: jest.fn(),
+  deleteSupportChatThread: jest.fn(async () => undefined),
   apiErrorMessage: (_err: unknown, fallback: string) => fallback,
 }));
 
@@ -141,4 +146,36 @@ it("leaves a rider who scrolled up into history where they are", async () => {
   await layout(380);
 
   expect(scrollToEnd).not.toHaveBeenCalled();
+});
+
+describe("deleting a chat (review of gridgo-rider#250)", () => {
+  /*
+    A native alert cannot step aside, and a job offer arriving under it would
+    wait on a dialog the rider is not looking at. The app's own confirmation
+    does step aside for an offer, answered "no" (`hooks/__tests__/sheetExit.test.tsx`).
+  */
+  it("asks through the app's own confirmation, never a native alert", async () => {
+    const alert = jest.spyOn(Alert, "alert");
+    await renderUnderHeader();
+    await fireEvent.press(screen.getByLabelText("Conversation details"));
+    await fireEvent.press(screen.getByLabelText("Delete chat"));
+    expect(alert).not.toHaveBeenCalled();
+    expect(useSheets.getState().confirm?.request.question).toBe("Are you sure you want to delete this chat?");
+
+    // Stepped aside for an offer: nothing is deleted.
+    await act(async () => settleConfirm(false));
+    expect(api.deleteSupportChatThread).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it("deletes once the rider confirms", async () => {
+    await renderUnderHeader();
+    await fireEvent.press(screen.getByLabelText("Conversation details"));
+    await fireEvent.press(screen.getByLabelText("Delete chat"));
+    await act(async () => settleConfirm(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(api.deleteSupportChatThread).toHaveBeenCalledWith("t1");
+  });
 });

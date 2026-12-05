@@ -4,7 +4,7 @@ import { closedFromRefusal, dispatchClosedSentence } from "@/lib/dispatchHours";
 import { offerIdOf } from "@/lib/dispatchOffer";
 import { forgetOfferRead } from "@/lib/offerRead";
 import { useActiveTrip } from "@/store/activeTrip";
-import { noteOfferSeen } from "@/store/liveOffer";
+import { noteOfferAnswered, offerKey } from "@/store/liveOffer";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
 
@@ -25,9 +25,7 @@ import { useSession } from "@/store/session";
  */
 const answering = new Set<string>();
 
-function answerKey(offer: api.Order): string {
-  return offerIdOf(offer) ?? offer.id;
-}
+const answerKey = offerKey;
 
 /** Whether Accept or Decline is already on its way for this offer. */
 export function offerAnswerInFlight(offer: api.Order): boolean {
@@ -56,7 +54,6 @@ export async function acceptDispatchOffer(
   const key = answerKey(offer);
   if (answering.has(key)) return { ok: false, inFlight: true };
   answering.add(key);
-  noteOfferSeen(offer.id);
   const finishAcceptance = useActiveTrip.getState().beginOfferAcceptance();
   try {
     const offerId = offerIdOf(offer);
@@ -65,6 +62,8 @@ export async function acceptDispatchOffer(
       isCashOrder(offer) && offerId
         ? await api.acceptOffer(offer.id, offerId, { shopCashConfirmed: true, idempotencyKey: cashAcceptKey(offerId) })
         : await api.acceptOffer(offer.id, offerId);
+    // Answered for every surface before anything re-renders: it never comes back.
+    noteOfferAnswered(offer);
     forgetOfferRead();
     onAccepted?.();
     const { setOrder } = useActiveTrip.getState();
@@ -107,9 +106,9 @@ export async function declineDispatchOffer(offer: api.Order): Promise<OfferActio
   const key = answerKey(offer);
   if (answering.has(key)) return { ok: false, inFlight: true };
   answering.add(key);
-  noteOfferSeen(offer.id);
   try {
     await api.declineOffer(offer.id, offerId);
+    noteOfferAnswered(offer);
     forgetOfferRead();
     return { ok: true };
   } catch (e) {

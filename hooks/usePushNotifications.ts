@@ -9,8 +9,7 @@ import { AppState, Linking } from "react-native";
 
 import { CHAT_LIST_ROUTE } from "@/lib/chatThreads";
 import { loadExpoNotifications } from "@/lib/expoNotifications";
-import { currentOffer, serverClockOffsetMs } from "@/lib/dispatchOffer";
-import { readDispatchOffers } from "@/lib/offerRead";
+import { readDispatchOffers, readShowsLiveOffer } from "@/lib/offerRead";
 import { offerAlertOrderId, parsePushData, PUSH_FOREGROUND_BEHAVIOR, pushTargetRoute } from "@/lib/push";
 import { currentApproval } from "@/hooks/useApproval";
 import { traceStartup } from "@/lib/startupTrace";
@@ -173,10 +172,10 @@ export function usePushNotifications(): void {
     let threadId: string | null = null;
     try {
       if (offerRead) {
-        const read = await readDispatchOffers(session?.id ?? null, { join: true });
+        // Named: only an answer that shows this very offer live can confirm it.
+        const read = await readDispatchOffers(session?.id ?? null, { join: true, want: offerId });
         if (generation !== liveGeneration() || pending.current !== target || !ready.current) return;
-        const serverNow = Date.now() + serverClockOffsetMs(read.serverTime, (read.sentAt + read.receivedAt) / 2);
-        const live = read.offers.length > 0 && currentOffer(read.offers, session?.id ?? null, serverNow)?.id === offerId;
+        const live = readShowsLiveOffer(read, session?.id ?? null, offerId);
         if (live) {
           pending.current = null;
           traceStartup("push_spent", { via: "offer" });

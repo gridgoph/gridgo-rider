@@ -93,7 +93,12 @@ type PushState = {
    * `PushEnableCard` or on the explainer sheet that has already said what
    * will arrive.
    */
-  enable: () => Promise<boolean>;
+  /**
+   * `onAnswered` runs the moment the OS dialog returns, before the device is
+   * registered: a sheet that asked can close then, and registration carries
+   * on without holding the screen (review of gridgo-rider#250).
+   */
+  enable: (options?: { onAnswered?: () => void }) => Promise<boolean>;
   /** Launch, sign-in and token rotation all land here. No dialog is raised. */
   registerIfGranted: (refreshedToken?: PushToken) => Promise<void>;
   /**
@@ -251,7 +256,7 @@ export const usePush = create<PushState>((set, get) => ({
     }
   },
 
-  enable: async () => {
+  enable: async ({ onAnswered } = {}) => {
     if (!Notifications || !get().supported || get().busy) return false;
     set({ busy: true, error: null });
     try {
@@ -261,6 +266,7 @@ export const usePush = create<PushState>((set, get) => ({
       // card or sheet that has already said what will arrive.
       const permission = readPushPermission(await Notifications.requestPermissionsAsync());
       set({ permission });
+      onAnswered?.();
       if (permission !== "granted") {
         set({ busy: false });
         return false;

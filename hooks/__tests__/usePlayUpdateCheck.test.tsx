@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, renderHook } from "@testing-library/react-native";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 
-import { usePlayUpdateCheck } from "@/hooks/usePlayUpdateCheck";
+import { resetPlayUpdateForTests, usePlayUpdateCheck } from "@/hooks/usePlayUpdateCheck";
 import type { Order } from "@/lib/api";
 import * as api from "@/lib/api";
 import { loadPlayUpdate } from "@/lib/playUpdate";
@@ -46,6 +46,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   resetLiveOfferForTests();
   resetRiderOnlineForTests();
+  resetPlayUpdateForTests();
   await AsyncStorage.clear();
   now = 1_800_000_000_000;
   jest.spyOn(Date, "now").mockImplementation(() => now);
@@ -174,15 +175,16 @@ it("silently handles missing native support", async () => {
   expect(presentPlayRestart).not.toHaveBeenCalled();
 });
 
-it("silently handles restart failure and releases both listeners on unmount", async () => {
+it("silently handles restart failure and releases its app-state listener on unmount", async () => {
   native.completeUpdate.mockRejectedValue(new Error("install failed"));
   const hook = await renderHook(() => usePlayUpdateCheck(true));
   await act(async () => downloaded());
   await act(async () => jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress?.());
   expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   await hook.unmount();
-  expect(removeNative).toHaveBeenCalledTimes(1);
   expect(removeAppState).toHaveBeenCalledTimes(1);
+  // Play's "downloaded" listener belongs to the update, not to one mount of the hook.
+  expect(removeNative).not.toHaveBeenCalled();
 });
 
 
@@ -286,13 +288,40 @@ it.each([false, true])("does not interrupt a trip accepted while Play answers (d
   }
 });
 
-it("never restarts from a stale prompt after unmount", async () => {
-  const hook = await renderHook(() => usePlayUpdateCheck(true));
+it("keeps a restart notice live while an offer alert pauses the check, and restarts once the offer has left (review of gridgo-rider#250)", async () => {
+  // The root layout passes `ready = false` while an offer alert is opening.
+  const hook = await renderHook(({ ready }: { ready: boolean }) => usePlayUpdateCheck(ready), {
+    initialProps: { ready: true },
+  });
   await act(async () => downloaded());
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
-  await hook.unmount();
+
+  // The rider taps an offer alert: the check pauses and the offer is on screen.
+  await hook.rerender({ ready: false });
+  await act(async () => setShownOffer("ord_offer"));
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
+
+  // The offer has gone and the check is back: the question is put again, and it works.
+  await act(async () => setShownOffer(null));
+  await hook.rerender({ ready: true });
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[1][2]![1].onPress?.());
+  expect(native.completeUpdate).toHaveBeenCalledTimes(1);
+  // With no second Play read: the four-hour throttle was never in the way.
+  expect(native.checkForUpdate).toHaveBeenCalledTimes(1);
+});
+
+it("restarts from a notice put up before a pause, once nothing holds the screen", async () => {
+  const hook = await renderHook(({ ready }: { ready: boolean }) => usePlayUpdateCheck(ready), {
+    initialProps: { ready: true },
+  });
+  await act(async () => downloaded());
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
+  await hook.rerender({ ready: false });
+  await act(async () => restart());
+  expect(native.completeUpdate).toHaveBeenCalledTimes(1);
 });
 
 it("waits for the current foreground trip reconciliation before restarting", async () => {

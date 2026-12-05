@@ -1,6 +1,7 @@
 import * as api from "@/lib/api";
+import { currentOffer, serverClockOffsetMs } from "@/lib/dispatchOffer";
 import { traceStartup } from "@/lib/startupTrace";
-import { endOfferCheck } from "@/store/liveOffer";
+import { offerCheckAnswered, offerCheckMark, useLiveOffer, withoutAnswered } from "@/store/liveOffer";
 
 /**
  * One `GET /dispatch/offers` where two callers want the same answer.
@@ -14,9 +15,16 @@ import { endOfferCheck } from "@/store/liveOffer";
  * late joiner within `REUSE_MS` — the map mounting just after the alert's
  * read landed.
  *
+ * A joiner that names the offer it is after (`want`) is served only an answer
+ * that carries that very offer, still live by the server's clock: an alert's
+ * tap for offer B must land on B, never on an older answer that held A. When
+ * the joined answer cannot confirm it, a current read is made.
+ *
  * Reads that react to a change (a live invalidation, after Accept or
  * Decline) never join: they must start after the change. `forgetOfferRead`
- * drops anything held when the rider acts on an offer.
+ * drops anything held when the rider acts on an offer, and a read that was
+ * already on its way then cannot put its answer back (review of
+ * gridgo-rider#250). Answered offers are left out of every answer.
  */
 
 export type OfferRead = {
@@ -38,50 +46,45 @@ type Entry = {
 };
 
 let last: Entry | null = null;
+/** Bumped by `forgetOfferRead`: a read from before it never fills the cache. */
+let generation = 0;
 
 /**
  * The newest answer that carried an offer, kept apart from `last`
  * (gridgo-rider#248). The app shell keeps reading while the map is covered,
  * so by the time the map comes back into focus a newer read may already be
- * in flight — slow, or about to fail — while an answer that found a live
- * offer is in hand. A joining read is given that answer at once rather than
- * waiting out the offer's clock on the newer one.
+ * in flight — slow, or about to fail — while an answer that found the live
+ * offer is in hand. A joiner that names that offer is given it at once.
  */
 let lastWithOffer: { userId: string | null; read: OfferRead; at: number } | null = null;
 
-export function readDispatchOffers(userId: string | null, options: { join?: boolean } = {}): Promise<OfferRead> {
-  const held = last;
-  const found = lastWithOffer;
-  if (options.join && found && found.userId === userId && Date.now() - found.at <= REUSE_MS) {
-    const newerSettled = held && held.userId === userId && held.settledAt != null && held.settledAt > found.at;
-    if (!newerSettled) {
-      traceStartup("offer_read_start", { via: "joined" });
-      return Promise.resolve(found.read);
-    }
-  }
-  if (options.join && held && held.userId === userId) {
-    if (held.settledAt == null) {
-      held.joined = true;
-      traceStartup("offer_read_start", { via: "joined" });
-      return held.promise;
-    }
-    if (!held.joined && Date.now() - held.settledAt <= REUSE_MS) {
-      held.joined = true;
-      traceStartup("offer_read_start", { via: "joined" });
-      return held.promise;
-    }
-  }
+/** The answer as it stands now: answered offers left out, whenever it arrived. */
+function current(read: OfferRead): OfferRead {
+  return { ...read, offers: withoutAnswered(read.offers, useLiveOffer.getState().answered) };
+}
+
+/** Whether this answer shows `orderId` as the rider's live offer right now. */
+export function readShowsLiveOffer(read: OfferRead, userId: string | null, orderId: string): boolean {
+  const serverNow = Date.now() + serverClockOffsetMs(read.serverTime, (read.sentAt + read.receivedAt) / 2);
+  return currentOffer(current(read).offers, userId, serverNow)?.id === orderId;
+}
+
+function fresh(userId: string | null): Promise<OfferRead> {
   const sentAt = Date.now();
+  const startedIn = generation;
+  const mark = offerCheckMark(userId);
   traceStartup("offer_read_start", { via: "fresh" });
   const promise = api.listDispatchOffers().then((result) => {
     const receivedAt = Date.now();
     traceStartup("offer_read_end", { ok: true, ms: receivedAt - sentAt, offers: result.offers.length });
     const read = { ...result, sentAt, receivedAt };
-    // An answer is in: whatever it says, the sheets need not wait on it any more.
-    endOfferCheck();
-    if (read.offers.length) lastWithOffer = { userId, read, at: receivedAt };
-    else if (lastWithOffer?.userId === userId && lastWithOffer.at < receivedAt) lastWithOffer = null;
-    return read;
+    // An answer from after the launch or resume: the sheets need not wait on it any more.
+    offerCheckAnswered(mark);
+    if (startedIn === generation) {
+      if (read.offers.length) lastWithOffer = { userId, read, at: receivedAt };
+      else if (lastWithOffer?.userId === userId && lastWithOffer.at < receivedAt) lastWithOffer = null;
+    }
+    return current(read);
   });
   const entry: Entry = { userId, promise, settledAt: null, joined: false };
   last = entry;
@@ -101,8 +104,40 @@ export function readDispatchOffers(userId: string | null, options: { join?: bool
   return promise;
 }
 
+export function readDispatchOffers(
+  userId: string | null,
+  options: { join?: boolean; want?: string | null } = {},
+): Promise<OfferRead> {
+  const { join, want } = options;
+  if (!join) return fresh(userId);
+
+  const found = lastWithOffer;
+  if (want && found && found.userId === userId && Date.now() - found.at <= REUSE_MS && readShowsLiveOffer(found.read, userId, want)) {
+    traceStartup("offer_read_start", { via: "joined" });
+    return Promise.resolve(current(found.read));
+  }
+
+  const held = last;
+  if (held && held.userId === userId) {
+    const reusable =
+      held.settledAt == null || (!held.joined && Date.now() - held.settledAt <= REUSE_MS);
+    if (reusable) {
+      held.joined = true;
+      traceStartup("offer_read_start", { via: "joined" });
+      if (!want) return held.promise.then(current);
+      // Named: the shared answer must carry that offer, or a current read decides.
+      return held.promise.then(
+        (read) => (readShowsLiveOffer(read, userId, want) ? current(read) : fresh(userId)),
+        () => fresh(userId),
+      );
+    }
+  }
+  return fresh(userId);
+}
+
 /** Drop any held read: the rider acted, so the next read must be new. */
 export function forgetOfferRead(): void {
+  generation += 1;
   last = null;
   lastWithOffer = null;
 }

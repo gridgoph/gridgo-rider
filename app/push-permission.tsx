@@ -65,7 +65,8 @@ export default function PushPermissionSheet() {
     A job offer arrived under the sheet: step aside, unanswered, so the
     explainer is offered again another time rather than counted as seen.
     Not while the rider's own tap is with the OS dialog or the settings
-    hand-off: that answer is theirs, and the sheet closes the moment it is in.
+    hand-off: that answer is theirs, and the sheet closes the moment the
+    dialog returns — registering the phone carries on without it.
   */
   const [answering, setAnswering] = useState(false);
   useEffect(() => {
@@ -84,7 +85,9 @@ export default function PushPermissionSheet() {
     setWorking(true);
     try {
       if (mode === "blocked") await Linking.openSettings();
-      else await enable();
+      // Close as soon as the OS answers; the token registration that follows
+      // can take many seconds and must not hold the screen over a job offer.
+      else await enable({ onAnswered: dismiss });
     } catch {
       // A settings screen that would not open leaves the card on Active to
       // offer it again; nothing here is worth a second error surface.

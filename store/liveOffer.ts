@@ -1,5 +1,8 @@
 import { create } from "zustand";
 
+import type { Order } from "@/lib/api";
+import { offerIdOf } from "@/lib/dispatchOffer";
+
 /**
  * A live job offer, as far as the rest of the app needs to know about one.
  *
@@ -15,7 +18,10 @@ import { create } from "zustand";
  *   any other tab or screen (`components/ShellOffer.tsx`).
  * - `mapFocused` — whether the map is the screen in front. The shell reads
  *   and draws offers only while it is not, so there is never a second card.
- * - `covered` — an offer `hooks/useCoveredOfferWatch.ts` found while a sheet
+ * - `answered` — offers this rider has accepted or declined, by reservation.
+ *   Every surface leaves them off, so an answered offer can never come back
+ *   from a snapshot or a read that was already on its way.
+ * - `covered` — an offer `hooks/useShellOfferFeed.ts` found while a sheet
  *   covered the map. The sheet sees it and steps aside; the map then shows the
  *   offer, or, when it has run out meanwhile, says so plainly instead of
  *   saying nothing. `readSentAt` is when the read that found it left, so the
@@ -58,51 +64,71 @@ type State = {
    * the moment before an already-live offer is known.
    */
   checking: boolean;
-  /** Said once by whichever surface is in front, then cleared (`lib/missedOffers.ts`). */
-  missedNote: { text: string } | null;
+  answered: ReadonlySet<string>;
   shownId: string | null;
   shellShownId: string | null;
   mapFocused: boolean;
   covered: CoveredOffer | null;
 };
 
-const INITIAL: State = { checking: false, missedNote: null, shownId: null, shellShownId: null, mapFocused: false, covered: null };
+const INITIAL: State = { checking: false, answered: new Set(), shownId: null, shellShownId: null, mapFocused: false, covered: null };
 
 export const useLiveOffer = create<State>(() => INITIAL);
 
 /** The longest sheets wait on the first offer read after launch or resume. */
 export const OFFER_CHECK_LIMIT_MS = 8_000;
 
-export function beginOfferCheck(): void {
+/*
+  Which launch or return to the front the hold belongs to. Only a read that
+  left after it, for the same rider, can end it: an answer to a read that was
+  already in flight before the phone came back describes a moment the rider
+  was not looking (review of gridgo-rider#250).
+*/
+let checkEpoch = 0;
+let checkUserId: string | null = null;
+
+export type OfferCheckMark = { epoch: number; userId: string | null };
+
+export function beginOfferCheck(userId: string | null): void {
+  checkEpoch += 1;
+  checkUserId = userId;
   if (!useLiveOffer.getState().checking) useLiveOffer.setState({ checking: true });
 }
 
+/** Taken when a read leaves; hand it back with the answer. */
+export function offerCheckMark(userId: string | null): OfferCheckMark {
+  return { epoch: checkEpoch, userId };
+}
+
+/** A read has answered: it ends the hold only if it left after the hold began, for the same rider. */
+export function offerCheckAnswered(mark: OfferCheckMark): void {
+  if (mark.epoch !== checkEpoch || mark.userId !== checkUserId) return;
+  endOfferCheck();
+}
+
+/** The hold's time limit, or nobody waiting for work any more. */
 export function endOfferCheck(): void {
   if (useLiveOffer.getState().checking) useLiveOffer.setState({ checking: false });
 }
 
-/** Offers that reached a screen this session: never reported as missed. */
-const seen = new Set<string>();
-
-export function offerWasSeen(orderId: string): boolean {
-  return seen.has(orderId);
+/** An offer's identity for answering it: its reservation, which a re-offer of the same order does not share. */
+export function offerKey(order: Order): string {
+  return offerIdOf(order) ?? order.id;
 }
 
-export function seenOffers(): ReadonlySet<string> {
-  return seen;
+export function noteOfferAnswered(order: Order): void {
+  const key = offerKey(order);
+  const { answered } = useLiveOffer.getState();
+  if (!answered.has(key)) useLiveOffer.setState({ answered: new Set(answered).add(key) });
 }
 
-export function noteOfferSeen(orderId: string): void {
-  seen.add(orderId);
+export function offerAnswered(answered: ReadonlySet<string>, order: Order): boolean {
+  return answered.has(offerKey(order));
 }
 
-export function reportMissedOffers(text: string): void {
-  useLiveOffer.setState({ missedNote: { text } });
-}
-
-/** Said: forget it — only the note named, so a newer one is never lost. */
-export function takeMissedNote(note: { text: string }): void {
-  if (useLiveOffer.getState().missedNote === note) useLiveOffer.setState({ missedNote: null });
+/** The offers no surface may draw again. */
+export function withoutAnswered(offers: readonly Order[], answered: ReadonlySet<string>): Order[] {
+  return answered.size ? offers.filter((order) => !answered.has(offerKey(order))) : [...offers];
 }
 
 export function setMapFocused(focused: boolean): void {
@@ -110,12 +136,10 @@ export function setMapFocused(focused: boolean): void {
 }
 
 export function setShellShownOffer(orderId: string | null): void {
-  if (orderId) seen.add(orderId);
   if (useLiveOffer.getState().shellShownId !== orderId) useLiveOffer.setState({ shellShownId: orderId });
 }
 
 export function setShownOffer(orderId: string | null): void {
-  if (orderId) seen.add(orderId);
   if (useLiveOffer.getState().shownId !== orderId) useLiveOffer.setState({ shownId: orderId });
 }
 
@@ -149,5 +173,6 @@ export function offerNeedsTheScreen(state: State): boolean {
 /** Test seam. */
 export function resetLiveOfferForTests(): void {
   useLiveOffer.setState(INITIAL);
-  seen.clear();
+  checkEpoch = 0;
+  checkUserId = null;
 }
