@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Text, View } from "react-native";
 
 import { SpecRow } from "@/components/SpecRow";
@@ -27,8 +28,12 @@ const TABULAR = { fontVariant: ["tabular-nums" as const] };
  * Monochrome on purpose: none of this is the rider's money, so none of it
  * takes the earnings mark, and the screen's one yellow stays on its action.
  * Rows wrap rather than truncate, so a large text size still reads in full.
+ *
+ * Memoised: the receipt is the same object for as long as it is held, so the
+ * screen around it changing (a name typed, a signature drawn) never redraws
+ * its rows.
  */
-export function AcknowledgementReceipt({ receipt, signed = false }: Props) {
+export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ receipt, signed = false }: Props) {
   const several = receipt.payments.length > 1;
 
   return (
@@ -118,4 +123,4 @@ export function AcknowledgementReceipt({ receipt, signed = false }: Props) {
       <Text className="text-body text-text-muted">{receipt.note}</Text>
     </View>
   );
-}
+});

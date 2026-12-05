@@ -15,7 +15,7 @@
  * or the job's history — and is dropped the moment that window closes.
  */
 import type { DeliveryMilestone, Order } from "@/lib/api";
-import { ApiError, apiErrorCode, formatPhp } from "@/lib/api";
+import { ApiError, apiErrorCode, formatPhp, isTerminalRefusal } from "@/lib/api";
 import { endsAtOffice } from "@/lib/riderOrder";
 import { riderRefusal } from "@/lib/riderRefusals";
 
@@ -179,7 +179,34 @@ export type ReceiptProblem = {
   kind: "closed" | "unsupported" | "retry" | "gone";
   title: string;
   body: string;
+  /**
+   * A dropped connection or a failing server, not an answer about this job:
+   * retried quietly a few times before the card names it (`RECEIPT_QUIET_FAILURES`).
+   */
+  transient?: boolean;
+  /**
+   * Worth asking again without the rider: a dropped connection, or a payment
+   * still settling. Missing customer or amount data is not — asking again
+   * returns the same answer until someone fixes the order.
+   */
+  autoRetry?: boolean;
 };
+
+/**
+ * An `autoRetry` problem is tried again by itself after 1 s, 2 s, 4 s, 8 s and
+ * 16 s — `RECEIPT_AUTO_RETRIES` attempts — and then waits for "Try again",
+ * which stays as the rider's way to ask sooner and the way back afterwards.
+ */
+export const RECEIPT_AUTO_RETRIES = 5;
+
+/** The wait before automatic retry number `failures` (1-based), or null once they are spent. */
+export function receiptRetryDelayMs(failures: number): number | null {
+  if (failures < 1 || failures > RECEIPT_AUTO_RETRIES) return null;
+  return 1_000 * 2 ** (failures - 1);
+}
+
+/** Transient failures shown as still loading before the card names the problem. */
+export const RECEIPT_QUIET_FAILURES = 2;
 
 const CLOSED: ReceiptProblem = {
   kind: "closed",
@@ -212,20 +239,27 @@ export function receiptProblem(error: unknown): ReceiptProblem {
     case "acknowledgement_not_available":
       return { ...CLOSED, body: riderRefusal(code)!.message };
     case "acknowledgement_payment_pending":
-      return { kind: "retry", title: "Payment not settled", body: riderRefusal(code)!.message };
+      return { kind: "retry", autoRetry: true, title: "Payment not settled", body: riderRefusal(code)!.message };
     case "acknowledgement_amount_unavailable":
     case "acknowledgement_amount_mismatch":
     case "acknowledgement_customer_unavailable":
       return { kind: "retry", title: "GRIDGO could not issue the receipt", body: riderRefusal(code)!.message };
-    default:
+    default: {
+      // A dropped connection or a failing server may clear; a terminal
+      // refusal (`isTerminalRefusal`, `426 app_update_required` above all)
+      // or any other definite answer will not, so it waits for the rider.
+      const clears = !isTerminalRefusal(error) && (status === null || status >= 500);
       return {
         kind: "retry",
+        transient: clears,
+        autoRetry: clears,
         title: "The receipt did not load",
         body:
           status !== null && status >= 500
             ? "GRIDGO could not prepare the receipt. Try again — if it keeps failing, tell Operations the server is failing."
             : "Check this phone's connection and try again. Do not write the receipt from memory.",
       };
+    }
   }
 }
 

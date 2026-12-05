@@ -53,7 +53,7 @@ import {
 } from "@/lib/handoverCode";
 import { evidenceBlockReason, UPLOAD_IDLE, type EvidenceUpload } from "@/lib/proofEvidence";
 import { receiptSignatureEvidence } from "@/lib/proofPhoto";
-import { receiptSignatureBlockReason, signatureFileRefused } from "@/lib/receiptSignature";
+import { receiptSignatureBlockReason, signatureFileRefused, signerNameProblem } from "@/lib/receiptSignature";
 import {
   endsAtOffice,
   isBalanceConfirmed,
@@ -146,7 +146,16 @@ export default function DeliveryProofScreen() {
   // The receiving person's signature on the digital receipt. In memory only:
   // it belongs to this handover and nothing else.
   const padRef = useRef<SignaturePadHandle>(null);
-  const [signerName, setSignerName] = useState("");
+  // The name as typed lives in its field (`ReceiptSignature`). The screen keeps
+  // the latest text for sending and, as state, only whether it is usable yet:
+  // a letter that does not change that answer re-renders nothing here
+  // (gridgo-rider#249).
+  const signerNameRef = useRef("");
+  const [nameProblem, setNameProblem] = useState<string | null>(() => signerNameProblem(""));
+  const changeSignerName = useCallback((name: string) => {
+    signerNameRef.current = name;
+    setNameProblem(signerNameProblem(name));
+  }, []);
   const [signed, setSigned] = useState(false);
   const [inked, setInked] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -253,7 +262,8 @@ export default function DeliveryProofScreen() {
   const orderCash = useOrderCash(cashJob ? order : null);
   const noShow = useCashNoShowRecord(cashJob ? id : null, order, orderCash.detail);
   const noShowReported = Boolean(cashJob && noShow?.reportedAtMs);
-  const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported ? order : null, {
+  // Nothing is read for the receipt while the step shows the update instead.
+  const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported && !needsUpdate ? order : null, {
     onOrder: adoptOrder,
     verify: verifyOrder,
     onClosed: reopenOrder,
@@ -276,7 +286,7 @@ export default function DeliveryProofScreen() {
     setReminded(false);
     setPhotoConsent(false);
     setPromptOpen(false);
-    setSignerName("");
+    setNameProblem(signerNameProblem(""));
     setSigned(false);
     setInked(false);
     setSignatureUpload(UPLOAD_IDLE);
@@ -286,7 +296,10 @@ export default function DeliveryProofScreen() {
     setDeliveryKey(null);
   }
 
-  useEffect(() => { signatureUploadRef.current = UPLOAD_IDLE; }, [id]);
+  useEffect(() => {
+    signatureUploadRef.current = UPLOAD_IDLE;
+    signerNameRef.current = "";
+  }, [id]);
 
   // The card follows the door photo: by then the package is in the client's
   // hands, which is when the lines are said.
@@ -310,6 +323,34 @@ export default function DeliveryProofScreen() {
   // shows no receipt (`paper_only`, or a bare 404 on the route).
   const digitalReceipt = receiptCard && receipt.stage === "at_door" && receipt.load.status === "ready";
   const receiptArNumber = receipt.load.status === "ready" ? receipt.load.receipt.arNumber : null;
+
+  /*
+    The signing form is mounted only while the receipt is open for signing.
+    Whenever it goes — the app backgrounded, the code refused, the receipt
+    re-checked — its name field and pad come back empty, so everything held
+    for them goes with it: the name, its validity, the signed flag and any
+    file stored for the old ink. What Confirm sends is always what the form
+    shows.
+  */
+  const signingShown = digitalReceipt && !noShowReported;
+  const [signingWasShown, setSigningWasShown] = useState(signingShown);
+  if (signingWasShown !== signingShown) {
+    setSigningWasShown(signingShown);
+    if (!signingShown) {
+      setNameProblem(signerNameProblem(""));
+      setSigned(false);
+      setInked(false);
+      setSignatureUpload(UPLOAD_IDLE);
+      setSignatureFileId(null);
+    }
+  }
+  const resetSignatureAttempt = signatureAttempt.reset;
+  useEffect(() => {
+    if (signingShown) return;
+    signerNameRef.current = "";
+    signatureUploadRef.current = UPLOAD_IDLE;
+    resetSignatureAttempt();
+  }, [signingShown, resetSignatureAttempt]);
 
   function reportSignatureUpload(phase: EvidenceUpload) {
     signatureUploadRef.current = phase;
@@ -394,7 +435,7 @@ export default function DeliveryProofScreen() {
             ? "Photograph the package where you left it at the office. If the camera will not open, capture a signature instead."
             : "Photograph the package at the door. If the camera will not open, capture a signature instead.",
         ) ?? (digitalReceipt
-          ? receiptSignatureBlockReason({ signerName, signed, upload: signatureUpload })
+          ? receiptSignatureBlockReason({ nameProblem, signed, upload: signatureUpload })
           : null) ?? reminderBlock;
 
   async function confirmDelivery() {
@@ -404,13 +445,15 @@ export default function DeliveryProofScreen() {
     // Drop unfinished optional work first, so a late upload cannot land on a
     // job that has already closed without it.
     if (withoutPackagePhoto) packagePhoto.clear();
+    // The name as validated now, before anything is awaited.
+    const signerName = signerNameRef.current.trim();
     try {
       const signature =
         digitalReceipt && receiptArNumber
           ? {
               arNumber: receiptArNumber,
               fileId: await storeReceiptSignature(order.id),
-              signerName: signerName.trim(),
+              signerName,
             }
           : null;
       const body = {
@@ -681,9 +724,9 @@ export default function DeliveryProofScreen() {
                   receiver={who}
                   signing={
                     <ReceiptSignature
+                      key={id ?? ""}
                       padRef={padRef}
-                      signerName={signerName}
-                      onSignerName={setSignerName}
+                      onSignerName={changeSignerName}
                       inked={inked}
                       onSignedChange={setSigned}
                       onInkChange={signatureChanged}

@@ -16,7 +16,7 @@ import { StepRail } from "@/components/StepRail";
 import { TripMap } from "@/components/TripMap";
 import { TripPanel } from "@/components/TripPanel";
 import { useAttention } from "@/hooks/useAttention";
-import { FRESHNESS_TICK_MS, fixNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
+import { FRESHNESS_TICK_MS, locationNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
 import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
@@ -405,8 +405,16 @@ export default function MapHomeScreen() {
     enabled: focused && approval.canWork && audience != null,
     watcher: audience ?? "client",
   });
-  // A stale or switched-off fix on a job is a location problem too.
-  const attention = useAttention(locationHealth.issues.length + (fixNeedsAttention(tripFreshness) ? 1 : 0));
+  // Only a position that really is poor raises the chip (`locationNeedsAttention`).
+  const attention = useAttention(
+    locationNeedsAttention({
+      freshness: tripFreshness,
+      accuracyMetres: tripLocation.accuracy,
+      issues: locationHealth.issues.map((issue) => issue.key),
+    })
+      ? 1
+      : 0,
+  );
 
   const todayMinor = useMemo(
     () => (orders ? summariseEarnings(orders, userId).todayMinor : null),

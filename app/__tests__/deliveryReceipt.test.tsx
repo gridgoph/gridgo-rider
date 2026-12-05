@@ -127,6 +127,8 @@ jest.mock("@/lib/proofPhoto", () => ({
   }),
 }));
 
+// eslint-disable-next-line import/first
+import { resetUpdateRequiredForTests } from "@/store/updateRequired";
 // The screen is imported after its native pieces are mocked above.
 // eslint-disable-next-line import/first
 import DeliveryProofScreen from "@/app/trip/delivery";
@@ -139,6 +141,7 @@ const api = jest.requireMock("@/lib/api") as {
   recordArrival: jest.Mock;
   getAcknowledgementReceipt: jest.Mock;
   prepareAcknowledgementReceipt: jest.Mock;
+  getHandover: jest.Mock;
 };
 
 const refused = (status: number, error: string) => new actual.ApiError(status, { error });
@@ -151,6 +154,13 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/** Let fake time pass, and everything it wakes settle. */
+async function later(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
 }
 
 let appStateListeners: ((state: AppStateStatus) => void)[] = [];
@@ -261,6 +271,7 @@ describe("the acknowledgement receipt at the door", () => {
     api.recordArrival.mockResolvedValue(atDoor);
     api.getAcknowledgementReceipt.mockResolvedValue(receipt);
     api.prepareAcknowledgementReceipt.mockResolvedValue(receipt);
+    api.getHandover.mockResolvedValue(null);
     mockUploadEvidence.mockImplementation(() => ({
       result: Promise.resolve({ acknowledgement_signature: "fil_sig" }),
       cancel: () => undefined,
@@ -430,6 +441,7 @@ describe("the acknowledgement receipt at the door", () => {
         api.prepareAcknowledgementReceipt.mockRejectedValue(refused(409, code));
         await render(<DeliveryProofScreen />);
 
+        await waitFor(() => expect(api.prepareAcknowledgementReceipt).toHaveBeenCalled());
         await screen.findByText("GRIDGO could not issue the receipt");
         expect(screen.getByText(/Do not write the amounts yourself/)).toBeTruthy();
         expect(amounts()).toEqual([]);
@@ -625,20 +637,49 @@ describe("the acknowledgement receipt at the door", () => {
       expect(api.recordDelivery).not.toHaveBeenCalled();
     });
 
-    it("holds the delivery when the receipt fails to load, until a retry brings it", async () => {
-      api.getOrder.mockResolvedValue(atDoor);
-      api.getAcknowledgementReceipt.mockRejectedValueOnce(refused(500, "internal"));
-      await render(<DeliveryProofScreen />);
-      await screen.findByText("The receipt did not load");
+    describe("when the receipt fails to load (gridgo-rider#249)", () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+      afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      });
 
-      expect(held()).toBe(true);
-      await fireEvent.press(confirm());
-      expect(api.recordDelivery).not.toHaveBeenCalled();
+      it("holds the delivery and brings the receipt back by itself, never opening on Try again", async () => {
+        api.getOrder.mockResolvedValue(atDoor);
+        api.getAcknowledgementReceipt.mockRejectedValueOnce(refused(500, "internal"));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
 
-      await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-      await screen.findByText("AR-0000000001");
-      await sign();
-      expect(held()).toBe(false);
+        expect(screen.getByLabelText("Loading the receipt")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        expect(held()).toBe(true);
+        await fireEvent.press(confirm());
+        expect(api.recordDelivery).not.toHaveBeenCalled();
+
+        await later(1_000);
+        await screen.findByText("AR-0000000001");
+        await sign();
+        expect(held()).toBe(false);
+      });
+
+      it("names a lasting failure with Try again, and keeps trying meanwhile", async () => {
+        api.getOrder.mockResolvedValue(atDoor);
+        api.getAcknowledgementReceipt.mockRejectedValue(refused(500, "internal"));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
+        await later(1_000);
+        await later(2_000);
+
+        await screen.findByText("The receipt did not load");
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(3);
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+        api.getAcknowledgementReceipt.mockResolvedValue(receipt);
+        await later(4_000);
+        await screen.findByText("AR-0000000001");
+      });
     });
 
     it("delivers on an API without the receipt route", async () => {
@@ -700,21 +741,70 @@ describe("the acknowledgement receipt at the door", () => {
       expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(2);
     });
 
-    it("stays hidden when the job cannot be read again, and offers to try", async () => {
+    it("opens again on return when a live refresh overtakes its own check of the job", async () => {
       await render(<DeliveryProofScreen />);
       await screen.findByText("AR-0000000001");
       await appGoes("background");
 
-      api.getOrder.mockRejectedValueOnce(new TypeError("Network request failed"));
+      // Coming back re-reads every screen; that read starts after the check's own.
+      const check = deferred<Order>();
+      api.getOrder.mockReturnValueOnce(check.promise);
       await appGoes("active");
+      await act(async () => {
+        void mockLiveRefresh?.();
+      });
+      await act(async () => check.resolve(atDoor));
 
-      await screen.findByText("The receipt is hidden");
-      expect(screen.queryByText("AR-0000000001")).toBeNull();
-      expect(amounts()).toEqual([]);
-      expect(held()).toBe(true);
-
-      await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
       await screen.findByText("AR-0000000001");
+      expect(screen.queryByText("The receipt is hidden")).toBeNull();
+    });
+
+    describe("when the job cannot be read again on return (gridgo-rider#249)", () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+      afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      });
+
+      it("stays hidden, checks again by itself, and opens without Try again", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValueOnce(new TypeError("Network request failed"));
+        await appGoes("active");
+
+        expect(screen.getByLabelText("Checking this job before the receipt opens again")).toBeTruthy();
+        expect(screen.queryByText("The receipt is hidden")).toBeNull();
+        expect(screen.queryByText("AR-0000000001")).toBeNull();
+        expect(amounts()).toEqual([]);
+        expect(held()).toBe(true);
+
+        await later(1_000);
+        await screen.findByText("AR-0000000001");
+      });
+
+      it("names a lasting failure with Try again, which checks at once", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValue(new TypeError("Network request failed"));
+        await appGoes("active");
+        await later(1_000);
+        await later(2_000);
+
+        await screen.findByText("The receipt is hidden");
+        expect(screen.queryByText("AR-0000000001")).toBeNull();
+        expect(amounts()).toEqual([]);
+        expect(held()).toBe(true);
+
+        api.getOrder.mockResolvedValue(atDoor);
+        await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+        await screen.findByText("AR-0000000001");
+      });
     });
 
     it("does not come back when the job moved on while the app was away", async () => {
@@ -806,5 +896,188 @@ describe("the acknowledgement receipt at the door", () => {
     await fireEvent.press(dropOff);
     await waitFor(() => expect(api.recordDelivery).toHaveBeenCalledTimes(1));
     expect(api.recordArrival).not.toHaveBeenCalled();
+  });
+  describe("review of #251", () => {
+    beforeEach(() => {
+      api.getOrder.mockResolvedValue(atDoor);
+    });
+
+    const nameField = () => screen.getByLabelText("Name of the person receiving the package");
+
+    it("clears the signing form and its held state together when the receipt closes and reopens", async () => {
+      await render(<DeliveryProofScreen />);
+      await screen.findByText("AR-0000000001");
+      await sign("Old Name");
+      expect(held()).toBe(false);
+
+      await appGoes("background");
+      await appGoes("active");
+      await screen.findByText("AR-0000000001");
+
+      // What the rider sees and what Confirm would send agree: nothing yet.
+      expect(nameField().props.value).toBe("");
+      expect(held()).toBe(true);
+
+      await sign("New Name");
+      expect(held()).toBe(false);
+      await fireEvent.press(confirm());
+      await waitFor(() => expect(api.recordDelivery).toHaveBeenCalledTimes(1));
+      expect(api.recordDelivery.mock.calls[0][1].acknowledgementSignature.signerName).toBe("New Name");
+      // The new ink was rendered and stored again, not the earlier file reused.
+      expect(mockUploadEvidence).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks for the name and signature again after a refused code is corrected", async () => {
+      api.getHandover.mockResolvedValue({ otpRequired: true });
+      api.recordDelivery.mockRejectedValueOnce(new actual.ApiError(409, { error: "handover_otp_mismatch" }));
+      await render(<DeliveryProofScreen />);
+      const code = await screen.findByLabelText("Client's six-digit handover code");
+      await fireEvent.changeText(code, "012345");
+      await fireEvent.press(screen.getByRole("button", { name: /^continue$/i }));
+      await screen.findByText("AR-0000000001");
+      await sign("Old Name");
+      await fireEvent.press(confirm());
+      await screen.findByText("That code does not match");
+
+      await fireEvent.changeText(screen.getByLabelText("Client's six-digit handover code"), "001234");
+      await fireEvent.press(screen.getByRole("button", { name: /^continue$/i }));
+      await screen.findByText("AR-0000000001");
+      expect(nameField().props.value).toBe("");
+      expect(held()).toBe(true);
+
+      await sign("New Name");
+      await fireEvent.press(confirm());
+      await waitFor(() => expect(api.recordDelivery).toHaveBeenCalledTimes(2));
+      expect(api.recordDelivery.mock.calls[1][1]).toMatchObject({
+        otp: "001234",
+        acknowledgementSignature: { signerName: "New Name" },
+      });
+    });
+
+    it("opens the receipt as soon as a newer read of the job lands, while the check's own read is pending", async () => {
+      await render(<DeliveryProofScreen />);
+      await screen.findByText("AR-0000000001");
+      await appGoes("background");
+
+      const check = deferred<Order>();
+      api.getOrder.mockReturnValueOnce(check.promise);
+      await appGoes("active");
+      await act(async () => {
+        void mockLiveRefresh?.();
+      });
+
+      await screen.findByText("AR-0000000001");
+      // The late answer to the overtaken read changes nothing.
+      await act(async () => check.resolve({ ...atDoor, state: "cancelled" } as Order));
+      expect(screen.getByText("AR-0000000001")).toBeTruthy();
+    });
+
+    it("reads no receipt while the step is blocked for an update", async () => {
+      api.getOrder.mockResolvedValue({ ...atDoor, handoverFlow: "a_flow_from_the_future" });
+      try {
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getOrder).toHaveBeenCalled());
+        await act(async () => undefined);
+        expect(api.getAcknowledgementReceipt).not.toHaveBeenCalled();
+        expect(api.prepareAcknowledgementReceipt).not.toHaveBeenCalled();
+      } finally {
+        resetUpdateRequiredForTests();
+      }
+    });
+
+    describe("automatic retries", () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+      afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      });
+
+      it("stop after a bounded number of attempts and leave Try again", async () => {
+        api.getAcknowledgementReceipt.mockRejectedValue(refused(500, "internal"));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
+        for (const ms of [1_000, 2_000, 4_000, 8_000, 16_000]) await later(ms);
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(6);
+
+        await later(120_000);
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(6);
+        expect(screen.getByText("The receipt did not load")).toBeTruthy();
+
+        api.getAcknowledgementReceipt.mockResolvedValue(receipt);
+        await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+        await screen.findByText("AR-0000000001");
+      });
+
+      it("never retry an answer that cannot change by asking again", async () => {
+        api.getAcknowledgementReceipt.mockRejectedValue(refused(404, "acknowledgement_receipt_not_found"));
+        api.prepareAcknowledgementReceipt.mockRejectedValue(refused(409, "acknowledgement_customer_unavailable"));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.prepareAcknowledgementReceipt).toHaveBeenCalled());
+        await screen.findByText("GRIDGO could not issue the receipt");
+
+        await later(60_000);
+        expect(api.prepareAcknowledgementReceipt).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      });
+
+      it("never retry a receipt read the server refused for an outdated app", async () => {
+        api.getAcknowledgementReceipt.mockRejectedValue(new actual.ApiError(426, { error: "app_update_required" }));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
+
+        await later(60_000);
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1);
+      });
+
+      it("never retry the job check when the server refused it for an outdated app", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValue(new actual.ApiError(426, { error: "app_update_required" }));
+        const before = api.getOrder.mock.calls.length;
+        await appGoes("active");
+        await waitFor(() => expect(api.getOrder.mock.calls.length).toBe(before + 1));
+
+        await later(60_000);
+        expect(api.getOrder.mock.calls.length).toBe(before + 1);
+        expect(screen.queryByText("AR-0000000001")).toBeNull();
+      });
+
+      it("cancel a queued retry when the screen goes", async () => {
+        api.getAcknowledgementReceipt.mockRejectedValue(refused(500, "internal"));
+        const view = await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
+
+        await act(async () => view.unmount());
+        await later(60_000);
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1);
+      });
+
+      it("let Try again on the job check replace the queued one, not race it", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValue(new TypeError("Network request failed"));
+        await appGoes("active");
+        await later(1_000);
+        await later(2_000);
+        await screen.findByText("The receipt is hidden");
+        const before = api.getOrder.mock.calls.length;
+
+        // A slow manual check, started just before the next automatic one was due.
+        const slow = deferred<Order>();
+        api.getOrder.mockReturnValueOnce(slow.promise);
+        await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+        await later(10_000);
+        expect(api.getOrder.mock.calls.length).toBe(before + 1);
+
+        await act(async () => slow.resolve(atDoor));
+        await screen.findByText("AR-0000000001");
+      });
+    });
   });
 });

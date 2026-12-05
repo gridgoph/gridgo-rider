@@ -1,5 +1,5 @@
 import { Eraser, Undo2 } from "lucide-react-native";
-import type { Ref } from "react";
+import { useCallback, useState, type Ref } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
 
@@ -11,7 +11,10 @@ import { uploadStatusLine, type EvidenceUpload } from "@/lib/proofEvidence";
 
 type Props = {
   padRef: Ref<SignaturePadHandle>;
-  signerName: string;
+  /**
+   * Every change to the name as typed. The field keeps the text itself, so a
+   * letter re-renders the field and nothing around it (gridgo-rider#249).
+   */
   onSignerName: (name: string) => void;
   inked: boolean;
   onSignedChange: (signed: boolean) => void;
@@ -33,7 +36,6 @@ type Props = {
  */
 export function ReceiptSignature({
   padRef,
-  signerName,
   onSignerName,
   inked,
   onSignedChange,
@@ -48,19 +50,16 @@ export function ReceiptSignature({
   const { width } = useWindowDimensions();
   const padHeight = Math.min(260, Math.max(200, Math.round((width - 80) * 0.55)));
   const status = uploadStatusLine(upload, "signature");
+  const onStrokesChange = useCallback(
+    (strokes: readonly unknown[]) => onInkChange(strokes.length > 0),
+    [onInkChange],
+  );
 
   return (
     <View className="gap-3" testID="receipt-signature">
       <View className="gap-2">
         <Text className="text-caption text-text-secondary">Name of the person receiving</Text>
-        <TextField
-          value={signerName}
-          onChange={onSignerName}
-          placeholder="Who is receiving the package"
-          accessibilityLabel="Name of the person receiving the package"
-          kind="name"
-          editable={!disabled}
-        />
+        <SignerNameField onSignerName={onSignerName} editable={!disabled} />
       </View>
 
       <SignaturePad
@@ -68,7 +67,7 @@ export function ReceiptSignature({
         height={padHeight}
         baseline
         onSignedChange={onSignedChange}
-        onStrokesChange={(strokes) => onInkChange(strokes.length > 0)}
+        onStrokesChange={onStrokesChange}
         onDrawingChange={onDrawingChange}
         hint="Hand the phone over and ask them to sign on the line."
         accessibilityHint="The person receiving the package draws their signature with a finger"
@@ -95,6 +94,38 @@ export function ReceiptSignature({
       </View>
       {status?.tone === "error" && status.detail ? <Text className="text-body text-error" accessibilityRole="alert">{status.detail}</Text> : null}
     </View>
+  );
+}
+
+/**
+ * The receiver's name, held here rather than by the delivery screen.
+ *
+ * Held on the screen, every letter re-rendered the whole handover — the
+ * issued receipt row by row, the signature canvas, the door photo — and on a
+ * Redmi 9 typing a name was enough for Android to report the app as not
+ * responding. The screen hears each change but only re-renders when the name
+ * crosses from too short to long enough (`signerNameProblem`).
+ */
+function SignerNameField({
+  onSignerName,
+  editable,
+}: {
+  onSignerName: (name: string) => void;
+  editable: boolean;
+}) {
+  const [name, setName] = useState("");
+  return (
+    <TextField
+      value={name}
+      onChange={(next) => {
+        setName(next);
+        onSignerName(next);
+      }}
+      placeholder="Who is receiving the package"
+      accessibilityLabel="Name of the person receiving the package"
+      kind="name"
+      editable={editable}
+    />
   );
 }
 
