@@ -167,6 +167,19 @@ export function tripProvedIdle(s: ActiveTripStateSnapshot, riderId: string | nul
     s.reconciledGeneration === s.reconciliationGeneration;
 }
 
+/**
+ * Whether the latest trip read for this rider succeeded and found no job,
+ * with nothing pending or failed since: the condition for accepting an offer, which would
+ * otherwise replace a trip the app has not learned of yet (review of
+ * gridgo-rider#250). Looser than `tripProvedIdle`: an app-state change alone
+ * does not undo a completed read here, so a rider is not refused at random.
+ */
+export function tripKnownIdle(s: ActiveTripStateSnapshot, riderId: string | null): boolean {
+  if (!riderId || s.order) return false;
+  // A failed latest read is not an answer, whatever an earlier one said.
+  return s.loaded && !s.loading && !s.reconciling && !s.acceptingOffer && !s.error && s.reconciledRiderId === riderId;
+}
+
 /** Signed-out installs defer updates until sign-in and fresh trip reconciliation. */
 export function canInterruptTrip(riderId: string | null): boolean {
   return tripProvedIdle(useActiveTrip.getState(), riderId);

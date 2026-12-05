@@ -1,15 +1,19 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, renderHook } from "@testing-library/react-native";
-import { Alert, AppState, Platform, type AppStateStatus } from "react-native";
+import { AppState, Platform, type AppStateStatus } from "react-native";
 
-import { usePlayUpdateCheck } from "@/hooks/usePlayUpdateCheck";
+import { resetPlayUpdateForTests, usePlayUpdateCheck } from "@/hooks/usePlayUpdateCheck";
 import type { Order } from "@/lib/api";
 import * as api from "@/lib/api";
 import { loadPlayUpdate } from "@/lib/playUpdate";
 import { useActiveTrip } from "@/store/activeTrip";
+import { resetLiveOfferForTests, setShownOffer } from "@/store/liveOffer";
 import { useSession } from "@/store/session";
+import { presentPlayRestart } from "@/store/playRestart";
+import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 
 const mockRequireNative = jest.fn();
+jest.mock("@/store/playRestart", () => ({ ...jest.requireActual("@/store/playRestart"), presentPlayRestart: jest.fn() }));
 
 jest.mock("@/lib/playUpdate", () => {
   const actual = jest.requireActual<typeof import("@/lib/playUpdate")>("@/lib/playUpdate");
@@ -40,6 +44,9 @@ const trip = { id: "o1", riderId: rider.id, state: "out_for_delivery" } as Order
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  resetLiveOfferForTests();
+  resetRiderOnlineForTests();
+  resetPlayUpdateForTests();
   await AsyncStorage.clear();
   now = 1_800_000_000_000;
   jest.spyOn(Date, "now").mockImplementation(() => now);
@@ -62,7 +69,6 @@ beforeEach(async () => {
     foreground = listener;
     return { remove: removeAppState };
   });
-  jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -85,7 +91,7 @@ it("checks on launch and starts only the flexible flow", async () => {
   await renderHook(() => usePlayUpdateCheck(true));
   expect(native.checkForUpdate).toHaveBeenCalledTimes(1);
   expect(native.startFlexibleUpdate).toHaveBeenCalledTimes(1);
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   expect(native.completeUpdate).not.toHaveBeenCalled();
 });
 
@@ -114,8 +120,8 @@ it("throttles foreground checks and cold launches for four hours", async () => {
 it("offers one restart only after download; Later never installs", async () => {
   await renderHook(() => usePlayUpdateCheck(true));
   await act(async () => { downloaded(); downloaded(); });
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
-  const buttons = jest.mocked(Alert.alert).mock.calls[0][2]!;
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
+  const buttons = jest.mocked(presentPlayRestart).mock.calls[0][2]!;
   expect(buttons.map((button) => button.text)).toEqual(["Later", "Restart now"]);
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => buttons[0].onPress?.());
@@ -127,7 +133,7 @@ it("offers one restart only after download; Later never installs", async () => {
 it("recovers an already downloaded update without starting another download", async () => {
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   expect(native.startFlexibleUpdate).not.toHaveBeenCalled();
 });
 
@@ -136,12 +142,12 @@ it("holds a background download prompt until the app is active", async () => {
   AppState.currentState = "background";
   await act(async () => foreground("background"));
   await act(async () => downloaded());
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   AppState.currentState = "active";
   await act(async () => foreground("active"));
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   expect(native.checkForUpdate).toHaveBeenCalledTimes(1);
 });
 
@@ -152,13 +158,13 @@ it.each([
   native.checkForUpdate.mockResolvedValue(info);
   await renderHook(() => usePlayUpdateCheck(true));
   expect(native.startFlexibleUpdate).not.toHaveBeenCalled();
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
 });
 
 it.each(["checkForUpdate", "startFlexibleUpdate"] as const)("silently handles %s failure, including not-from-Play", async (method) => {
   native[method].mockRejectedValue(new Error("ERROR_APP_NOT_OWNED"));
   await renderHook(() => usePlayUpdateCheck(true));
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   await act(async () => foreground("active"));
   expect(native.checkForUpdate).toHaveBeenCalledTimes(1);
 });
@@ -166,18 +172,19 @@ it.each(["checkForUpdate", "startFlexibleUpdate"] as const)("silently handles %s
 it("silently handles missing native support", async () => {
   mockRequireNative.mockReturnValue(null);
   await renderHook(() => usePlayUpdateCheck(true));
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
 });
 
-it("silently handles restart failure and releases both listeners on unmount", async () => {
+it("silently handles restart failure and releases its app-state listener on unmount", async () => {
   native.completeUpdate.mockRejectedValue(new Error("install failed"));
   const hook = await renderHook(() => usePlayUpdateCheck(true));
   await act(async () => downloaded());
-  await act(async () => jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress?.());
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress?.());
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   await hook.unmount();
-  expect(removeNative).toHaveBeenCalledTimes(1);
   expect(removeAppState).toHaveBeenCalledTimes(1);
+  // Play's "downloaded" listener belongs to the update, not to one mount of the hook.
+  expect(removeNative).not.toHaveBeenCalled();
 });
 
 
@@ -199,7 +206,7 @@ it("does not open an update flow after unmount", async () => {
   await hook.unmount();
   await act(async () => answer({ available: true, flexibleAllowed: true, downloaded: false }));
   expect(native.startFlexibleUpdate).not.toHaveBeenCalled();
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
 });
 
 it.each(["rider_assigned", "picked_up", "out_for_delivery"])("defers Play consent during %s", async (state) => {
@@ -242,27 +249,27 @@ it("keeps a download pending during the trip and prompts once when the job ends"
   await act(async () => useActiveTrip.getState().setOrder(trip));
   await act(async () => downloaded());
   await act(async () => foreground("active"));
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().setOrder({ ...trip, state: "awaiting_collection" }));
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   expect(native.checkForUpdate).toHaveBeenCalledTimes(1);
   await act(async () => downloaded());
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
 });
 
 it("rechecks the job before Restart now and offers again after handover", async () => {
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
   await act(async () => useActiveTrip.getState().setOrder(trip));
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().setOrder(null));
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(2);
-  await act(async () => jest.mocked(Alert.alert).mock.calls[1][2]![1].onPress?.());
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[1][2]![1].onPress?.());
   expect(native.completeUpdate).toHaveBeenCalledTimes(1);
 });
 
@@ -273,21 +280,48 @@ it.each([false, true])("does not interrupt a trip accepted while Play answers (d
   await act(async () => useActiveTrip.getState().setOrder(trip));
   await act(async () => answer({ available: true, flexibleAllowed: true, downloaded: isDownloaded }));
   expect(native.startFlexibleUpdate).not.toHaveBeenCalled();
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   if (isDownloaded) {
     await act(async () => useActiveTrip.getState().setOrder(null));
     await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   }
 });
 
-it("never restarts from a stale prompt after unmount", async () => {
-  const hook = await renderHook(() => usePlayUpdateCheck(true));
+it("keeps a restart notice live while an offer alert pauses the check, and restarts once the offer has left (review of gridgo-rider#250)", async () => {
+  // The root layout passes `ready = false` while an offer alert is opening.
+  const hook = await renderHook(({ ready }: { ready: boolean }) => usePlayUpdateCheck(ready), {
+    initialProps: { ready: true },
+  });
   await act(async () => downloaded());
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
-  await hook.unmount();
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
+
+  // The rider taps an offer alert: the check pauses and the offer is on screen.
+  await hook.rerender({ ready: false });
+  await act(async () => setShownOffer("ord_offer"));
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
+
+  // The offer has gone and the check is back: the question is put again, and it works.
+  await act(async () => setShownOffer(null));
+  await hook.rerender({ ready: true });
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[1][2]![1].onPress?.());
+  expect(native.completeUpdate).toHaveBeenCalledTimes(1);
+  // With no second Play read: the four-hour throttle was never in the way.
+  expect(native.checkForUpdate).toHaveBeenCalledTimes(1);
+});
+
+it("restarts from a notice put up before a pause, once nothing holds the screen", async () => {
+  const hook = await renderHook(({ ready }: { ready: boolean }) => usePlayUpdateCheck(ready), {
+    initialProps: { ready: true },
+  });
+  await act(async () => downloaded());
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
+  await hook.rerender({ ready: false });
+  await act(async () => restart());
+  expect(native.completeUpdate).toHaveBeenCalledTimes(1);
 });
 
 it("waits for the current foreground trip reconciliation before restarting", async () => {
@@ -305,7 +339,7 @@ it("waits for the current foreground trip reconciliation before restarting", asy
   });
   AppState.currentState = "active";
   await act(async () => foreground("active"));
-  const restart = jest.mocked(Alert.alert).mock.calls[0]?.[2]?.[1].onPress;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0]?.[2]?.[1].onPress;
   await act(async () => restart?.());
   const prematureInstalls = native.completeUpdate.mock.calls.length;
   await act(async () => { resolveOrders([trip]); await reconcile; });
@@ -324,11 +358,11 @@ it("requires a new foreground read even when a background read returns no trip",
   await act(async () => { oldRead = useActiveTrip.getState().refresh(rider.id, "refresh"); });
   AppState.currentState = "active";
   await act(async () => foreground("active"));
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   await act(async () => { resolveOrders([]); await oldRead; });
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
 });
 
 it("holds a downloaded update after a failed foreground read until a successful retry", async () => {
@@ -340,16 +374,16 @@ it("holds a downloaded update after a failed foreground read until a successful 
   await act(async () => foreground("active"));
   jest.mocked(api.listOrders).mockRejectedValueOnce(new Error("offline"));
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
 });
 
 it("rechecks current foreground permission when an old Restart now button is tapped", async () => {
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
   AppState.currentState = "background";
   await act(async () => foreground("background"));
   AppState.currentState = "active";
@@ -357,27 +391,27 @@ it("rechecks current foreground permission when an old Restart now button is tap
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(2);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
 });
 
 it("blocks restart through acceptance and discards idle reads begun before it settled", async () => {
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
   let finishAcceptance!: () => void;
   await act(async () => { finishAcceptance = useActiveTrip.getState().beginOfferAcceptance(); });
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
   await act(async () => downloaded());
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   await act(async () => finishAcceptance());
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(2);
-  await act(async () => jest.mocked(Alert.alert).mock.calls[1][2]![1].onPress?.());
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[1][2]![1].onPress?.());
   expect(native.completeUpdate).toHaveBeenCalledTimes(1);
 });
 
@@ -391,6 +425,34 @@ it("defers Play consent while an offer acceptance is pending", async () => {
   expect(native.startFlexibleUpdate).toHaveBeenCalledTimes(1);
 });
 
+it("never asks to restart over a job offer, and asks once it has left (gridgo-rider#248)", async () => {
+  await renderHook(() => usePlayUpdateCheck(true));
+  setShownOffer("ord_offer");
+  await act(async () => downloaded());
+  expect(presentPlayRestart).not.toHaveBeenCalled();
+  await act(async () => setShownOffer(null));
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
+});
+
+it("does not restart from an old prompt once a job offer is up", async () => {
+  await renderHook(() => usePlayUpdateCheck(true));
+  await act(async () => downloaded());
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
+  setShownOffer("ord_offer");
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[0]?.[2]?.[1].onPress?.());
+  expect(native.completeUpdate).not.toHaveBeenCalled();
+});
+
+it("never hands over to Play's consent screen while the rider is online waiting for work", async () => {
+  setRiderOnline(rider.id, true);
+  await renderHook(() => usePlayUpdateCheck(true));
+  expect(native.checkForUpdate).not.toHaveBeenCalled();
+  expect(native.startFlexibleUpdate).not.toHaveBeenCalled();
+  // Offline: nothing can be offered under it now.
+  await act(async () => setRiderOnline(rider.id, false));
+  expect(native.startFlexibleUpdate).toHaveBeenCalledTimes(1);
+});
+
 it("does not reuse an idle read from the previous rider session", async () => {
   await renderHook(() => usePlayUpdateCheck(true));
   let resolveOrders!: (orders: Order[]) => void;
@@ -400,9 +462,9 @@ it("does not reuse an idle read from the previous rider session", async () => {
   await act(async () => useSession.setState({ user: { ...rider, id: "r2" } }));
   await act(async () => downloaded());
   await act(async () => { resolveOrders([]); await oldRead; });
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(presentPlayRestart).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh("r2", "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(1);
 });
 
 it("keeps acceptance locked across sign-out and sign-in until its HTTP request settles", async () => {
@@ -420,8 +482,8 @@ it("keeps acceptance locked across sign-out and sign-in until its HTTP request s
   await act(async () => useSession.setState({ user: rider, hydrated: true, loading: false, sessionWait: null }));
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
   await act(async () => downloaded());
-  const promptCount = jest.mocked(Alert.alert).mock.calls.length;
-  await act(async () => jest.mocked(Alert.alert).mock.calls[0]?.[2]?.[1].onPress?.());
+  const promptCount = jest.mocked(presentPlayRestart).mock.calls.length;
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls[0]?.[2]?.[1].onPress?.());
   const prematureInstalls = native.completeUpdate.mock.calls.length;
   await act(async () => { answerAccept(trip); await acceptance; });
   expect({ promptCount, prematureInstalls }).toEqual({ promptCount: 0, prematureInstalls: 0 });
@@ -430,7 +492,7 @@ it("keeps acceptance locked across sign-out and sign-in until its HTTP request s
 it.each(["older", "newer"] as const)("holds acceptance locks across cache resets when the %s operation settles first", async (first) => {
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
   let finishOld!: () => void;
   let finishNew!: () => void;
   await act(async () => {
@@ -454,7 +516,7 @@ it.each(["older", "newer"] as const)("holds acceptance locks across cache resets
   const installsBeforeFreshRead = native.completeUpdate.mock.calls.length;
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
   await act(async () => finishFirst());
-  await act(async () => jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.[1].onPress?.());
+  await act(async () => jest.mocked(presentPlayRestart).mock.calls.at(-1)?.[2]?.[1].onPress?.());
   expect(lockedForRemaining).toBe(true);
   expect(lockedAfterDuplicate).toBe(true);
   expect(lockedAfterBoth).toBe(false);
@@ -490,7 +552,7 @@ it.each(["clearSession", "logout"] as const)("requires trip reconciliation if an
     await act(async () => downloaded());
     AppState.currentState = "active";
     await act(async () => foreground("active"));
-    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(presentPlayRestart).not.toHaveBeenCalled();
     await act(async () => {
       answerFetch({ ok: true, status: 200, text: async () => JSON.stringify({ order: trip }) } as Response);
       await acceptance;
@@ -500,8 +562,8 @@ it.each(["clearSession", "logout"] as const)("requires trip reconciliation if an
     expect(useSession.getState().user).toBeNull();
     expect(useActiveTrip.getState().order).toBeNull();
     expect(useActiveTrip.getState().reconciledGeneration).toBeNull();
-    const promptCount = jest.mocked(Alert.alert).mock.calls.length;
-    await act(async () => jest.mocked(Alert.alert).mock.calls[0]?.[2]?.[1].onPress?.());
+    const promptCount = jest.mocked(presentPlayRestart).mock.calls.length;
+    await act(async () => jest.mocked(presentPlayRestart).mock.calls[0]?.[2]?.[1].onPress?.());
     expect({ promptCount, prematureInstalls: native.completeUpdate.mock.calls.length })
       .toEqual({ promptCount: 0, prematureInstalls: 0 });
   } finally {
@@ -517,7 +579,7 @@ it.each([
 ])("requires a new read after same-rider session uncertainty: %j", async (uncertain) => {
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
   await act(async () => useSession.setState(uncertain));
   // A read begun before the auth transition settled must also remain unusable.
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
@@ -525,7 +587,7 @@ it.each([
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(2);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
 });
 
 it("requires a new trip read after the same rider's auth owner changes", async () => {
@@ -533,10 +595,10 @@ it("requires a new trip read after the same rider's auth owner changes", async (
   await useActiveTrip.getState().refresh(rider.id, "refresh");
   native.checkForUpdate.mockResolvedValue({ available: true, flexibleAllowed: false, downloaded: true });
   await renderHook(() => usePlayUpdateCheck(true));
-  const restart = jest.mocked(Alert.alert).mock.calls[0][2]![1].onPress!;
+  const restart = jest.mocked(presentPlayRestart).mock.calls[0][2]![1].onPress!;
   await act(async () => useSession.setState({ authSource: "clerk" }));
   await act(async () => restart());
   expect(native.completeUpdate).not.toHaveBeenCalled();
   await act(async () => useActiveTrip.getState().refresh(rider.id, "refresh"));
-  expect(Alert.alert).toHaveBeenCalledTimes(2);
+  expect(presentPlayRestart).toHaveBeenCalledTimes(2);
 });

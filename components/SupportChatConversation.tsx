@@ -3,7 +3,6 @@ import { HeaderHeightContext } from "expo-router/react-navigation";
 import { useRouter } from "expo-router";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import {
-  Alert,
   Pressable,
   ScrollView,
   Text,
@@ -29,6 +28,7 @@ import { WhyWeAsk } from "@/components/legal/WhyWeAsk";
 import { addChatPhotos, pickChatImages, uploadChatImage } from "@/lib/chatImages";
 import { openSupportChatStream } from "@/lib/supportChatStream";
 import { useSupportChatStore } from "@/store/supportChat";
+import { askConfirm } from "@/store/sheets";
 
 /**
  * The composer sits at the bottom of this screen and has to ride the
@@ -227,24 +227,21 @@ export function SupportChatConversation({ threadId }: { threadId?: string }) {
     };
   }, [activeId, searchQuery, threadId]);
 
-  const removeChat = useCallback(() => {
+  // The app's own confirmation sheet, not a native alert: it steps aside for a
+  // job offer, answered the safe way (review of gridgo-rider#250).
+  const removeChat = useCallback(async () => {
     if (!activeId) return;
-    Alert.alert(
-      "Are you sure you want to delete this chat?",
-      "This conversation and its photos are removed for everyone in it.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => {
-            void api.deleteSupportChatThread(activeId)
-              .then(() => router.back())
-              .catch((err) => setError(api.apiErrorMessage(err, "Could not delete this chat.")));
-          },
-        },
-      ],
-    );
+    const confirmed = await askConfirm({
+      question: "Are you sure you want to delete this chat?",
+      consequence: "This conversation and its photos are removed for everyone in it.",
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    void api.deleteSupportChatThread(activeId)
+      .then(() => router.back())
+      .catch((err) => setError(api.apiErrorMessage(err, "Could not delete this chat.")));
   }, [activeId, router]);
 
   return (
@@ -264,7 +261,7 @@ export function SupportChatConversation({ threadId }: { threadId?: string }) {
               onSearchValueChange={setQuery}
               searchResults={searchResults}
               photos={photos}
-              onDelete={removeChat}
+              onDelete={() => void removeChat()}
               onClose={() => setDetailsOpen(false)}
             />
           </View>

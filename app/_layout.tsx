@@ -32,6 +32,8 @@ import {
 import { BrandIntro } from "@/components/BrandIntro";
 import { OngoingCallBar } from "@/components/OngoingCallBar";
 import { SessionShell } from "@/components/SessionShell";
+import { PlayRestartNotice } from "@/components/PlayRestartNotice";
+import { ShellOffer } from "@/components/ShellOffer";
 import { UpdateBlockedContent, UpdateRequiredOverlay } from "@/components/UpdateRequired";
 import { colors, type ThemeName, typography } from "@/constants/theme";
 import { useAppFonts } from "@/hooks/useAppFonts";
@@ -60,6 +62,7 @@ import { rootStackOwner } from "@/lib/riderApproval";
 import { bounceToIsolatedDevWebHost, GRIDGO_DEV_WEB_HOST } from "@/lib/devWebHost";
 import { retireTesterProgram } from "@/lib/retireTesterProgram";
 import { traceStartup } from "@/lib/startupTrace";
+import { useLiveOffer } from "@/store/liveOffer";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import { bindApiUnauthorizedHandler, useSession } from "@/store/session";
 
@@ -175,6 +178,12 @@ function AppShell() {
     traceStartup("intro_skipped", { via: "tap" });
     setIntroPlaying(false);
   }
+  // Nor does it play over an offer the map is already drawing.
+  const offerShown = useLiveOffer((s) => s.shownId != null || s.shellShownId != null);
+  if (offerShown && introPlaying) {
+    traceStartup("intro_skipped", { via: "offer" });
+    setIntroPlaying(false);
+  }
   usePlayUpdateCheck(!introPlaying && launchReady && !openingOffer);
 
   return (
@@ -216,6 +225,13 @@ function AppShell() {
           <UpdateBlockedContent blocked={blocked}>
             <RootStack />
             <CallWatcher />
+            {/*
+              A job offer on whatever screen the rider is on, not only the
+              map; and the update and notifications sheets close for one
+              (gridgo-rider#248, components/ShellOffer.tsx).
+            */}
+            <PlayRestartNotice />
+            <ShellOffer />
           </UpdateBlockedContent>
           {/* Neither sheet is drawn over a job offer that is still opening. */}
           <AppUpdatePrompt ready={!introPlaying && !blocked && !openingOffer} />

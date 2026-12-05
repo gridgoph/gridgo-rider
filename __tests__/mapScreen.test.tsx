@@ -16,6 +16,8 @@ import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
 import { invalidate } from "@/lib/live";
+import { declineDispatchOffer } from "@/lib/offerActions";
+import { COVERED_OFFER_COPY, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
 
 let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
@@ -191,6 +193,8 @@ function renderMap(ui: ReactElement) {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  // Answered offers are remembered for the session; each test is a new one.
+  resetLiveOfferForTests();
   // The online choice persists; a test that went online must not leak into the next.
   await AsyncStorage.clear();
   jest.useFakeTimers({ now: new Date(SERVER_NOW) });
@@ -207,7 +211,8 @@ beforeEach(async () => {
   useRiderApply.setState({ awaitingApproval: {} });
   useTripArrivals.setState({ byOrder: {} });
   useSession.setState({ user: rider, loading: false, error: null, authSource: "clerk" } as never);
-  useActiveTrip.setState({ order: null, loaded: true, loading: false, error: null, refresh: mockRefreshTrip } as never);
+  // The trip read has answered for this rider and found no job (Accept needs that).
+  useActiveTrip.setState({ order: null, loaded: true, loading: false, reconciling: false, acceptingOffer: false, error: null, reconciledRiderId: rider.id, refresh: mockRefreshTrip } as never);
   api.listDispatchOffers.mockResolvedValue({ offers: [offered], serverTime: SERVER_NOW });
   api.listOrders.mockResolvedValue([]);
   api.getRiderApplication.mockResolvedValue(null);
@@ -303,6 +308,130 @@ describe("the map home", () => {
     mockParams = { offer: "ord_offer" };
     await renderMap(<MapScreen />);
     expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+  });
+
+  describe("an offer that arrived while a sheet covered the map (gridgo-rider#248)", () => {
+    beforeEach(() => resetLiveOfferForTests());
+
+    it("tells the sheets an offer is on screen, and lets them go when it leaves", async () => {
+      setRiderOnline(rider.id, true);
+      await renderMap(<MapScreen />);
+      await screen.findByTestId("offer-sheet");
+      expect(useLiveOffer.getState().shownId).toBe("ord_offer");
+
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      await act(async () => invalidate("dispatch"));
+      await waitFor(() => expect(screen.queryByTestId("offer-sheet")).toBeNull());
+      expect(useLiveOffer.getState().shownId).toBeNull();
+    });
+
+    it("shows the offer once the sheet has stepped aside, and settles the hand-over", async () => {
+      setRiderOnline(rider.id, true);
+      mockFocused = false;
+      const { rerender } = await renderMap(<MapScreen />);
+      // Found by the root watch while the map had no focus.
+      useLiveOffer.setState({
+        covered: { orderId: "ord_offer", expiresAt: "2026-11-18T03:00:20.000Z", readSentAt: Date.now(), holdMs: 20_000 },
+      });
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+      await waitFor(() => expect(useLiveOffer.getState().covered).toBeNull());
+      expect(screen.queryByText(COVERED_OFFER_COPY.timedOut)).toBeNull();
+    });
+
+    it("says plainly that an offer timed out under the sheet, rather than nothing", async () => {
+      setRiderOnline(rider.id, true);
+      mockFocused = false;
+      const { rerender } = await renderMap(<MapScreen />);
+      useLiveOffer.setState({
+        covered: {
+          orderId: "ord_offer",
+          expiresAt: "2026-11-18T02:59:50.000Z",
+          readSentAt: Date.now() - 40_000,
+          holdMs: 0,
+          lapsed: true,
+        },
+      });
+      // By the time the map is in front again, the server has moved it on.
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      expect(await screen.findByText(COVERED_OFFER_COPY.timedOut)).toBeTruthy();
+      expect(screen.queryByTestId("offer-sheet")).toBeNull();
+      expect(useLiveOffer.getState().covered).toBeNull();
+    });
+
+    it("hand-off: shows the offer from the read that found it, while a newer read is still pending", async () => {
+      setRiderOnline(rider.id, true);
+      mockFocused = false;
+      const { rerender } = await renderMap(<MapScreen />);
+      // The shell's read under the sheet found it…
+      api.listDispatchOffers.mockResolvedValueOnce({ offers: [offered], serverTime: SERVER_NOW });
+      let hit!: Awaited<ReturnType<typeof readDispatchOffers>>;
+      await act(async () => {
+        hit = await readDispatchOffers(rider.id);
+      });
+      useLiveOffer.setState({
+        covered: { orderId: "ord_offer", expiresAt: "2026-11-18T03:00:20.000Z", readSentAt: hit.sentAt, holdMs: 20_000 },
+      });
+      // …and a hint queued behind it started a newer read that has not answered.
+      api.listDispatchOffers.mockReturnValueOnce(new Promise(() => undefined));
+      void readDispatchOffers(rider.id);
+      const calls = api.listDispatchOffers.mock.calls.length;
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+      expect(api.listDispatchOffers.mock.calls.length).toBe(calls);
+      await waitFor(() => expect(useLiveOffer.getState().covered).toBeNull());
+    });
+
+    it("an offer declined on another screen never comes back on the map, from its own snapshot or a late read", async () => {
+      setRiderOnline(rider.id, true);
+      // The server is slow to drop it from the pool: every read still lists it.
+      api.listDispatchOffers.mockResolvedValue({ offers: [offered], serverTime: SERVER_NOW });
+      api.declineOffer.mockResolvedValue({ ok: true });
+      const { rerender } = await renderMap(<MapScreen />);
+      expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+
+      // The rider opens Jobs; the shell's read is on its way, slowly.
+      mockFocused = false;
+      await rerender(<MapScreen />);
+      let late!: (value: unknown) => void;
+      api.listDispatchOffers.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+      const before = readDispatchOffers(rider.id);
+      // The shell's Decline: the same action the map uses.
+      await act(async () => {
+        await declineDispatchOffer(offered);
+      });
+
+      // Back to the map; then the read from before the decline answers, still listing it.
+      mockFocused = true;
+      await rerender(<MapScreen />);
+      await act(async () => {
+        late({ offers: [offered], serverTime: SERVER_NOW });
+        await before;
+      });
+      await act(async () => invalidate("dispatch"));
+      expect(screen.queryByTestId("offer-sheet")).toBeNull();
+      expect(screen.queryByText("That offer is no longer available.")).toBeNull();
+      expect(api.declineOffer).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for a read at least as new as the one that found the offer", async () => {
+      setRiderOnline(rider.id, true);
+      api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      await renderMap(<MapScreen />);
+      await waitFor(() => expect(api.listDispatchOffers).toHaveBeenCalled());
+      // Found by a read the map has not seen yet.
+      await act(async () => {
+        useLiveOffer.setState({
+          covered: { orderId: "ord_offer", expiresAt: "2026-11-18T03:00:20.000Z", readSentAt: Date.now() + 5_000, holdMs: 20_000 },
+        });
+      });
+      expect(useLiveOffer.getState().covered).not.toBeNull();
+      expect(screen.queryByText(COVERED_OFFER_COPY.gone)).toBeNull();
+    });
   });
 
   describe("an offer opened from its alert", () => {
