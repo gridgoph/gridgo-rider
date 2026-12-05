@@ -19,14 +19,17 @@ export function signerNameProblem(name: string): string | null {
   return null;
 }
 
-/** Why the signed receipt is not ready to send yet, or null. */
+/**
+ * Why the signed receipt is not ready to send yet, or null. Takes the name's
+ * problem (`signerNameProblem`) rather than the name, so the screen only has
+ * to hold what changes the answer, not every letter typed.
+ */
 export function receiptSignatureBlockReason(input: {
-  signerName: string;
+  nameProblem: string | null;
   signed: boolean;
   upload: EvidenceUpload;
 }): string | null {
-  const name = signerNameProblem(input.signerName);
-  if (name) return name;
+  if (input.nameProblem) return input.nameProblem;
   if (!input.signed) return "Ask the person receiving the package to sign the receipt on your phone.";
   if (input.upload.phase === "sending" || input.upload.phase === "processing") return "Saving the signature…";
   if (input.upload.phase === "failed" && !input.upload.retryable) return "Clear the signature and ask the recipient to sign again.";

@@ -10,12 +10,12 @@ describe("the signed receipt", () => {
   });
 
   it("asks for the name, then the signature, then waits for the upload", () => {
-    expect(receiptSignatureBlockReason({ signerName: "", signed: true, upload: UPLOAD_IDLE })).toMatch(/Type the name/);
-    expect(receiptSignatureBlockReason({ signerName: "José", signed: false, upload: UPLOAD_IDLE })).toMatch(/sign the receipt/);
+    expect(receiptSignatureBlockReason({ nameProblem: signerNameProblem(""), signed: true, upload: UPLOAD_IDLE })).toMatch(/Type the name/);
+    expect(receiptSignatureBlockReason({ nameProblem: signerNameProblem("José"), signed: false, upload: UPLOAD_IDLE })).toMatch(/sign the receipt/);
     expect(
-      receiptSignatureBlockReason({ signerName: "José", signed: true, upload: { phase: "processing" } }),
+      receiptSignatureBlockReason({ nameProblem: signerNameProblem("José"), signed: true, upload: { phase: "processing" } }),
     ).toMatch(/Saving/);
-    expect(receiptSignatureBlockReason({ signerName: "José", signed: true, upload: UPLOAD_IDLE })).toBeNull();
+    expect(receiptSignatureBlockReason({ nameProblem: signerNameProblem("José"), signed: true, upload: UPLOAD_IDLE })).toBeNull();
   });
 
   it("drops the stored file only when the server refused that signature", () => {

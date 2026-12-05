@@ -1,6 +1,12 @@
 import { act, renderHook } from "@testing-library/react-native";
 
-import { FRESHNESS_TICK_MS, fixNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
+import {
+  FRESHNESS_TICK_MS,
+  fixNeedsAttention,
+  locationNeedsAttention,
+  useTripFixFreshness,
+} from "@/hooks/useTripFixFreshness";
+import { classifyLocation } from "@/lib/locationFreshness";
 import type { Order } from "@/lib/api";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 
@@ -41,4 +47,44 @@ it("treats location switched off as trouble, and a missing first fix as not yet"
   const waiting = await renderHook(() => useTripFixFreshness(toShop));
   expect(waiting.result.current?.level).toBe("waiting");
   expect(fixNeedsAttention(waiting.result.current)).toBe(false);
+});
+
+describe("the map's location chip (gridgo-rider#249)", () => {
+  const live = classifyLocation({ fixAtMs: NOW - 2_000, nowMs: NOW, permission: "granted", accuracyMetres: 17 });
+  const stale = classifyLocation({ fixAtMs: NOW - 60_000, nowMs: NOW, permission: "granted" });
+  const waiting = classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "granted" });
+  const chip = (
+    freshness: ReturnType<typeof classifyLocation> | null,
+    accuracyMetres: number | null,
+    issues: Parameters<typeof locationNeedsAttention>[0]["issues"] = [],
+  ) => locationNeedsAttention({ freshness, accuracyMetres, issues });
+
+  it("stays quiet over a fresh, accurate fix, even with a battery setting flagged", () => {
+    expect(chip(live, 17)).toBe(false);
+    expect(chip(live, 17, ["battery_optimized", "low_power"])).toBe(false);
+    // No accuracy reported is not evidence of a poor one.
+    expect(chip(live, null, ["battery_optimized"])).toBe(false);
+  });
+
+  it("draws the line at the arrival accuracy limit", () => {
+    expect(chip(live, 80)).toBe(false);
+    expect(chip(live, 81)).toBe(true);
+  });
+
+  it("warns when location is switched off, even while the last fix still looks recent", () => {
+    expect(chip(live, 17, ["location_off"])).toBe(true);
+    expect(chip(live, 17, ["permission_off"])).toBe(true);
+    expect(chip(waiting, null, ["location_off"])).toBe(true);
+  });
+
+  it("warns for a stale or switched-off fix", () => {
+    expect(chip(stale, 17)).toBe(true);
+    expect(chip(classifyLocation({ fixAtMs: null, nowMs: NOW, permission: "denied" }), null)).toBe(true);
+  });
+
+  it("does not warn while waiting for the first fix over a battery setting alone", () => {
+    expect(chip(waiting, null, ["battery_optimized"])).toBe(false);
+    expect(chip(waiting, null)).toBe(false);
+    expect(chip(null, null)).toBe(false);
+  });
 });

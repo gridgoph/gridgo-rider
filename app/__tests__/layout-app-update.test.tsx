@@ -90,6 +90,12 @@ jest.mock("expo-router", () => {
     Stack,
     router,
     useRouter: () => router,
+    // The sheet leaves by a targeted pop of its own route; here that is the same as back.
+    useNavigation: () => ({
+      getState: () => ({ key: "root-stack", routes: [{ key: "tabs" }, { key: "sheet-route" }] }),
+      dispatch: () => router.back(),
+    }),
+    useRoute: () => ({ key: "sheet-route" }),
     // Signed out, the launch redirect has landed on welcome.
     useSegments: () => ["(auth)", "welcome"],
     useRootNavigationState: () => ({ key: "root" }),

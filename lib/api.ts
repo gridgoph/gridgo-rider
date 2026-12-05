@@ -2511,6 +2511,20 @@ export function apiErrorCode(error: unknown): string | null {
     : null;
 }
 
+/** Statuses whose answer does not change by asking again: signed out, forbidden, gone, build too old. */
+const TERMINAL_STATUSES: readonly number[] = [401, 403, 404, 410, 426];
+
+/**
+ * A refusal that asking again cannot change, so nothing may retry it by
+ * itself: an expired session, a job that is not this rider's or is gone, or
+ * `426 app_update_required`, which the API keeps answering until a new build.
+ * A dead connection or a failing server is not terminal.
+ */
+export function isTerminalRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  return TERMINAL_STATUSES.includes(error.status) || apiErrorCode(error) === "app_update_required";
+}
+
 /** Map API errors to rider-facing recovery copy. Never shows a raw code. */
 export function apiErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {

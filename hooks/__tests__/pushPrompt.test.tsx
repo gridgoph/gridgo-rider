@@ -212,6 +212,10 @@ describe("pushPromptHold", () => {
     expect(pushPromptHold({ ...clear, segments: ["app-update"] })).not.toBeNull();
   });
 
+  it("never opens over a job offer (gridgo-rider#248)", () => {
+    expect(pushPromptHold({ ...clear, offerUp: true })).toBe("a job offer is on screen");
+  });
+
   it("holds for the app in the background and for another sheet", () => {
     expect(pushPromptHold({ ...clear, appState: "background" })).not.toBeNull();
     expect(pushPromptHold({ ...clear, confirmOpen: true })).not.toBeNull();

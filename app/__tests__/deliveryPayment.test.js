@@ -16,11 +16,12 @@ jest.mock("react-native", () => ({
 }));
 jest.mock("@/hooks/useTripSignatureUpload", () => ({ useTripSignatureUpload: () => ({ reset: jest.fn(), stop: jest.fn() }) }));
 jest.mock("@/hooks/useLiveRefresh", () => ({ useLiveRefresh: jest.fn() }));
-jest.mock("@/lib/live", () => ({ liveGeneration: () => 1 }));
+jest.mock("@/lib/live", () => ({ liveGeneration: () => 1, subscribeLiveOwner: () => () => undefined }));
 jest.mock("@/lib/api", () => ({
   getOrder: jest.fn(), health: jest.fn(), storageStatus: () => "available",
   recordDelivery: jest.fn(), getHandover: jest.fn(() => Promise.resolve(null)), ApiError: class ApiError extends Error {},
   apiErrorMessage: (_error, fallback) => fallback,
+  isTerminalRefusal: () => false,
 }));
 jest.mock("@/store/activeTrip", () => ({ useActiveTrip: () => jest.fn() }));
 jest.mock("@/hooks/useProofEvidence", () => ({ useProofEvidence: jest.fn(() => ({

@@ -2,6 +2,7 @@ import * as Location from "expo-location";
 import { useEffect, useState } from "react";
 
 import type { LatLng } from "@/lib/geo";
+import { offerNeedsTheScreen, useLiveOffer } from "@/store/liveOffer";
 
 type Args = {
   /** When false, permission is not requested and watching stops. */
@@ -49,6 +50,24 @@ export function useRiderLocation({ enabled = true }: Args = {}): RiderLocationSt
   );
   const [error, setError] = useState<string | null>(null);
 
+  /*
+    The OS location dialog is a native surface nothing in the app can draw
+    over, and it cannot step aside. So it is never raised while a job offer
+    is on screen or on its way, nor at launch before the first offer read has
+    answered (review of gridgo-rider#250). It is asked for once the offer has
+    been answered or has ended. A phone that has already granted location is
+    never affected.
+  */
+  const offerUp = useLiveOffer(offerNeedsTheScreen);
+  // Set only when the ask was actually held back, so a phone that already
+  // allows location never restarts its watch as offers come and go.
+  const [deferred, setDeferred] = useState(false);
+  const [askAgain, setAskAgain] = useState(0);
+  if (deferred && !offerUp) {
+    setDeferred(false);
+    setAskAgain((n) => n + 1);
+  }
+
   const [wasEnabled, setWasEnabled] = useState(enabled);
   if (wasEnabled !== enabled) {
     setWasEnabled(enabled);
@@ -71,6 +90,11 @@ export function useRiderLocation({ enabled = true }: Args = {}): RiderLocationSt
         const current = await Location.getForegroundPermissionsAsync();
         let status = current.status;
         if (status !== Location.PermissionStatus.GRANTED) {
+          // Read now, not when this effect began: an offer may have come up meanwhile.
+          if (offerNeedsTheScreen(useLiveOffer.getState())) {
+            if (!cancelled) setDeferred(true);
+            return;
+          }
           const asked = await Location.requestForegroundPermissionsAsync();
           status = asked.status;
         }
@@ -160,7 +184,8 @@ export function useRiderLocation({ enabled = true }: Args = {}): RiderLocationSt
       cancelled = true;
       sub?.remove();
     };
-  }, [enabled]);
+  // `askAgain` re-runs a held-back ask once the offer has been answered or has ended.
+  }, [enabled, askAgain]);
 
   return { coords, accuracy, heading, speed, fixAtMs, permission, error };
 }

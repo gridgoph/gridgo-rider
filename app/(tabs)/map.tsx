@@ -16,7 +16,7 @@ import { StepRail } from "@/components/StepRail";
 import { TripMap } from "@/components/TripMap";
 import { TripPanel } from "@/components/TripPanel";
 import { useAttention } from "@/hooks/useAttention";
-import { FRESHNESS_TICK_MS, fixNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
+import { FRESHNESS_TICK_MS, locationNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
 import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
@@ -30,7 +30,6 @@ import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
-import { closedFromRefusal, dispatchClosedSentence } from "@/lib/dispatchHours";
 import {
   currentOffer,
   offerFractionLeft,
@@ -39,18 +38,29 @@ import {
   serverClockOffsetMs,
 } from "@/lib/dispatchOffer";
 import type { MapView } from "@/lib/mapHtml";
-import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
+import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE, offerAnswerInFlight } from "@/lib/offerActions";
+import { readDispatchOffers } from "@/lib/offerRead";
 import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
 import { currentApproval, useApproval, useOwnApplication } from "@/hooks/useApproval";
-import { cashAcceptKey, cashStage, isCashOrder } from "@/lib/cash";
+import { cashStage } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
 import { locationAudience, pickupLabel, stopLatLng } from "@/lib/riderOrder";
 import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
 import { currentTripStep, tripRail, tripStepAction, TRIP_STEPS } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
+import {
+  clearCoveredOffer,
+  COVERED_OFFER_COPY,
+  OFFER_LEFT_COPY,
+  setMapFocused,
+  setShownOffer,
+  useLiveOffer,
+  withoutAnswered,
+  type CoveredOffer,
+} from "@/store/liveOffer";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
 import { askConfirm } from "@/store/sheets";
 import { useRiderApply } from "@/store/riderApply";
@@ -116,6 +126,8 @@ export default function MapHomeScreen() {
 
   const [focused, setFocused] = useState(true);
   const [offers, setOffers] = useState<api.Order[] | null>(null);
+  // When the offers on screen were asked for: a covered offer is judged only on a read at least as new.
+  const [offersSentAt, setOffersSentAt] = useState<number | null>(null);
   const [clockOffset, setClockOffset] = useState(0);
   const [offersError, setOffersError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -154,12 +166,15 @@ export default function MapHomeScreen() {
       return;
     }
     try {
-      const result = await readDispatchOffers(useSession.getState().user?.id ?? null, { join });
+      // A join names the offer a covered read found, so only an answer that still shows it live is reused.
+      const want = useLiveOffer.getState().covered?.orderId ?? null;
+      const result = await readDispatchOffers(useSession.getState().user?.id ?? null, { join, want });
       if (!read.adopt()) return;
       // Half the round trip is the best guess at when the server read its clock.
       setClockOffset(serverClockOffsetMs(result.serverTime, (result.sentAt + result.receivedAt) / 2));
       setNow(Date.now());
       setOffers(result.offers);
+      setOffersSentAt(result.sentAt);
       setOffersError(null);
       traceStartup("offer_adopt", { offers: result.offers.length });
     } catch (e) {
@@ -211,8 +226,13 @@ export default function MapHomeScreen() {
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
+      // At once, not a render later: exactly one surface may answer an offer.
+      setMapFocused(true);
       void reloadAll(true);
-      return () => setFocused(false);
+      return () => {
+        setFocused(false);
+        setMapFocused(false);
+      };
     }, [reloadAll]),
   );
 
@@ -224,7 +244,10 @@ export default function MapHomeScreen() {
   }, [focused, online, inTrip, approval.canWork, reloadOffers]);
 
   const serverNow = now + clockOffset;
-  const offer = !trip && approval.canWork ? currentOffer(offers ?? NO_ORDERS, userId, serverNow) : null;
+  // Answered anywhere — here or on another screen — never drawn again from an older snapshot.
+  const answered = useLiveOffer((s) => s.answered);
+  const offer =
+    !trip && approval.canWork ? currentOffer(withoutAnswered(offers ?? NO_ORDERS, answered), userId, serverNow) : null;
   const showOffer = Boolean(
     offer &&
       !inTrip &&
@@ -285,14 +308,59 @@ export default function MapHomeScreen() {
       setOfferError(null);
     }
     if (!previous || (offer && offer.id === previous.id) || acted.current.has(previous.id)) return;
+    // Answered on another screen: it left because of the rider, not the clock.
+    if (withoutAnswered([previous], useLiveOffer.getState().answered).length === 0) return;
     const expiresAt = Date.parse(previous.dispatchOffer?.expiresAt ?? "");
     setLastOutcome(
       Number.isFinite(expiresAt) && expiresAt <= Date.now() + clockOffset
-        ? "That offer timed out. GRIDGO has offered it to the next rider."
-        : "That offer is no longer available.",
+        ? OFFER_LEFT_COPY.timedOut
+        : OFFER_LEFT_COPY.gone,
     );
     void reloadOffers();
   }, [offer, showOffer, clockOffset, reloadOffers]);
+
+  // Sheets hold while an offer is drawn here, and the app shell draws none
+  // while the map is in front (`store/liveOffer.ts`).
+  const shownOfferId = focused && showOffer && offer ? offer.id : null;
+  useEffect(() => {
+    setShownOffer(shownOfferId);
+  }, [shownOfferId]);
+  useEffect(() => {
+    setMapFocused(focused);
+  }, [focused]);
+  useEffect(
+    () => () => {
+      setShownOffer(null);
+      setMapFocused(false);
+    },
+    [],
+  );
+
+  /*
+    An offer that arrived while a sheet covered this map (gridgo-rider#248).
+    Once a read at least as new as the one that found it is in hand, it is
+    either on screen now, or it ran out (or was taken back) under the sheet —
+    and the rider is told so rather than nothing.
+  */
+  const covered = useLiveOffer((s) => s.covered);
+  const coverSettles = Boolean(
+    covered &&
+      focused &&
+      (inTrip || !approval.canWork || (offersSentAt != null && offersSentAt >= covered.readSentAt)),
+  );
+  const [settledCover, setSettledCover] = useState<CoveredOffer | null>(null);
+  if (covered && coverSettles && settledCover !== covered) {
+    setSettledCover(covered);
+    if (!inTrip && approval.canWork && !(showOffer && offer?.id === covered.orderId)) {
+      const expiresAt = Date.parse(covered.expiresAt ?? "");
+      setLastOutcome(
+        Number.isFinite(expiresAt) && expiresAt <= serverNow ? COVERED_OFFER_COPY.timedOut : COVERED_OFFER_COPY.gone,
+      );
+    }
+  }
+  useEffect(() => {
+    if (settledCover) clearCoveredOffer(settledCover.orderId);
+  }, [settledCover]);
 
   // The rider: their own fix while idle, the trip's tracked fix on a job.
   const idleLocation = useRiderLocation({ enabled: focused && !inTrip });
@@ -337,8 +405,16 @@ export default function MapHomeScreen() {
     enabled: focused && approval.canWork && audience != null,
     watcher: audience ?? "client",
   });
-  // A stale or switched-off fix on a job is a location problem too.
-  const attention = useAttention(locationHealth.issues.length + (fixNeedsAttention(tripFreshness) ? 1 : 0));
+  // Only a position that really is poor raises the chip (`locationNeedsAttention`).
+  const attention = useAttention(
+    locationNeedsAttention({
+      freshness: tripFreshness,
+      accuracyMetres: tripLocation.accuracy,
+      issues: locationHealth.issues.map((issue) => issue.key),
+    })
+      ? 1
+      : 0,
+  );
 
   const todayMinor = useMemo(
     () => (orders ? summariseEarnings(orders, userId).todayMinor : null),
@@ -367,71 +443,43 @@ export default function MapHomeScreen() {
   }
 
   async function accept() {
-    if (!offer || offerBusy) return;
-    const finishAcceptance = useActiveTrip.getState().beginOfferAcceptance();
+    // Held synchronously across every card: a second press before this re-renders finds it taken.
+    // Only while the map is the surface in front: the shell answers everywhere else.
+    if (!offer || offerBusy || offerAnswerInFlight(offer) || !useLiveOffer.getState().mapFocused) return;
     setOfferBusy("accept");
     setOfferError(null);
-    try {
-      const offerId = offerIdOf(offer);
-      // A cash accept is only reachable after the have-the-cash tick (`OfferSheet`).
-      const accepted =
-        isCashOrder(offer) && offerId
-          ? await api.acceptOffer(offer.id, offerId, { shopCashConfirmed: true, idempotencyKey: cashAcceptKey(offerId) })
-          : await api.acceptOffer(offer.id, offerId);
-      acted.current.add(offer.id);
-      offerBarrier();
-      forgetOfferRead();
-      setOffers(NO_ORDERS);
-      setOrder(accepted);
-      // One of a Starter rider's five orders is now used.
-      if (userId && useSession.getState().user?.verificationStatus === "pending") {
-        void useRiderApply.getState().load(userId);
-      }
-      // Tell the shop the rider is on the way. A notice, never a gate.
-      if (accepted.fulfillmentMode === "delivery") {
-        void api
-          .recordShopMilestone(accepted.id, "heading_to_shop")
-          .then((next) => {
-            if (useActiveTrip.getState().order?.id === next.id) setOrder(next);
-          })
-          .catch(() => undefined);
-      }
-    } catch (e) {
-      const closed = closedFromRefusal(e);
-      if (closed) adoptHours(closed);
-      setOfferError(
-        closed
-          ? dispatchClosedSentence(closed.scheduledReviewAt)
-          : e instanceof TypeError
-            ? "Check this phone's connection, then try again."
-            : api.apiErrorMessage(e, "That offer could not be accepted. Try again."),
-      );
+    const answered = offer;
+    const result = await acceptDispatchOffer(answered, {
+      onAccepted: () => {
+        acted.current.add(answered.id);
+        offerBarrier();
+        setOffers(NO_ORDERS);
+      },
+    });
+    if (!result.ok && !("inFlight" in result)) {
+      if (result.closed) adoptHours(result.closed);
+      setOfferError(result.message);
       void reloadOffers();
-    } finally {
-      finishAcceptance();
-      setOfferBusy(null);
     }
+    setOfferBusy(null);
   }
 
   async function decline() {
-    const offerId = offer ? offerIdOf(offer) : null;
-    if (!offer || !offerId || offerBusy) return;
+    if (!offer || !offerIdOf(offer) || offerBusy || offerAnswerInFlight(offer) || !useLiveOffer.getState().mapFocused) return;
     setOfferBusy("decline");
     setOfferError(null);
-    try {
-      await api.declineOffer(offer.id, offerId);
-      acted.current.add(offer.id);
+    const answered = offer;
+    const result = await declineDispatchOffer(answered);
+    if (result.ok) {
+      acted.current.add(answered.id);
       offerBarrier();
-      forgetOfferRead();
-      setOffers((current) => current?.filter((order) => order.id !== offer.id) ?? current);
-      setLastOutcome("Declined. GRIDGO is offering it to the next rider.");
-      void reloadOffers();
-    } catch (e) {
-      setOfferError(api.apiErrorMessage(e, "That offer could not be declined. Try again."));
-      void reloadOffers();
-    } finally {
-      setOfferBusy(null);
+      setOffers((current) => current?.filter((order) => order.id !== answered.id) ?? current);
+      setLastOutcome(DECLINED_LINE);
+    } else if (!("inFlight" in result)) {
+      setOfferError(result.message);
     }
+    void reloadOffers();
+    setOfferBusy(null);
   }
 
   const tripCash = useOrderCash(inTrip ? trip : null);
