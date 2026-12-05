@@ -2411,43 +2411,28 @@ export async function deleteNotification(id: string): Promise<{ id: string; dele
   return request(`/notifications/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** Approved shop on the public catalog, with the pin a rider drives to. */
-export type CatalogShopPoint = {
-  lat: number;
-  lng: number;
-  label: string;
-};
-
-export type CatalogShopSummary = {
+/** Public pickup point from the rider's map projection. */
+export type RiderPickupShop = {
   supplierId: string;
   shopName: string;
-  shop: CatalogShopPoint | null;
-  categories: string[];
-  itemCount: number;
+  shop: { lat: number; lng: number; label: string } | null;
 };
 
-const CATALOG_SHOP_PAGE_CAP = 25;
-
-/**
- * Every approved shop with a live listing.
- *
- * `GET /catalog/shops` pages; the Map tab needs the whole set so it follows
- * `nextCursor` rather than stopping at the first page.
- */
-export async function listCatalogShops(): Promise<CatalogShopSummary[]> {
-  const shops: CatalogShopSummary[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < CATALOG_SHOP_PAGE_CAP; page += 1) {
-    const query: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    const pageBody = await request<{
-      shops?: CatalogShopSummary[];
-      nextCursor?: string | null;
-    }>(`/catalog/shops${query}`);
-    shops.push(...(pageBody.shops ?? []));
-    if (!pageBody.nextCursor) break;
-    cursor = pageBody.nextCursor;
+export async function listRiderPickupShops(): Promise<RiderPickupShop[]> {
+  const shops: RiderPickupShop[] = [];
+  const cursors = new Set<string>();
+  let query = "?view=rider-map";
+  for (;;) {
+    const page = await request<{ shops: RiderPickupShop[]; nextCursor?: string | null }>(
+      `/catalog/shops${query}`,
+    );
+    shops.push(...page.shops);
+    // An older API ignores the view and pages through its rider-visible catalog.
+    if (!page.nextCursor) return shops;
+    if (cursors.has(page.nextCursor)) throw new Error("Shop directory returned a repeated cursor.");
+    cursors.add(page.nextCursor);
+    query = `?view=rider-map&cursor=${encodeURIComponent(page.nextCursor)}`;
   }
-  return shops;
 }
 
 export type Health = {
