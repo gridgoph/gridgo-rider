@@ -262,6 +262,20 @@ describe("the map home", () => {
     await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalled());
   });
 
+  it("coalesces focus and live reads and retains the last complete map on failure", async () => {
+    const shop = { supplierId: "approved", shopName: "Approved shop", shop: { lat: 7.08, lng: 125.61, label: "Shop" } };
+    let complete!: (shops: typeof shop[]) => void;
+    api.listRiderPickupShops.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
+      .mockRejectedValueOnce(new Error("Second page timed out"));
+    await renderMap(<MapScreen />);
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalledTimes(1));
+    await act(async () => { invalidate("*"); invalidate("catalog"); invalidate("services"); jest.advanceTimersByTime(100); });
+    expect(api.listRiderPickupShops).toHaveBeenCalledTimes(1);
+    await act(async () => complete([shop]));
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("map-pins").props.children).toBe("gridgo-office,approved");
+  });
+
   it("fetches the current pins when Map regains focus after a missed change", async () => {
     const { rerender } = await renderMap(<MapScreen />);
     await waitFor(() => expect(screen.getByTestId("map-pins").props.children).toContain("user_lovis_printshop"));
@@ -282,7 +296,7 @@ describe("the map home", () => {
     expect(screen.getByText(/2\.4 km/)).toBeTruthy();
     expect(screen.getByText("Tarpaulin 3×6 ft")).toBeTruthy();
     // The shop the offer leaves from carries a badge on the map.
-    expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1");
+    await waitFor(() => expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1"));
   });
 
   it("opens an offer tapped from a push even while offline", async () => {

@@ -77,7 +77,7 @@ export default function AlertsScreen() {
     [nextRead, load],
   );
 
-  useLiveRefresh(["notifications", "orders"], reload);
+  useLiveRefresh(["notifications", "orders"], () => reload());
 
   useFocusEffect(
     useCallback(() => {

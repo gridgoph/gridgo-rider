@@ -2418,20 +2418,36 @@ export type RiderPickupShop = {
   shop: { lat: number; lng: number; label: string } | null;
 };
 
-export async function listRiderPickupShops(): Promise<RiderPickupShop[]> {
-  const shops: RiderPickupShop[] = [];
-  const cursors = new Set<string>();
-  let query = "?view=rider-map";
-  for (;;) {
-    const page = await request<{ shops: RiderPickupShop[]; nextCursor?: string | null }>(
-      `/catalog/shops${query}`,
-    );
-    shops.push(...page.shops);
-    // An older API ignores the view and pages through its rider-visible catalog.
-    if (!page.nextCursor) return shops;
-    if (cursors.has(page.nextCursor)) throw new Error("Shop directory returned a repeated cursor.");
-    cursors.add(page.nextCursor);
-    query = `?view=rider-map&cursor=${encodeURIComponent(page.nextCursor)}`;
+/** One budget covers token minting, the network, and every page of this snapshot. */
+export const PICKUP_DIRECTORY_TIMEOUT_MS = 45_000;
+
+export async function listRiderPickupShops(signal?: AbortSignal): Promise<RiderPickupShop[]> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
+  const deadline = setTimeout(abort, PICKUP_DIRECTORY_TIMEOUT_MS);
+  try {
+    const shops: RiderPickupShop[] = [];
+    const cursors = new Set<string>();
+    let query = "?view=rider-map";
+    for (;;) {
+      const page = await request<{ view?: string; shops: RiderPickupShop[]; nextCursor: string | null }>(
+        `/catalog/shops${query}`, { signal: controller.signal },
+      );
+      // An older API ignores the view. Its generic catalog can include unapproved suppliers.
+      if (page.view !== "rider-map" || !Array.isArray(page.shops)) throw new Error("Pickup directory unavailable.");
+      shops.push(...page.shops);
+      if (page.nextCursor === null) return shops;
+      if (!page.nextCursor || typeof page.nextCursor !== "string" || cursors.has(page.nextCursor)) {
+        throw new Error("Invalid pickup directory cursor.");
+      }
+      cursors.add(page.nextCursor);
+      query = `?view=rider-map&cursor=${encodeURIComponent(page.nextCursor)}`;
+    }
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener("abort", abort);
   }
 }
 

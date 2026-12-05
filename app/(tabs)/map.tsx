@@ -180,11 +180,11 @@ export default function MapHomeScreen() {
   }, [nextOrdersRead]);
 
   const nextShopsRead = useReadVersion();
-  const reloadShops = useCallback(async () => {
+  const reloadShops = useCallback(async (signal: AbortSignal) => {
     const current = nextShopsRead();
     try {
-      const catalog = await api.listRiderPickupShops();
-      if (current()) setShops(withGridgoOffice(directoryShopsFromCatalog(catalog)));
+      const catalog = await api.listRiderPickupShops(signal);
+      if (!signal.aborted && current()) setShops(withGridgoOffice(directoryShopsFromCatalog(catalog)));
     } catch {
       // The office pin still draws; the shops come back on the next refresh.
     }
@@ -206,15 +206,14 @@ export default function MapHomeScreen() {
   }, [reloadOffers, refreshTrip, userId, standing, approval.canWork, refreshHours, reloadEarnings]);
 
   useLiveRefresh(["dispatch", "orders", "identity", "approvals", "settings"], () => reloadAll());
-  useLiveRefresh(["catalog", "availability", "services", "approvals", "identity", "settings"], reloadShops);
+  useLiveRefresh(["catalog", "availability", "services", "approvals", "identity", "settings"], reloadShops, { refreshOnFocus: true });
 
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
       void reloadAll(true);
-      void reloadShops();
       return () => setFocused(false);
-    }, [reloadAll, reloadShops]),
+    }, [reloadAll]),
   );
 
   // A quiet fallback under the live invalidations while waiting for work.
