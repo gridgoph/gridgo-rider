@@ -127,6 +127,8 @@ jest.mock("@/lib/proofPhoto", () => ({
   }),
 }));
 
+// eslint-disable-next-line import/first
+import { resetUpdateRequiredForTests } from "@/store/updateRequired";
 // The screen is imported after its native pieces are mocked above.
 // eslint-disable-next-line import/first
 import DeliveryProofScreen from "@/app/trip/delivery";
@@ -970,6 +972,19 @@ describe("the acknowledgement receipt at the door", () => {
       expect(screen.getByText("AR-0000000001")).toBeTruthy();
     });
 
+    it("reads no receipt while the step is blocked for an update", async () => {
+      api.getOrder.mockResolvedValue({ ...atDoor, handoverFlow: "a_flow_from_the_future" });
+      try {
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getOrder).toHaveBeenCalled());
+        await act(async () => undefined);
+        expect(api.getAcknowledgementReceipt).not.toHaveBeenCalled();
+        expect(api.prepareAcknowledgementReceipt).not.toHaveBeenCalled();
+      } finally {
+        resetUpdateRequiredForTests();
+      }
+    });
+
     describe("automatic retries", () => {
       beforeEach(() => {
         jest.useFakeTimers();
@@ -1005,6 +1020,30 @@ describe("the acknowledgement receipt at the door", () => {
         await later(60_000);
         expect(api.prepareAcknowledgementReceipt).toHaveBeenCalledTimes(1);
         expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      });
+
+      it("never retry a receipt read the server refused for an outdated app", async () => {
+        api.getAcknowledgementReceipt.mockRejectedValue(new actual.ApiError(426, { error: "app_update_required" }));
+        await render(<DeliveryProofScreen />);
+        await waitFor(() => expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1));
+
+        await later(60_000);
+        expect(api.getAcknowledgementReceipt).toHaveBeenCalledTimes(1);
+      });
+
+      it("never retry the job check when the server refused it for an outdated app", async () => {
+        await render(<DeliveryProofScreen />);
+        await screen.findByText("AR-0000000001");
+        await appGoes("background");
+
+        api.getOrder.mockRejectedValue(new actual.ApiError(426, { error: "app_update_required" }));
+        const before = api.getOrder.mock.calls.length;
+        await appGoes("active");
+        await waitFor(() => expect(api.getOrder.mock.calls.length).toBe(before + 1));
+
+        await later(60_000);
+        expect(api.getOrder.mock.calls.length).toBe(before + 1);
+        expect(screen.queryByText("AR-0000000001")).toBeNull();
       });
 
       it("cancel a queued retry when the screen goes", async () => {

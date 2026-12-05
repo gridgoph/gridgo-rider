@@ -262,7 +262,8 @@ export default function DeliveryProofScreen() {
   const orderCash = useOrderCash(cashJob ? order : null);
   const noShow = useCashNoShowRecord(cashJob ? id : null, order, orderCash.detail);
   const noShowReported = Boolean(cashJob && noShow?.reportedAtMs);
-  const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported ? order : null, {
+  // Nothing is read for the receipt while the step shows the update instead.
+  const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported && !needsUpdate ? order : null, {
     onOrder: adoptOrder,
     verify: verifyOrder,
     onClosed: reopenOrder,

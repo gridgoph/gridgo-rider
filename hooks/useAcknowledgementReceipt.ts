@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import { useReadVersion } from "@/hooks/useReadVersion";
+import type { TripOrderRead } from "@/hooks/useTripOrder";
 import * as api from "@/lib/api";
 import {
+  RECEIPT_AUTO_RETRIES,
   RECEIPT_QUIET_FAILURES,
   receiptProblem,
   receiptRetryDelayMs,
@@ -19,8 +21,11 @@ export type { ReceiptLoad } from "@/lib/acknowledgementReceipt";
 type Options = {
   /** The job as the server returned it after the rider recorded arrival. */
   onOrder: (order: api.Order) => void;
-  /** Read the job again; true only when a fresh copy was adopted. */
-  verify: () => Promise<boolean>;
+  /**
+   * Read the job again: `adopted` once a fresh copy is held; `refused` when
+   * asking again cannot change the answer, which is never retried by itself.
+   */
+  verify: () => Promise<TripOrderRead>;
   /** The server closed the receipt: re-read the job to learn where it went. */
   onClosed: () => void;
   /**
@@ -215,14 +220,16 @@ export function useAcknowledgementReceipt(
     let live = true;
     void latest.current
       .verify()
-      .catch(() => false)
-      .then((ok) => {
+      .catch((): TripOrderRead => "failed")
+      .then((read) => {
         if (!live) return;
-        if (ok) {
+        if (read === "adopted") {
           setVerified(true);
           setVerifyFailures(0);
         } else {
-          setVerifyFailures((n) => n + 1);
+          // A terminal refusal spends every automatic retry at once: the card
+          // names it and waits for the rider.
+          setVerifyFailures((n) => (read === "refused" ? Math.max(n + 1, RECEIPT_AUTO_RETRIES + 1) : n + 1));
           setFailedRun(verifyRun);
         }
       });

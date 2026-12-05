@@ -15,7 +15,7 @@
  * or the job's history — and is dropped the moment that window closes.
  */
 import type { DeliveryMilestone, Order } from "@/lib/api";
-import { ApiError, apiErrorCode, formatPhp } from "@/lib/api";
+import { ApiError, apiErrorCode, formatPhp, isTerminalRefusal } from "@/lib/api";
 import { endsAtOffice } from "@/lib/riderOrder";
 import { riderRefusal } from "@/lib/riderRefusals";
 
@@ -244,17 +244,22 @@ export function receiptProblem(error: unknown): ReceiptProblem {
     case "acknowledgement_amount_mismatch":
     case "acknowledgement_customer_unavailable":
       return { kind: "retry", title: "GRIDGO could not issue the receipt", body: riderRefusal(code)!.message };
-    default:
+    default: {
+      // A dropped connection or a failing server may clear; a terminal
+      // refusal (`isTerminalRefusal`, `426 app_update_required` above all)
+      // or any other definite answer will not, so it waits for the rider.
+      const clears = !isTerminalRefusal(error) && (status === null || status >= 500);
       return {
         kind: "retry",
-        transient: true,
-        autoRetry: true,
+        transient: clears,
+        autoRetry: clears,
         title: "The receipt did not load",
         body:
           status !== null && status >= 500
             ? "GRIDGO could not prepare the receipt. Try again — if it keeps failing, tell Operations the server is failing."
             : "Check this phone's connection and try again. Do not write the receipt from memory.",
       };
+    }
   }
 }
 
