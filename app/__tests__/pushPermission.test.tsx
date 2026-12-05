@@ -5,7 +5,7 @@ import { Linking, Platform } from "react-native";
 import PushPermissionSheet from "@/app/push-permission";
 import * as api from "@/lib/api";
 import { PUSH_CHANNEL_ID } from "@/lib/push";
-import { usePush } from "@/store/push";
+import { cancelDeviceRegistrations, usePush } from "@/store/push";
 import { resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
 import { openPushPrompt, resetPushPromptForTests, usePushPromptStore } from "@/store/pushPrompt";
 import { useSession } from "@/store/session";
@@ -57,8 +57,19 @@ beforeEach(() => {
   openPushPrompt(Date.UTC(2026, 8, 25));
 });
 
-afterEach(() => {
+afterEach(async () => {
   api.setToken(null);
+  /*
+    A registration still waiting on its token holds a 20-second deadline
+    timer. Left running, it fires after this file has finished and its
+    environment is gone, throwing into whichever test the worker runs next
+    (seen as `Cannot read properties of undefined (reading 'OS')` at
+    store/push.ts in applyAboutYou and sessionPersistence).
+  */
+  await act(async () => {
+    cancelDeviceRegistrations();
+    await Promise.resolve();
+  });
 });
 
 it("says what will arrive before anything is asked", async () => {

@@ -211,7 +211,8 @@ beforeEach(async () => {
   useRiderApply.setState({ awaitingApproval: {} });
   useTripArrivals.setState({ byOrder: {} });
   useSession.setState({ user: rider, loading: false, error: null, authSource: "clerk" } as never);
-  useActiveTrip.setState({ order: null, loaded: true, loading: false, error: null, refresh: mockRefreshTrip } as never);
+  // The trip read has answered for this rider and found no job (Accept needs that).
+  useActiveTrip.setState({ order: null, loaded: true, loading: false, reconciling: false, acceptingOffer: false, error: null, reconciledRiderId: rider.id, refresh: mockRefreshTrip } as never);
   api.listDispatchOffers.mockResolvedValue({ offers: [offered], serverTime: SERVER_NOW });
   api.listOrders.mockResolvedValue([]);
   api.getRiderApplication.mockResolvedValue(null);

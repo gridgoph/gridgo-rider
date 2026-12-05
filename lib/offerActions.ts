@@ -3,7 +3,7 @@ import { cashAcceptKey, isCashOrder } from "@/lib/cash";
 import { closedFromRefusal, dispatchClosedSentence } from "@/lib/dispatchHours";
 import { offerIdOf } from "@/lib/dispatchOffer";
 import { forgetOfferRead } from "@/lib/offerRead";
-import { useActiveTrip } from "@/store/activeTrip";
+import { tripKnownIdle, useActiveTrip } from "@/store/activeTrip";
 import { noteOfferAnswered, offerKey } from "@/store/liveOffer";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
@@ -37,6 +37,9 @@ export function resetOfferAnswersForTests(): void {
   answering.clear();
 }
 
+/** Said when Accept is refused because the app does not yet know the rider holds no job. */
+export const TRIP_UNCONFIRMED_LINE = "Checking for a delivery in progress. Try Accept again in a moment.";
+
 export type OfferActionResult =
   | { ok: true }
   | { ok: false; message: string; closed: api.OperatingStatus | null }
@@ -53,6 +56,18 @@ export async function acceptDispatchOffer(
 ): Promise<OfferActionResult> {
   const key = answerKey(offer);
   if (answering.has(key)) return { ok: false, inFlight: true };
+  /*
+    The server accepts a second reservation whatever the rider holds, and
+    adopting it here replaces the trip. So Accept needs a trip read for this
+    rider that has answered and found no job; until then it asks again.
+  */
+  const riderId = useSession.getState().user?.id ?? null;
+  if (!tripKnownIdle(useActiveTrip.getState(), riderId)) {
+    if (!useActiveTrip.getState().order && !useActiveTrip.getState().reconciling) {
+      void useActiveTrip.getState().refresh(riderId, "refresh");
+    }
+    return { ok: false, closed: null, message: TRIP_UNCONFIRMED_LINE };
+  }
   answering.add(key);
   const finishAcceptance = useActiveTrip.getState().beginOfferAcceptance();
   try {

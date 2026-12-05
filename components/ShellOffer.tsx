@@ -1,7 +1,7 @@
 import { router, useSegments } from "expo-router";
-import { BellRing, ChevronRight } from "lucide-react-native";
+import { BellRing } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InlineNotice } from "@/components/InlineNotice";
@@ -10,7 +10,7 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 import { useShellOfferFeed, useYieldingSheetOpen } from "@/hooks/useShellOfferFeed";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
-import { countdownLabel, countdownSpoken, offerFractionLeft, offerSecondsLeft } from "@/lib/dispatchOffer";
+import { countdownLabel, offerFractionLeft, offerSecondsLeft } from "@/lib/dispatchOffer";
 import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE, offerAnswerInFlight } from "@/lib/offerActions";
 import {
   clearCoveredOffer,
@@ -22,14 +22,14 @@ import {
 import { useActiveTrip } from "@/store/activeTrip";
 
 /**
- * Screens where a full offer card would interrupt something unsafe to break
- * off: the delivery proof step and the supplier's signature. There the offer
- * is a compact banner the rider opens when their hands are free.
+ * Every trip screen — pickup, the proof steps, the signature, Trip details —
+ * is a job in progress, whatever the trip store has loaded so far: a pushed
+ * proof screen reads its own order and can be in front before the root trip
+ * read answers (review of gridgo-rider#250). There an offer is always the
+ * decline-only banner, so accepting can never replace the job on screen.
  */
-const COMPACT_ROUTES = new Set(["trip/delivery", "trip/handoff"]);
-
-export function isCompactOfferRoute(segments: readonly string[]): boolean {
-  return COMPACT_ROUTES.has(segments.join("/"));
+export function isTripRoute(segments: readonly string[]): boolean {
+  return segments[0] === "trip";
 }
 
 export const OFFER_LEFT_LINES = OFFER_LEFT_COPY;
@@ -49,11 +49,9 @@ function goToMap(segments: readonly string[]) {
  * The map draws its own card; everywhere else — Jobs, Wallet, Account, any
  * pushed screen — this draws the same `OfferSheet` over the screen, with the
  * same Accept and Decline (`lib/offerActions.ts`). It never draws while the
- * map is in front (`useShellOfferFeed`), so there is no second card. On the
- * delivery proof and the signature screens it is a compact banner instead,
- * one tap from the full card.
+ * map is in front (`useShellOfferFeed`), so there is no second card.
  *
- * On a job the offer is always the compact banner, with Decline only: the
+ * On a job — or on any trip screen — the offer is a banner with Decline only: the
  * app holds one job at a time, so accepting could only replace the trip in
  * progress, and the banner never takes the rider off the screen they are on
  * or the code or signature they are entering (review of gridgo-rider#250).
@@ -61,9 +59,10 @@ function goToMap(segments: readonly string[]) {
  * An offer that leaves without an answer is said, once, rather than vanishing.
  */
 export function ShellOffer() {
-  const feed = useShellOfferFeed();
-  const { offer, watching, inTrip, serverNowMs, sentAt, drop, reload } = feed;
   const segments = useSegments();
+  const onTripRoute = isTripRoute(segments);
+  const feed = useShellOfferFeed({ onTripRoute });
+  const { offer, watching, inTrip, serverNowMs, sentAt, drop, reload } = feed;
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   // A native sheet is drawn above anything here: it closes for the offer instead.
@@ -73,12 +72,10 @@ export function ShellOffer() {
   const [busy, setBusy] = useState<"accept" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   // The offer the rider last answered here: it leaves without a "no longer available".
   const [answeredId, setAnsweredId] = useState<string | null>(null);
 
   const visible = offer && !sheetOpen ? offer : null;
-  const compact = Boolean(visible) && (inTrip || (isCompactOfferRoute(segments) && expandedId !== visible?.id));
 
   useEffect(() => {
     setShellShownOffer(visible ? visible.id : null);
@@ -126,8 +123,8 @@ export function ShellOffer() {
   async function accept() {
     // Held synchronously across every card: a second press before this re-renders finds it taken.
     if (!visible || busy || offerAnswerInFlight(visible) || !mayAnswer()) return;
-    // Never over a job in progress, even one the trip store learned of a moment ago.
-    if (useActiveTrip.getState().order) return;
+    // Never over a job in progress: a trip screen, or a trip the store learned of a moment ago.
+    if (onTripRoute || useActiveTrip.getState().order) return;
     const answered = visible;
     setBusy("accept");
     setError(null);
@@ -185,34 +182,6 @@ export function ShellOffer() {
             disabled={busy != null}
           />
         </View>
-      </View>
-    );
-  }
-
-  if (visible && compact) {
-    const seconds = offerSecondsLeft(visible, serverNowMs);
-    return (
-      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { paddingTop: insets.top + 8 }]}>
-        <Pressable
-          onPress={() => setExpandedId(visible.id)}
-          accessibilityRole="button"
-          accessibilityLabel={
-            seconds != null
-              ? `New job offer, ${countdownSpoken(seconds)} left. Open it.`
-              : "New job offer. Open it."
-          }
-          className="mx-4 min-h-[44px] flex-row items-center gap-3 rounded-card border border-outline bg-surface px-4 py-3"
-          testID="shell-offer-banner"
-        >
-          <BellRing size={20} color={colors.textPrimary} strokeWidth={2} />
-          <View className="min-w-0 flex-1">
-            <Text className="text-body font-bold text-text-primary">New job offer</Text>
-            <Text className="text-caption text-text-secondary">
-              {seconds != null ? `${countdownLabel(seconds)} left · ` : ""}Tap to open when your hands are free
-            </Text>
-          </View>
-          <ChevronRight size={20} color={colors.textSecondary} strokeWidth={2} />
-        </Pressable>
       </View>
     );
   }

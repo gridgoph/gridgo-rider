@@ -206,3 +206,26 @@ it("a declined offer does not come back from a later read that still lists it", 
   expect(screen.queryByTestId("shell-offer-trip")).toBeNull();
   expect(api.declineOffer).toHaveBeenCalledTimes(1);
 });
+
+describe("before the root trip read has answered (review of gridgo-rider#250)", () => {
+  it.each([
+    ["cold launch onto the proof screen", { order: null, loaded: false, loading: true, reconciling: true, reconciledRiderId: null }],
+    ["return to the proof screen, trip being re-read", { order: null, loaded: true, loading: false, reconciling: true, reconciledRiderId: null }],
+  ])("%s: decline only, and the trip, the code and the route are untouched", async (_name, tripState) => {
+    // The proof screen loads its own order; the root trip read never answers here.
+    useActiveTrip.setState(tripState as never);
+    await openDeliveryWithShell();
+    fireEvent.changeText(screen.getByLabelText("Client's six-digit handover code"), "0123");
+
+    expect(await screen.findByTestId("shell-offer-trip")).toBeTruthy();
+    expect(screen.queryByText("Accept")).toBeNull();
+    expect(screen.queryByTestId("offer-sheet")).toBeNull();
+
+    await act(async () => fireEvent.press(screen.getByText("Decline")));
+    expect(api.declineOffer).toHaveBeenCalledWith("ord_2", "dof_2");
+    expect(api.acceptOffer).not.toHaveBeenCalled();
+    expect(useActiveTrip.getState().order?.id ?? null).not.toBe("ord_2");
+    expect(screen.getByLabelText("Client's six-digit handover code").props.value).toBe("0123");
+    for (const move of Object.values(mockRouter)) expect(move).not.toHaveBeenCalled();
+  });
+});

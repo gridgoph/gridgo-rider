@@ -2,10 +2,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
-import { isCompactOfferRoute, OFFER_LEFT_LINES, ShellOffer } from "@/components/ShellOffer";
+import { isTripRoute, OFFER_DURING_TRIP_LINE, OFFER_LEFT_LINES, ShellOffer } from "@/components/ShellOffer";
 import type { Order } from "@/lib/api";
 import { invalidate } from "@/lib/live";
-import { DECLINED_LINE, resetOfferAnswersForTests } from "@/lib/offerActions";
+import { DECLINED_LINE, resetOfferAnswersForTests, TRIP_UNCONFIRMED_LINE } from "@/lib/offerActions";
 import { forgetOfferRead } from "@/lib/offerRead";
 import { useActiveTrip } from "@/store/activeTrip";
 import { COVERED_OFFER_COPY, resetLiveOfferForTests, setMapFocused, useLiveOffer } from "@/store/liveOffer";
@@ -91,7 +91,16 @@ beforeEach(async () => {
   resetRiderOnlineForTests();
   mockSegments = ["(tabs)", "jobs"];
   useSession.setState({ user: rider, loading: false, error: null } as never);
-  useActiveTrip.setState({ order: null } as never);
+  // A trip read for this rider has answered: no job in progress.
+  useActiveTrip.setState({
+    order: null,
+    loaded: true,
+    loading: false,
+    reconciling: false,
+    acceptingOffer: false,
+    error: null,
+    reconciledRiderId: rider.id,
+  } as never);
   setRiderOnline(rider.id, true);
   offers([offer()]);
 });
@@ -102,7 +111,8 @@ describe("an offer on every tab and screen", () => {
     ["Wallet", ["(tabs)", "wallet"]],
     ["Account", ["(tabs)", "account"]],
     ["a pushed screen (Settings)", ["settings"]],
-    ["a pushed screen (Trip details)", ["trip", "details"]],
+    ["a pushed screen (Alerts)", ["alerts"]],
+    ["the onboarding replay", ["onboarding"]],
   ])("shows the full offer card over %s", async (_name, segments) => {
     mockSegments = segments;
     await render(<ShellOffer />);
@@ -249,29 +259,58 @@ describe("the same Accept and Decline as the map", () => {
   });
 });
 
-describe("where breaking off is unsafe: a compact banner", () => {
+describe("trip screens: decline only, whatever the trip store knows (review of gridgo-rider#250)", () => {
+  // A pushed trip screen reads its own order; the root trip read may still be on its way.
+  function tripStoreStillLoading() {
+    useActiveTrip.setState({ order: null, loaded: false, loading: true, reconciling: true, reconciledRiderId: null } as never);
+  }
+
   it.each([
+    ["the pickup check", ["trip", "pickup"]],
     ["the delivery proof step", ["trip", "delivery"]],
     ["the supplier's signature", ["trip", "handoff"]],
-  ])("on %s, a banner that opens the full card", async (_name, segments) => {
+    ["the spoken sign-off", ["trip", "sign-off"]],
+    ["Trip details", ["trip", "details"]],
+  ])("on %s, cold, before the trip has loaded: a banner with Decline and no Accept", async (_name, segments) => {
+    tripStoreStillLoading();
     mockSegments = segments;
     await render(<ShellOffer />);
-    expect(await screen.findByTestId("shell-offer-banner")).toBeTruthy();
+    expect(await screen.findByTestId("shell-offer-trip")).toBeTruthy();
+    expect(screen.getByText(OFFER_DURING_TRIP_LINE)).toBeTruthy();
+    expect(screen.queryByText("Accept")).toBeNull();
     expect(screen.queryByTestId("offer-sheet")).toBeNull();
-    expect(screen.getByText("New job offer")).toBeTruthy();
     // Still visible, so sheets still hold for it.
     expect(useLiveOffer.getState().shellShownId).toBe("ord_offer");
-
-    await act(async () => fireEvent.press(screen.getByTestId("shell-offer-banner")));
-    expect(screen.getByTestId("offer-sheet")).toBeTruthy();
-    expect(screen.getByText("Accept")).toBeTruthy();
   });
 
-  it("names exactly those two routes", () => {
-    expect(isCompactOfferRoute(["trip", "delivery"])).toBe(true);
-    expect(isCompactOfferRoute(["trip", "handoff"])).toBe(true);
-    expect(isCompactOfferRoute(["trip", "pickup"])).toBe(false);
-    expect(isCompactOfferRoute(["(tabs)", "jobs"])).toBe(false);
+  it("reads offers on a trip screen even with the online switch off", async () => {
+    tripStoreStillLoading();
+    await AsyncStorage.clear();
+    resetRiderOnlineForTests();
+    mockSegments = ["trip", "delivery"];
+    await render(<ShellOffer />);
+    expect(await screen.findByTestId("shell-offer-trip")).toBeTruthy();
+  });
+
+  it("knows a trip screen by its first segment", () => {
+    expect(isTripRoute(["trip", "delivery"])).toBe(true);
+    expect(isTripRoute(["trip", "pickup"])).toBe(true);
+    expect(isTripRoute(["(tabs)", "jobs"])).toBe(false);
+    expect(isTripRoute(["settings"])).toBe(false);
+  });
+});
+
+describe("Accept needs a trip read that found no job (review of gridgo-rider#250)", () => {
+  it("refuses, says why, and asks for the trip again while the read is unresolved", async () => {
+    useActiveTrip.setState({ order: null, loaded: false, loading: true, reconciling: false, reconciledRiderId: null } as never);
+    api.listOrders = jest.fn(() => new Promise(() => undefined));
+    await render(<ShellOffer />);
+    await screen.findByTestId("shell-offer");
+    await act(async () => fireEvent.press(screen.getByText("Accept")));
+    expect(api.acceptOffer).not.toHaveBeenCalled();
+    expect(screen.getByText(TRIP_UNCONFIRMED_LINE)).toBeTruthy();
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(router.dismissTo).not.toHaveBeenCalled();
   });
 });
 

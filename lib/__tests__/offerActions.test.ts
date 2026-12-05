@@ -1,5 +1,11 @@
 import * as api from "@/lib/api";
-import { acceptDispatchOffer, declineDispatchOffer, offerAnswerInFlight, resetOfferAnswersForTests } from "@/lib/offerActions";
+import {
+  acceptDispatchOffer,
+  declineDispatchOffer,
+  offerAnswerInFlight,
+  resetOfferAnswersForTests,
+  TRIP_UNCONFIRMED_LINE,
+} from "@/lib/offerActions";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useSession } from "@/store/session";
 
@@ -38,7 +44,38 @@ beforeEach(() => {
   jest.clearAllMocks();
   resetOfferAnswersForTests();
   useSession.setState({ user: { id: "user_rider", role: "rider", verificationStatus: "approved" } } as never);
-  useActiveTrip.setState({ order: null } as never);
+  // A trip read for this rider has answered and found no job.
+  useActiveTrip.setState({
+    order: null,
+    loaded: true,
+    loading: false,
+    reconciling: false,
+    acceptingOffer: false,
+    reconciledRiderId: "user_rider",
+  } as never);
+});
+
+it("accepts only once a trip read for this rider has found no job (review of gridgo-rider#250)", async () => {
+  mocked.acceptOffer.mockResolvedValue({ ...offer, riderId: "user_rider", state: "assigned" } as api.Order);
+  for (const unresolved of [
+    { loaded: false, loading: true, reconciledRiderId: null },
+    { loaded: true, reconciling: true },
+    { loaded: true, reconciledRiderId: "someone_else" },
+    { order: { id: "ord_trip", riderId: "user_rider", state: "out_for_delivery" } },
+  ]) {
+    useActiveTrip.setState({
+      order: null,
+      loaded: true,
+      loading: false,
+      reconciling: false,
+      acceptingOffer: false,
+      reconciledRiderId: "user_rider",
+      refresh: jest.fn(async () => undefined),
+      ...unresolved,
+    } as never);
+    await expect(acceptDispatchOffer(offer)).resolves.toEqual({ ok: false, closed: null, message: TRIP_UNCONFIRMED_LINE });
+  }
+  expect(mocked.acceptOffer).not.toHaveBeenCalled();
 });
 
 it("sends one accept for a double press", async () => {

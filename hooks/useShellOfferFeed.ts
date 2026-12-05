@@ -105,7 +105,7 @@ export type ShellOfferFeed = {
  * An offer found while a yielding sheet is up is also handed to
  * `store/liveOffer.ts`, which closes the sheet.
  */
-export function useShellOfferFeed(): ShellOfferFeed {
+export function useShellOfferFeed({ onTripRoute = false }: { onTripRoute?: boolean } = {}): ShellOfferFeed {
   const userId = useSession((s) => s.user?.id ?? null);
   const online = useIsRiderOnline(userId);
   const onlineKnown = useRiderOnline((s) => s.hydrated);
@@ -121,7 +121,9 @@ export function useShellOfferFeed(): ShellOfferFeed {
     void hydrateRiderOnline();
   }, []);
 
-  const watching = Boolean(userId) && canWork && (inTrip || (online && !mapFocused));
+  // A trip screen (pickup, proof, signature…) counts as a job even before the trip store has loaded it.
+  const onJob = inTrip || onTripRoute;
+  const watching = Boolean(userId) && canWork && (onJob || (online && !mapFocused));
 
   const [feed, setFeed] = useState<Feed | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -253,7 +255,7 @@ export function useShellOfferFeed(): ShellOfferFeed {
 
   return {
     watching,
-    inTrip,
+    inTrip: onJob,
     offer,
     serverNowMs: now + (feed?.offsetMs ?? 0),
     sentAt: watching ? (feed?.sentAt ?? null) : null,
