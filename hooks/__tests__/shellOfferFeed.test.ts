@@ -1,4 +1,4 @@
-import { coveredOfferHoldMs, offerYieldingSheetOpen, UNTIMED_OFFER_HOLD_MS } from "@/hooks/useCoveredOfferWatch";
+import { coveredOfferHoldMs, offerYieldingSheetOpen, UNTIMED_OFFER_HOLD_MS } from "@/hooks/useShellOfferFeed";
 
 /**
  * How long an offer found under a sheet keeps the sheets shut (gridgo-rider#248).

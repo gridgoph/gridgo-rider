@@ -81,7 +81,7 @@ describe("the update prompt", () => {
     const route = read("app/app-update.tsx");
     expect(route).toContain("useLiveOffer(offerArriving)");
     expect(route).toContain('settleUpdateSheet("interrupted", { sheet })');
-    expect(read("app/_layout.tsx")).toContain("useCoveredOfferWatch();");
+    expect(read("app/_layout.tsx")).toContain("<ShellOffer />");
   });
 
   it("does not count the stack being replaced under the sheet as Later", () => {

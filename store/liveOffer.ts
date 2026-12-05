@@ -11,6 +11,10 @@ import { create } from "zustand";
  *
  * - `shownId` — the offer the map is drawing right now. Sheets hold while it
  *   is set; the map clears it when the offer leaves.
+ * - `shellShownId` — the offer the app-shell overlay is drawing instead, on
+ *   any other tab or screen (`components/ShellOffer.tsx`).
+ * - `mapFocused` — whether the map is the screen in front. The shell reads
+ *   and draws offers only while it is not, so there is never a second card.
  * - `covered` — an offer `hooks/useCoveredOfferWatch.ts` found while a sheet
  *   covered the map. The sheet sees it and steps aside; the map then shows the
  *   offer, or, when it has run out meanwhile, says so plainly instead of
@@ -39,10 +43,22 @@ export const COVERED_OFFER_COPY = {
 
 type State = {
   shownId: string | null;
+  shellShownId: string | null;
+  mapFocused: boolean;
   covered: CoveredOffer | null;
 };
 
-export const useLiveOffer = create<State>(() => ({ shownId: null, covered: null }));
+const INITIAL: State = { shownId: null, shellShownId: null, mapFocused: false, covered: null };
+
+export const useLiveOffer = create<State>(() => INITIAL);
+
+export function setMapFocused(focused: boolean): void {
+  if (useLiveOffer.getState().mapFocused !== focused) useLiveOffer.setState({ mapFocused: focused });
+}
+
+export function setShellShownOffer(orderId: string | null): void {
+  if (useLiveOffer.getState().shellShownId !== orderId) useLiveOffer.setState({ shellShownId: orderId });
+}
 
 export function setShownOffer(orderId: string | null): void {
   if (useLiveOffer.getState().shownId !== orderId) useLiveOffer.setState({ shownId: orderId });
@@ -72,10 +88,10 @@ export function offerArriving(state: State): boolean {
 
 /** Whether a sheet must stay shut: an offer is up, or on its way to the map. */
 export function offerNeedsTheScreen(state: State): boolean {
-  return state.shownId != null || offerArriving(state);
+  return state.shownId != null || state.shellShownId != null || offerArriving(state);
 }
 
 /** Test seam. */
 export function resetLiveOfferForTests(): void {
-  useLiveOffer.setState({ shownId: null, covered: null });
+  useLiveOffer.setState(INITIAL);
 }

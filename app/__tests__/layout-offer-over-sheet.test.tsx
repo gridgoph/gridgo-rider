@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { createElement, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
 
@@ -198,7 +198,11 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
 
     await waitFor(() => expect(screen.queryByText(COMPLETED)).toBeNull());
     expect(router.back).toHaveBeenCalled();
-    expect(useLiveOffer.getState().covered?.orderId).toBe("ord_offer");
+    // The offer is on screen with its own Accept and Decline, wherever the rider is.
+    expect(await screen.findByTestId("shell-offer")).toBeTruthy();
+    expect(screen.getByText("Accept")).toBeTruthy();
+    // Shown, so nothing more is owed about it.
+    await waitFor(() => expect(useLiveOffer.getState().covered).toBeNull());
     // Stepped aside unanswered: "Update completed" is still owed, not marked seen.
     expect(useAppUpdate.getState().completed).not.toBeNull();
     expect(useAppUpdate.getState().memory.lastSeenVersionCode).toBe(89);
@@ -216,9 +220,13 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
     await waitFor(() => expect(screen.queryByText(COMPLETED)).toBeNull());
 
     api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: new Date().toISOString() });
+    // The offer's clock ran out: the notice has its turn again.
     expect(await screen.findByText(COMPLETED, {}, { timeout: 3000 })).toBeTruthy();
-    // It lapsed, it was not forgotten: the map still owes the rider a sentence about it.
-    expect(useLiveOffer.getState().covered).toMatchObject({ orderId: "ord_offer", lapsed: true });
+    // And once it is closed, the rider is told what happened to the offer.
+    await act(async () => {
+      fireEvent.press(screen.getByText("Done"));
+    });
+    expect(await screen.findByText("That offer timed out. GRIDGO has offered it to the next rider.")).toBeTruthy();
   });
 
   it("never opens the notice over an offer the map is drawing", async () => {
