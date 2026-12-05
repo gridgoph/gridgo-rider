@@ -18,6 +18,13 @@ it("requests the rider map and follows every page until the end of the directory
   ]);
 });
 
+it("follows an empty candidate page to later eligible shops", async () => {
+  fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({
+    view: "rider-map", shops: [], nextCursor: "more",
+  }) }).mockResolvedValueOnce(page("eligible", null));
+  expect((await listRiderPickupShops()).map(shop => shop.supplierId)).toEqual(["eligible"]);
+});
+
 it("rejects a looping cursor without replacing the map with an incomplete directory", async () => {
   fetchMock.mockResolvedValue(page("first", "stuck"));
   await expect(listRiderPickupShops()).rejects.toThrow(/cursor/);

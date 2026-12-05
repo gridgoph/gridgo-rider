@@ -193,7 +193,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   // The online choice persists; a test that went online must not leak into the next.
   await AsyncStorage.clear();
-  jest.useFakeTimers({ now: new Date(SERVER_NOW), advanceTimers: true });
+  jest.useFakeTimers({ now: new Date(SERVER_NOW) });
   mockFocused = true;
   mockParams = {};
   // A read held for a late joiner must not carry into the next test.
