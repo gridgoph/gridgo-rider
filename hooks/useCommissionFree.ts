@@ -1,25 +1,32 @@
 import { useEffect, useState } from "react";
 
 import * as api from "@/lib/api";
-import type { CommissionFree } from "@/lib/riderOnboarding";
+import { COMMISSION_FREE_FRESH_MS, type CommissionFreeRead } from "@/lib/commissionFree";
 import { useSession } from "@/store/session";
 
-/** An offer lasts 30 seconds; a minute-old answer about the week is fresh enough for one. */
-const FRESH_MS = 60_000;
+/** How often the clock the offer is judged against moves, and staleness is noticed. */
+const TICK_MS = 5_000;
 
-type Read = { userId: string; perk: CommissionFree | null; atMs: number };
+type Held = CommissionFreeRead & { userId: string };
 
-let last: Read | null = null;
-let pending: { userId: string; promise: Promise<CommissionFree | null> } | null = null;
+let last: Held | null = null;
+let pending: { userId: string; promise: Promise<Held> } | null = null;
 
-function readFor(userId: string): Promise<CommissionFree | null> {
+function fresh(read: Held | null, userId: string, nowMs: number): read is Held {
+  return read != null && read.userId === userId && nowMs - read.atMs <= COMMISSION_FREE_FRESH_MS;
+}
+
+function readFor(userId: string): Promise<Held> {
   if (pending?.userId === userId) return pending.promise;
   const promise = Promise.resolve()
     .then(() => api.getRiderCommissionFree())
-    .catch(() => null)
-    .then((perk) => {
-      last = { userId, perk, atMs: Date.now() };
-      return perk;
+    .then(
+      (perk): Held => ({ userId, ok: true, perk, atMs: Date.now() }),
+      (): Held => ({ userId, ok: false, perk: null, atMs: Date.now() }),
+    )
+    .then((read) => {
+      last = read;
+      return read;
     })
     .finally(() => {
       if (pending?.promise === promise) pending = null;
@@ -29,42 +36,44 @@ function readFor(userId: string): Promise<CommissionFree | null> {
 }
 
 /**
- * The rider's commission-free week (`GET /me/rider-commission-free`), for an
- * offer to say what it pays (`offerPayLines` in `lib/commissionFree.ts`).
+ * The rider's commission-free status (`GET /me/rider-commission-free`) and the
+ * current clock, for an offer to decide which pay line it may state
+ * (`offerPayLines` in `lib/commissionFree.ts`).
  *
- * `known` stays false until this rider's state has been read, so an offer
- * does not first say the normal share and then change its mind. A failed read
- * counts as known and off: the offer then states the server's normal share,
- * which is what the rider is paid at the least.
+ * A read older than a minute is read again, never trusted: the clock moves on
+ * a slow tick, so a card that stays open past the week's end, or past a
+ * minute, stops relying on what it read. Until a fresh read is in hand `read`
+ * is null, and the offer says only what is true for every rider.
  */
-export function useCommissionFree(enabled = true): {
-  known: boolean;
-  perk: CommissionFree | null;
-  /** When that answer was read: the moment `offerPayLines` judges the week's end against. */
-  atMs: number;
-} {
+export function useCommissionFree(enabled = true): { read: CommissionFreeRead | null; nowMs: number } {
   const userId = useSession((s) => s.user?.id ?? null);
-  const cached = userId && last?.userId === userId ? last : null;
-  const [read, setRead] = useState<Read | null>(cached);
+  const [held, setHeld] = useState<Held | null>(() => last);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (!enabled || !userId) return;
-    if (last?.userId === userId && Date.now() - last.atMs < FRESH_MS) {
-      setRead(last);
-      return;
-    }
     let cancelled = false;
-    void readFor(userId).then(() => {
-      if (!cancelled && last?.userId === userId) setRead(last);
-    });
+    const check = () => {
+      const now = Date.now();
+      setNowMs(now);
+      if (fresh(last, userId, now)) {
+        setHeld(last);
+        return;
+      }
+      void readFor(userId).then((read) => {
+        if (!cancelled) setHeld(read);
+      });
+    };
+    const first = setTimeout(check, 0);
+    const handle = setInterval(check, TICK_MS);
     return () => {
       cancelled = true;
+      clearTimeout(first);
+      clearInterval(handle);
     };
   }, [enabled, userId]);
 
-  const current = read && read.userId === userId ? read : null;
-  // Nothing to wait for without a rider to ask about, or when the caller does not need it.
-  return { known: !enabled || !userId || current != null, perk: current?.perk ?? null, atMs: current?.atMs ?? 0 };
+  return { read: userId && fresh(held, userId, nowMs) ? held : null, nowMs };
 }
 
 /** Test seam. */

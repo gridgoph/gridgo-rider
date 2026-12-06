@@ -83,9 +83,9 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
   // shop's cash confirmed in hand; a new offer starts unticked.
   const cash = isCashOrder(offer);
   const amounts = cashAmountsOf(offer);
-  // The commission-free week can raise what this pays, at delivery (`offerPayLines`).
+  // The normal share is stated only when the commission-free week cannot apply (`offerPayLines`).
   const freeWeek = useCommissionFree(!cash);
-  const pay = offerPayLines(offer, freeWeek.perk, freeWeek.atMs);
+  const pay = offerPayLines(offer, freeWeek.read, freeWeek.nowMs);
   const [haveCash, setHaveCash] = useState<{ id: string; value: boolean }>({ id: offer.id, value: false });
   const cashReady = !cash || (amounts != null && haveCash.id === offer.id && haveCash.value);
 
@@ -159,8 +159,7 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
         <View className="gap-1">
           <Text className="text-caption text-text-secondary">{pay.label}</Text>
           <EarningAmount minor={pay.earnedMinor} size="display" className="self-start" />
-          {/* Said once the week is known, so the line never changes its mind mid-offer. */}
-          {pay.detail && freeWeek.known ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
+          {pay.detail ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
         </View>
       )}
 

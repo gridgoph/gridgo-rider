@@ -37,16 +37,10 @@ type Pending<TRequest, TResult> = {
 
 type SheetState = {
   confirm: Pending<ConfirmRequest, boolean>;
-  /**
-   * A trip confirmation sheet (Set off, Already packed) is up. Like the
-   * confirmation above it steps aside for a job offer (`hooks/useTripSheetYield.ts`).
-   */
-  tripSheet: boolean;
 };
 
 export const useSheets = create<SheetState>(() => ({
   confirm: null,
-  tripSheet: false,
 }));
 
 /**

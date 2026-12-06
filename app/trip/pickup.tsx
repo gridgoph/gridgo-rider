@@ -18,6 +18,7 @@ import { Screen } from "@/components/Screen";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { PickupChecklistSkeleton } from "@/components/SkeletonScreens";
 import { StickyActionBar, StickyActionFallback } from "@/components/StickyActionBar";
+import { TripActionNotice } from "@/components/TripActionNotice";
 import { TripStepHeader } from "@/components/TripStepHeader";
 import { UpdateRequiredPanel } from "@/components/UpdateRequired";
 import { useOrderCash } from "@/hooks/useOrderCash";
@@ -358,6 +359,12 @@ export default function PickupChecklistScreen() {
                 the shop and send a photo and a note for Operations to resolve.
               </Text>
             )}
+
+            <TripActionNotice
+              orderId={order.id}
+              step="arrived_packed"
+              onRetry={() => router.push({ pathname: "/trip/arrived-packed", params: { orderId: order.id } })}
+            />
 
             {canMarkArrivedPacked(order) ? (
               <View className="gg-card gap-3">

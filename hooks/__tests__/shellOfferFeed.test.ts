@@ -34,8 +34,4 @@ describe("offerYieldingSheetOpen", () => {
     expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: false, confirm: true })).toBe(true);
     expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: false, confirm: false })).toBe(false);
   });
-
-  it("watches while a trip confirmation (Set off, Already packed) is up", () => {
-    expect(offerYieldingSheetOpen({ updateSheet: false, pushPrompt: false, confirm: false, tripSheet: true })).toBe(true);
-  });
 });

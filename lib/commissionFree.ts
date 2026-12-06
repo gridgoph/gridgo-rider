@@ -115,19 +115,27 @@ export function freeDeliveriesByOrder(deliveries: readonly WalletDelivery[] | nu
   return rows;
 }
 
+/** A status read older than this says nothing about now: a Super Admin can switch the week off. */
+export const COMMISSION_FREE_FRESH_MS = 60_000;
+
 /**
- * Whether a delivery completed now may be commission-free. The server decides
- * that at completion, not at the offer: on while a Super Admin has it on, for
- * the rider's first delivery (which starts the week) and until the week's
- * end. Review-data accounts never earn it, and the app cannot see that, so
- * this is "may", never "will".
+ * One read of `GET /me/rider-commission-free`. `ok: false` is a read that
+ * failed; `perk: null` with `ok: true` is an API without the week.
  */
-function mayBeFreeAtDelivery(perk: CommissionFree | null | undefined, nowMs: number): boolean {
-  if (!perk?.enabled) return false;
-  if (perk.state === "before_first_delivery") return true;
-  if (perk.state !== "active" || !perk.commissionFreeEndDate) return false;
-  const end = Date.parse(perk.commissionFreeEndDate);
-  return Number.isFinite(end) && nowMs <= end;
+export type CommissionFreeRead = { ok: boolean; perk: CommissionFree | null; atMs: number };
+
+/**
+ * Whether a fresh status read rules the uplift out for a delivery completed
+ * now: the week is switched off, absent from the API, or over by the clock
+ * the caller reads now — never by the time the status was fetched.
+ */
+function upliftRuledOut(read: CommissionFreeRead | null, nowMs: number): boolean {
+  if (!read?.ok || nowMs - read.atMs > COMMISSION_FREE_FRESH_MS) return false;
+  const perk = read.perk;
+  if (!perk || !perk.enabled || perk.state === "ended") return true;
+  if (perk.state !== "active") return false;
+  const end = perk.commissionFreeEndDate ? Date.parse(perk.commissionFreeEndDate) : NaN;
+  return Number.isFinite(end) && nowMs > end;
 }
 
 export type OfferPayLines = {
@@ -139,32 +147,32 @@ export type OfferPayLines = {
 /**
  * What an offer says the rider takes home.
  *
- * The offer carries the normal share (`riderPayoutMinor`, `riderCommissionBps`
- * snapshotted at checkout); the commission-free uplift to the whole fee is
- * applied only when the delivery completes (gridgo-api
- * `docs/RIDER_COMMISSION_FREE_API.md`, "Completion snapshots"). So while the
- * week may apply, the normal share is the floor, not the answer: the card
- * says "at least" and names the whole fee as the ceiling, instead of "80% of
- * the fee" — which during the week was simply untrue (6 Dec end-to-end test).
- * Nothing here computes a payout: both figures are the server's.
+ * The offer carries the normal share (`riderPayoutMinor`, `riderCommissionBps`).
+ * The commission-free uplift is decided by the server when the delivery
+ * completes, and whether this rider and this order qualify is not on the
+ * offer (gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`). So the app promises
+ * no uplift and names no date (review of gridgo-rider#254):
+ *
+ * - the normal line — the payout and its share of the fee — when the uplift
+ *   cannot apply: a review order, or a fresh status read that says the week is
+ *   off or over by the current clock;
+ * - otherwise "You earn at least" the payout, beside the delivery fee and with
+ *   no percentage. True for every rider: the payout is the floor either way.
+ *
+ * Never a figure above the server's `riderPayoutMinor`; nothing is computed.
  */
 export function offerPayLines(
-  offer: Parameters<typeof riderPay>[0],
-  perk: CommissionFree | null | undefined,
+  offer: Parameters<typeof riderPay>[0] & { reviewData?: boolean },
+  read: CommissionFreeRead | null,
   nowMs: number,
 ): OfferPayLines {
   const pay = riderPay(offer);
-  if (!pay.split || !mayBeFreeAtDelivery(perk, nowMs)) {
+  if (!pay.split || offer.reviewData === true || upliftRuledOut(read, nowMs)) {
     return { label: "You earn", earnedMinor: pay.earnedMinor, detail: riderPayDetail(pay) };
   }
-  const fee = formatPhp(pay.deliveryFeeMinor);
-  const when =
-    perk?.state === "active" && perk.commissionFreeEndDate
-      ? `Commission-free until ${freeUntilLabel(perk.commissionFreeEndDate)}`
-      : "Your first delivery is commission-free";
   return {
     label: "You earn at least",
     earnedMinor: pay.earnedMinor,
-    detail: `${when}: up to the whole ${fee} fee. GRIDGO confirms it at delivery.`,
+    detail: `Of the ${formatPhp(pay.deliveryFeeMinor)} delivery fee`,
   };
 }

@@ -1,0 +1,37 @@
+import { InlineNotice } from "@/components/InlineNotice";
+import { clearTripActionFailure, useTripAction, type TripActionStep } from "@/store/tripActions";
+
+const TITLE: Record<TripActionStep, string> = {
+  start: "Trip not started",
+  arrived_packed: "Already packed: not recorded",
+};
+
+type Props = {
+  orderId: string;
+  step: TripActionStep;
+  /** Opens the step's sheet again. */
+  onRetry: () => void;
+};
+
+/**
+ * A Set off or Already packed request that failed after its sheet had gone —
+ * dragged away, or stepped aside for a job offer (`store/tripActions.ts`).
+ * Said on the trip screen the rider is back on, with the way to try again.
+ */
+export function TripActionNotice({ orderId, step, onRetry }: Props) {
+  const action = useTripAction(orderId, step);
+  if (action?.status !== "failed") return null;
+  return (
+    <InlineNotice
+      tone="error"
+      icon="circle-x"
+      title={TITLE[step]}
+      body={action.refusal.message}
+      actionLabel="Try again"
+      onAction={() => {
+        clearTripActionFailure(orderId, step);
+        onRetry();
+      }}
+    />
+  );
+}

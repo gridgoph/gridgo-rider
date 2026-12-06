@@ -120,10 +120,10 @@ describe("freeDeliveriesByOrder", () => {
   });
 });
 
-describe("an offer during the commission-free week (6 Dec end-to-end test, shot 183)", () => {
+describe("an offer's pay line and the commission-free week (review of gridgo-rider#254)", () => {
   const { offerPayLines } = jest.requireActual<typeof import("@/lib/commissionFree")>("@/lib/commissionFree");
   const offer = { deliveryFeeMinor: 8_900, riderPayoutMinor: 7_120, riderCommissionBps: 8_000 };
-  const NOW = Date.parse("2026-12-03T04:00:00.000Z");
+  const READ_AT = Date.parse("2026-12-04T15:59:54.000Z"); // 11:59:54 PM Manila, the week's last day
   const active = {
     enabled: true,
     state: "active" as const,
@@ -133,39 +133,46 @@ describe("an offer during the commission-free week (6 Dec end-to-end test, shot 
     day: 7,
     riderCommissionBps: 10_000,
   };
+  const read = (perk: CommissionFree | null, ok = true) => ({ ok, perk, atMs: READ_AT });
+  const NORMAL = { label: "You earn", earnedMinor: 7_120, detail: "80% of the ₱89.00 delivery fee" };
+  const FLOOR = { label: "You earn at least", earnedMinor: 7_120, detail: "Of the ₱89.00 delivery fee" };
 
-  it("never says the normal share as if it were final while the week runs", () => {
-    const lines = offerPayLines(offer, active, NOW);
-    expect(lines.label).toBe("You earn at least");
-    expect(lines.earnedMinor).toBe(7_120);
-    expect(lines.detail).toBe(
-      "Commission-free until Dec 4, 11:59 PM: up to the whole ₱89.00 fee. GRIDGO confirms it at delivery.",
-    );
-    expect(lines.detail).not.toMatch(/80%/);
+  it("promises nothing while the week may apply: the floor, the fee, no percentage and no date", () => {
+    expect(offerPayLines(offer, read(active), READ_AT)).toEqual(FLOOR);
+    const before = { ...active, state: "before_first_delivery" as const, commissionFreeStartDate: null, commissionFreeEndDate: null, day: 0 };
+    expect(offerPayLines(offer, read(before), READ_AT)).toEqual(FLOOR);
   });
 
-  it("counts the first delivery, which starts the week", () => {
-    const lines = offerPayLines(offer, { ...active, state: "before_first_delivery", commissionFreeStartDate: null, commissionFreeEndDate: null, day: 0 }, NOW);
-    expect(lines.label).toBe("You earn at least");
-    expect(lines.detail).toBe(
-      "Your first delivery is commission-free: up to the whole ₱89.00 fee. GRIDGO confirms it at delivery.",
-    );
+  it("says only the floor while the status is unknown, failed or stale", () => {
+    expect(offerPayLines(offer, null, READ_AT)).toEqual(FLOOR);
+    expect(offerPayLines(offer, read(null, false), READ_AT)).toEqual(FLOOR);
+    // A switch-off read over a minute ago says nothing about now.
+    expect(offerPayLines(offer, read({ ...active, enabled: false }), READ_AT + 61_000)).toEqual(FLOOR);
   });
 
-  it("states the normal share when the week is off, over, or not known", () => {
-    for (const perk of [null, { ...active, enabled: false }, { ...active, state: "ended" as const }]) {
-      expect(offerPayLines(offer, perk, NOW)).toEqual({
-        label: "You earn",
-        earnedMinor: 7_120,
-        detail: "80% of the ₱89.00 delivery fee",
-      });
+  it("states the normal share once a fresh read rules the uplift out", () => {
+    expect(offerPayLines(offer, read({ ...active, enabled: false }), READ_AT)).toEqual(NORMAL);
+    expect(offerPayLines(offer, read({ ...active, state: "ended" as const }), READ_AT)).toEqual(NORMAL);
+    // An API without the week at all.
+    expect(offerPayLines(offer, read(null), READ_AT)).toEqual(NORMAL);
+  });
+
+  it("judges the week's end by the clock now, not the time of the read (midnight roll-over)", () => {
+    expect(offerPayLines(offer, read(active), READ_AT + 5_000)).toEqual(FLOOR);
+    expect(offerPayLines(offer, read(active), READ_AT + 10_000)).toEqual(NORMAL);
+  });
+
+  it("gives a review order the normal line whatever the rider's status says (ineligible rider)", () => {
+    expect(offerPayLines({ ...offer, reviewData: true }, read(active), READ_AT)).toEqual(NORMAL);
+    const before = { ...active, state: "before_first_delivery" as const, commissionFreeEndDate: null };
+    expect(offerPayLines({ ...offer, reviewData: true }, read(before), READ_AT)).toEqual(NORMAL);
+  });
+
+  it("never shows more than the server's payout, and adds nothing when the rider keeps the whole fee", () => {
+    for (const status of [null, read(active)]) {
+      expect(offerPayLines(offer, status, READ_AT).earnedMinor).toBe(7_120);
     }
-    // Past the end the server no longer uplifts, whatever the cached state says.
-    expect(offerPayLines(offer, active, Date.parse("2026-12-04T16:00:00.000Z")).label).toBe("You earn");
-  });
-
-  it("adds nothing when the rider already keeps the whole fee", () => {
-    expect(offerPayLines({ deliveryFeeMinor: 8_900 }, active, NOW)).toEqual({
+    expect(offerPayLines({ deliveryFeeMinor: 8_900 }, read(active), READ_AT)).toEqual({
       label: "You earn",
       earnedMinor: 8_900,
       detail: null,

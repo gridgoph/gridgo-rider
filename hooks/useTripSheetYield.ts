@@ -1,35 +1,41 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { useSheetExit } from "@/hooks/useSheetExit";
 import { offerArriving, useLiveOffer } from "@/store/liveOffer";
-import { useSheets } from "@/store/sheets";
+import type { TripActionRecord } from "@/store/tripActions";
 
 /**
- * A trip confirmation sheet (Set off, Already packed) that steps aside for a
- * job offer, as every other sheet does (gridgo-rider#248).
+ * A trip confirmation sheet (Set off, Already packed) that gets out of a job
+ * offer's way at once (gridgo-rider#248, review of #254).
  *
- * A native sheet is drawn above anything the app shell draws, so the offer's
- * banner was under it while its clock ran. While this sheet is up it counts as
- * a yielding sheet (`useYieldingSheetOpen`); when an offer arrives it closes
- * without answering, and the rider sees the offer. Nothing is lost: these
- * sheets hold no typing, and the rider opens them again from the trip.
+ * A native sheet is drawn above anything the app shell draws, so an offer's
+ * banner and its Decline were under it while the offer's clock ran. The sheet
+ * closes, unanswered, whenever an offer is on screen or on its way there —
+ * one already showing as the sheet opens, or one arriving while it is up —
+ * including while its own request is on its way: that request belongs to the
+ * job (`store/tripActions.ts`), and its answer reaches the trip screen.
  *
- * Never while its own request is on its way (`busy`): the sheet closes itself
- * once that answers. The exit is the sheet's own (`useSheetExit`), so a
- * request finishing a moment later cannot pop a second screen.
+ * It also closes when the step's request, sent from this sheet or an earlier
+ * one, has gone through: a sheet reopened while it was pending must not stay
+ * up asking for a step already done.
+ *
+ * The exit is the sheet's own (`useSheetExit`): a targeted pop, at most once,
+ * so a late answer can never close another screen.
  */
-export function useTripSheetYield(busy: boolean): { dismiss: () => void } {
+export function useTripSheetYield(action: TripActionRecord | null): { dismiss: () => void } {
   const { dismiss } = useSheetExit();
-  const offerArrived = useLiveOffer(offerArriving);
+  const offerUp = useLiveOffer((s) => s.shellShownId != null || s.shownId != null || offerArriving(s));
 
   useEffect(() => {
-    useSheets.setState({ tripSheet: true });
-    return () => useSheets.setState({ tripSheet: false });
-  }, []);
+    if (offerUp) dismiss();
+  }, [offerUp, dismiss]);
 
+  const pending = action?.status === "pending";
+  const wasPending = useRef(pending);
   useEffect(() => {
-    if (offerArrived && !busy) dismiss();
-  }, [offerArrived, busy, dismiss]);
+    if (wasPending.current && !pending && action == null) dismiss();
+    wasPending.current = pending;
+  }, [pending, action, dismiss]);
 
   return { dismiss };
 }

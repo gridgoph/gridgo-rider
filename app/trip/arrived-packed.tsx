@@ -1,5 +1,4 @@
 import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
 import { Text, View } from "react-native";
 
 import { ConfirmSheetBody } from "@/components/ConfirmSheetBody";
@@ -10,8 +9,7 @@ import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
 import { shopDisplayName } from "@/lib/handoffSignature";
 import { isHomePrinter } from "@/lib/homePrinter";
-import type { RiderRefusal } from "@/lib/riderRefusals";
-import { useActiveTrip } from "@/store/activeTrip";
+import { clearTripActionFailure, runTripAction, useTripAction } from "@/store/tripActions";
 
 /**
  * "The shop had packed it before I could check it."
@@ -26,31 +24,32 @@ export default function ArrivedPackedSheet() {
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
-  const setActiveOrder = useActiveTrip((s) => s.setOrder);
-
-  const [busy, setBusy] = useState(false);
+  // The request is the job's, not this sheet's (`store/tripActions.ts`).
+  const action = useTripAction(id, "arrived_packed");
   // A job offer closes this sheet, unanswered, so the offer can be seen.
-  const { dismiss } = useTripSheetYield(busy);
-  const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
+  const { dismiss } = useTripSheetYield(action);
+  const busy = action?.status === "pending";
+  const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function record() {
     if (!order) return;
-    setBusy(true);
-    setSubmitError(null);
-    try {
-      setActiveOrder(await api.markArrivedPacked(order.id));
-      dismiss();
-    } catch (e) {
-      setSubmitError(
-        api.tripRefusal(e, "It was not recorded. Try again, or tell Operations in the shop chat."),
-      );
-    } finally {
-      setBusy(false);
-    }
+    const result = await runTripAction(
+      order.id,
+      "arrived_packed",
+      () => api.markArrivedPacked(order.id),
+      "It was not recorded. Try again, or tell Operations in the shop chat.",
+    );
+    if (result === "done") dismiss();
+  }
+
+  // Closing after reading a failure: it has been seen, the pickup screen need not repeat it.
+  function close() {
+    if (id) clearTripActionFailure(id, "arrived_packed");
+    dismiss();
   }
 
   if (loading) {
-    return <ConfirmSheetSkeleton cancelLabel="Not packed" onCancel={() => dismiss()} />;
+    return <ConfirmSheetSkeleton cancelLabel="Not packed" onCancel={close} />;
   }
 
   if (!order) {
@@ -62,7 +61,7 @@ export default function ArrivedPackedSheet() {
           title="This job did not load"
           body={loadError ?? "Go back to the pickup checks and try again."}
           actionLabel="Back to the checks"
-          onAction={() => dismiss()}
+          onAction={close}
         />
       </View>
     );
@@ -77,7 +76,7 @@ export default function ArrivedPackedSheet() {
       busy={busy}
       busyLabel="Recording…"
       onConfirm={() => void record()}
-      onCancel={() => dismiss()}
+      onCancel={close}
     >
       {submitError ? (
         <InlineNotice
@@ -85,7 +84,7 @@ export default function ArrivedPackedSheet() {
           icon="circle-x"
           title="Not recorded"
           body={submitError.message}
-          {...(submitError.step ? { actionLabel: "Go back", onAction: () => dismiss() } : {})}
+          {...(submitError.step ? { actionLabel: "Go back", onAction: close } : {})}
         />
       ) : (
         <Text className="text-caption text-text-muted">

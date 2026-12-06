@@ -74,10 +74,10 @@ export function OfferCard({
   const destination = tripDestination(offer);
   const dropoff = destination.point;
   const { route, loading: routeLoading } = useRoute({ from: pickup, to: dropoff });
-  // The commission-free week can raise what this pays, at delivery (`offerPayLines`).
+  // The normal share is stated only when the commission-free week cannot apply (`offerPayLines`).
   const freeWeek = useCommissionFree(!isCashOrder(offer));
-  const pay = offerPayLines(offer, freeWeek.perk, freeWeek.atMs);
-  const payDetail = freeWeek.known ? pay.detail : null;
+  const pay = offerPayLines(offer, freeWeek.read, freeWeek.nowMs);
+  const payDetail = pay.detail;
   const routeNote = routeNoteBesideSummary(route);
   const readyLabel = pickupReadyLabel(offer);
   // A home printer's pin is not on the offer, so there is no route to draw:

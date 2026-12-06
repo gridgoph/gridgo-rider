@@ -23,6 +23,7 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 import { RiderPayRows } from "@/components/RiderPayRows";
 import { StatusChip } from "@/components/StatusChip";
 import { TripMap } from "@/components/TripMap";
+import { TripActionNotice } from "@/components/TripActionNotice";
 import { TripContacts } from "@/components/TripContacts";
 import { TripTimeline } from "@/components/TripTimeline";
 import { useOrderCalls } from "@/hooks/useOrderCalls";
@@ -296,6 +297,9 @@ export default function TripDetailsScreen() {
               progress={jobProgress(trip, phase)}
               action={cta ? { label: cta, onPress: openPrimary } : null}
             >
+              {phase === "start_delivery" ? (
+                <TripActionNotice orderId={trip.id} step="start" onRetry={openPrimary} />
+              ) : null}
               {phase === "pickup_checks" && ridersPack(trip) ? (
                 <InlineNotice
                   tone="info"
