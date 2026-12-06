@@ -183,6 +183,38 @@ describe("OfferCard earnings", () => {
       expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
     });
 
+    it("judges midnight by the clock at render, between timer ticks", async () => {
+      api.getRiderCommissionFree.mockResolvedValue(activeWeek);
+      const view = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+
+      // 12:00:00.060 AM Manila: past the last tick at 11:59:59, before the next.
+      await act(async () => {
+        jest.advanceTimersByTime(6_050);
+      });
+      await view.rerender(<OfferCard offer={{ ...weekOffer, id: "ord_2" }} onAccept={jest.fn()} />);
+      expect(screen.getByText("YOU EARN")).toBeTruthy();
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+    });
+
+    it("stops trusting an 'off' answer the moment it is over a minute old", async () => {
+      jest.setSystemTime(new Date("2026-12-03T04:00:00.000Z"));
+      api.getRiderCommissionFree.mockResolvedValueOnce({ ...activeWeek, enabled: false }).mockResolvedValue(activeWeek);
+      const view = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+
+      // 61 seconds after the answer, before the tick that would read it again.
+      await act(async () => {
+        jest.advanceTimersByTime(60_990);
+      });
+      await view.rerender(<OfferCard offer={{ ...weekOffer, id: "ord_2" }} onAccept={jest.fn()} />);
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+      expect(screen.getByText("Of the ₱89.00 delivery fee")).toBeTruthy();
+      expect(screen.queryByText(/80%/)).toBeNull();
+    });
+
     it("reads again on a card reopened after the week is switched off, and only then states the share", async () => {
       jest.setSystemTime(new Date("2026-12-03T04:00:00.000Z"));
       api.getRiderCommissionFree.mockResolvedValueOnce(activeWeek).mockResolvedValue({ ...activeWeek, enabled: false });

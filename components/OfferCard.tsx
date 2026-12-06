@@ -76,7 +76,7 @@ export function OfferCard({
   const { route, loading: routeLoading } = useRoute({ from: pickup, to: dropoff });
   // The normal share is stated only when the commission-free week cannot apply (`offerPayLines`).
   const freeWeek = useCommissionFree(!isCashOrder(offer));
-  const pay = offerPayLines(offer, freeWeek.read, freeWeek.nowMs);
+  const pay = offerPayLines(offer, freeWeek.read);
   const payDetail = pay.detail;
   const routeNote = routeNoteBesideSummary(route);
   const readyLabel = pickupReadyLabel(offer);

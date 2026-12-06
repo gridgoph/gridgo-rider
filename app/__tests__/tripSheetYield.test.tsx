@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { useState } from "react";
 import { AppState } from "react-native";
 
 import { ShellOffer } from "@/components/ShellOffer";
@@ -186,8 +187,52 @@ it("shows a failure on the trip screen when the sheet had stepped aside for an o
   expect(screen.getByText("Network request failed")).toBeTruthy();
   await fireEvent.press(screen.getByText("Try again"));
   expect(retry).toHaveBeenCalledTimes(1);
-  expect(useTripActions.getState().actions).toEqual({});
 });
+
+/** The trip screen: its notice, and the sheet its Try again opens. */
+function TripScreen({ step }: { step: "start" | "arrived_packed" }) {
+  const [open, setOpen] = useState(false);
+  const Sheet = step === "start" ? StartDeliverySheet : ArrivedPackedSheet;
+  return (
+    <>
+      <TripActionNotice orderId="ord_trip" step={step} onRetry={() => setOpen(true)} />
+      {open ? <Sheet /> : null}
+    </>
+  );
+}
+
+it.each([
+  ["Set off", "start", "Trip not started", "transitionOrder"],
+  ["Already packed", "arrived_packed", "Already packed: not recorded", "markArrivedPacked"],
+] as const)(
+  "%s: a failure survives Try again while an offer banner is up, until a retry is actually sent",
+  async (_name, step, title, call) => {
+    api[call].mockRejectedValueOnce(new Error("Network request failed"));
+    const sheet = await render(step === "start" ? <StartDeliverySheet /> : <ArrivedPackedSheet />);
+    await fireEvent.press(screen.getByText(step === "start" ? "Yes, I am leaving now" : "Yes, it was packed"));
+    await sheet.unmount();
+    expect(api[call]).toHaveBeenCalledTimes(1);
+
+    // An offer banner is live; the reopened sheet steps aside at once.
+    setShellShownOffer("ord_offer");
+    await render(<TripScreen step={step} />);
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(mockNavigation.dispatch).toHaveBeenCalledWith(POP);
+    expect(api[call]).toHaveBeenCalledTimes(1);
+    // Nothing was sent again, so the failure and its Try again are still there.
+    // (The mocked pop leaves the sheet mounted; Set off's sheet repeats the title.)
+    expect(screen.getAllByText(title).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Try again").length).toBeGreaterThan(0);
+
+    // With the offer gone, the retry is sent: only then does the failure go.
+    await act(async () => setShellShownOffer(null));
+    api[call].mockResolvedValueOnce({ ...atShop, state: "out_for_delivery" } as Order);
+    await fireEvent.press(screen.getByText(step === "start" ? "Yes, I am leaving now" : "Yes, it was packed"));
+    expect(api[call]).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(title)).toBeNull();
+    expect(useTripActions.getState().actions).toEqual({});
+  },
+);
 
 it("keeps Already packed to one request across a dismissal, the same way", async () => {
   const request = held<Order>();

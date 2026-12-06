@@ -85,7 +85,7 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
   const amounts = cashAmountsOf(offer);
   // The normal share is stated only when the commission-free week cannot apply (`offerPayLines`).
   const freeWeek = useCommissionFree(!cash);
-  const pay = offerPayLines(offer, freeWeek.read, freeWeek.nowMs);
+  const pay = offerPayLines(offer, freeWeek.read);
   const [haveCash, setHaveCash] = useState<{ id: string; value: boolean }>({ id: offer.id, value: false });
   const cashReady = !cash || (amounts != null && haveCash.id === offer.id && haveCash.value);
 

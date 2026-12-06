@@ -4,7 +4,7 @@ import * as api from "@/lib/api";
 import { COMMISSION_FREE_FRESH_MS, type CommissionFreeRead } from "@/lib/commissionFree";
 import { useSession } from "@/store/session";
 
-/** How often the clock the offer is judged against moves, and staleness is noticed. */
+/** How often an idle card renders again, so the week's end and a stale answer are noticed. */
 const TICK_MS = 5_000;
 
 type Held = CommissionFreeRead & { userId: string };
@@ -36,26 +36,26 @@ function readFor(userId: string): Promise<Held> {
 }
 
 /**
- * The rider's commission-free status (`GET /me/rider-commission-free`) and the
- * current clock, for an offer to decide which pay line it may state
- * (`offerPayLines` in `lib/commissionFree.ts`).
+ * The rider's commission-free status (`GET /me/rider-commission-free`), for an
+ * offer to decide which pay line it may state (`offerPayLines` in
+ * `lib/commissionFree.ts`), which judges the answer's age and the week's end
+ * against the clock at each render.
  *
- * A read older than a minute is read again, never trusted: the clock moves on
- * a slow tick, so a card that stays open past the week's end, or past a
- * minute, stops relying on what it read. Until a fresh read is in hand `read`
- * is null, and the offer says only what is true for every rider.
+ * An answer older than a minute is read again. The timer only makes an idle
+ * card render again, so it notices the week's end or a stale answer; it is
+ * never the clock the decision uses.
  */
-export function useCommissionFree(enabled = true): { read: CommissionFreeRead | null; nowMs: number } {
+export function useCommissionFree(enabled = true): { read: CommissionFreeRead | null } {
   const userId = useSession((s) => s.user?.id ?? null);
   const [held, setHeld] = useState<Held | null>(() => last);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [, setTick] = useState(0);
 
   useEffect(() => {
     if (!enabled || !userId) return;
     let cancelled = false;
     const check = () => {
       const now = Date.now();
-      setNowMs(now);
+      setTick((tick) => tick + 1);
       if (fresh(last, userId, now)) {
         setHeld(last);
         return;
@@ -73,7 +73,8 @@ export function useCommissionFree(enabled = true): { read: CommissionFreeRead | 
     };
   }, [enabled, userId]);
 
-  return { read: userId && fresh(held, userId, nowMs) ? held : null, nowMs };
+  // Only this rider's answer; its age is judged where it is used.
+  return { read: userId && held?.userId === userId ? held : null };
 }
 
 /** Test seam. */

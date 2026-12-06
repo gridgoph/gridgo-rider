@@ -15,8 +15,9 @@ import { useActiveTrip } from "@/store/activeTrip";
  *
  * - while one is pending, a second confirm sends nothing;
  * - success moves the trip on exactly as before, whether the sheet is still up;
- * - a failure stays until the rider tries again or closes it, and the trip
- *   screen shows it (`components/TripActionNotice.tsx`).
+ * - a failure stays until a retry is actually sent or the rider closes the
+ *   sheet showing it, and the trip screen shows it meanwhile
+ *   (`components/TripActionNotice.tsx`).
  *
  * In memory only: a request in flight does not outlive the app.
  */

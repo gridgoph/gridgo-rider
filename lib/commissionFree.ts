@@ -160,11 +160,15 @@ export type OfferPayLines = {
  *   no percentage. True for every rider: the payout is the floor either way.
  *
  * Never a figure above the server's `riderPayoutMinor`; nothing is computed.
+ *
+ * `nowMs` is the clock at this render, sampled here by default: the week's
+ * end and the answer's age are judged against it, never a time held over
+ * from a timer tick.
  */
 export function offerPayLines(
   offer: Parameters<typeof riderPay>[0] & { reviewData?: boolean },
   read: CommissionFreeRead | null,
-  nowMs: number,
+  nowMs: number = Date.now(),
 ): OfferPayLines {
   const pay = riderPay(offer);
   if (!pay.split || offer.reviewData === true || upliftRuledOut(read, nowMs)) {
