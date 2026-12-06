@@ -133,7 +133,18 @@ export default function DeliveryProofScreen() {
   const refusalAction = useRefusalAction(id, "delivery");
   const [storage, setStorage] = useState<"available" | "unavailable" | "unknown">("unknown");
   const [receiptHandedOver, setReceiptHandedOver] = useState(false);
+  // The code as typed lives in its field (`HandoverCodeCard`). As state the
+  // screen holds only the complete code, so a digit that does not complete or
+  // break it re-renders nothing here; and, from when the prompt last closed,
+  // the half-typed text it reopens with — for this job only.
   const [otp, setOtp] = useState("");
+  const [codeDraft, setCodeDraft] = useState<{ id: string | null; text: string }>({ id: null, text: "" });
+  const draftText = codeDraft.id === id ? codeDraft.text : "";
+  const keepDraft = useCallback((text: string) => setCodeDraft({ id, text }), [id]);
+  const resetCode = useCallback(() => {
+    setCodeDraft({ id: null, text: "" });
+    setOtp("");
+  }, []);
   const [refusal, setRefusal] = useState<HandoverRefusal | null>(null);
   const [actionBarHeight, setActionBarHeight] = useState(0);
   const [escalated, setEscalated] = useState(false);
@@ -278,7 +289,7 @@ export default function DeliveryProofScreen() {
   const [previousId, setPreviousId] = useState(id);
   if (previousId !== id) {
     setPreviousId(id);
-    setOtp("");
+    resetCode();
     setRefusal(null);
     setEscalated(false);
     setEscalateError(null);
@@ -480,7 +491,7 @@ export default function DeliveryProofScreen() {
       const codeRefusal = handoverRefusal(e);
       if (codeRefusal) {
         setRefusal(codeRefusal);
-        setOtp("");
+        resetCode();
         // The client is still there: ask them to read it again, full screen.
         setPromptOpen(true);
         return;
@@ -524,7 +535,7 @@ export default function DeliveryProofScreen() {
   }
 
   function changeCode(value: string) {
-    setOtp(value);
+    setOtp(/^\d{6}$/.test(value) ? value : "");
     if (refusal?.kind === "mismatch") setRefusal(null);
     setSubmitError(null);
   }
@@ -642,7 +653,9 @@ export default function DeliveryProofScreen() {
       {promptShown ? (
         <HandoverCodePrompt
           stickyActionHeight={actionBarHeight}
-          otp={otp}
+          key={id ?? ""}
+          otp={draftText}
+          onDraft={keepDraft}
           onChange={changeCode}
           onClose={() => setPromptOpen(false)}
           disabled={busy || escalating}

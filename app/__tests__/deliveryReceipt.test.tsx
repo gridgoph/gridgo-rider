@@ -211,7 +211,7 @@ const atDoor = {
 const receipt: AcknowledgementReceipt = {
   version: 1,
   orderId: "ord_1",
-  orderNumber: "ord_1",
+  orderNumber: "ord_3ff0128e105a",
   arNumber: "AR-0000000001",
   issuedAt: "2026-10-21T01:00:00.000Z",
   issuedTo: "José Muñoz",
@@ -329,7 +329,7 @@ describe("the acknowledgement receipt at the door", () => {
       await render(<DeliveryProofScreen />);
       await screen.findByText("AR-0000000001");
 
-      expect(screen.getByText("ord_1")).toBeTruthy();
+      expect(screen.getByText("3FF0-128E-105A")).toBeTruthy();
       expect(screen.getByText("José Muñoz")).toBeTruthy();
       expect(screen.getByText(/Oct/)).toBeTruthy();
       expect(screen.getByText("Flyers")).toBeTruthy();

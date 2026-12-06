@@ -302,6 +302,11 @@ export type Order = {
    */
   riderCommissionBps?: number | null;
   riderPayoutMinor?: number | null;
+  /**
+   * A review (test) order. Its delivery never earns the commission-free
+   * uplift (gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`).
+   */
+  reviewData?: boolean;
   /** GRIDGO's share. Typed for completeness; never rendered. */
   platformDeliveryShareMinor?: number | null;
   /** Straight-line metres the fee band was derived from. */
