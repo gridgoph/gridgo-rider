@@ -1,7 +1,14 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { OfferCard } from "@/components/OfferCard";
+import { resetCommissionFreeForTests } from "@/hooks/useCommissionFree";
 import type { Order } from "@/lib/api";
+import { useSession } from "@/store/session";
+
+jest.mock("@/lib/api", () => ({
+  ...jest.requireActual("@/lib/api"),
+  getRiderCommissionFree: jest.fn(),
+}));
 
 jest.mock("@/components/TripMap", () => ({
   TripMap: () => null,
@@ -111,7 +118,129 @@ describe("OfferCard decision copy", () => {
 });
 
 describe("OfferCard earnings", () => {
+  afterEach(() => {
+    useSession.setState({ user: null } as never);
+    resetCommissionFreeForTests();
+  });
+
+  const api = jest.requireMock("@/lib/api") as { getRiderCommissionFree: jest.Mock };
+  const weekOffer = { ...offer, deliveryFeeMinor: 8900, riderCommissionBps: 8000, riderPayoutMinor: 7120 };
+  const activeWeek = {
+    enabled: true,
+    state: "active",
+    commissionFreeStartDate: "2026-11-27",
+    commissionFreeEndDate: "2026-12-04T15:59:59.999Z",
+    totalDays: 7,
+    day: 7,
+    riderCommissionBps: 10000,
+  };
+  const signIn = () => useSession.setState({ user: { id: "user_rider", role: "rider" } } as never);
+  const advance = async (ms: number) => {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+    });
+    // The status read answers on later turns of the promise queue.
+    for (let turn = 0; turn < 10; turn += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+  };
+
+  describe("and the commission-free week (review of gridgo-rider#254)", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      // 11:59:54 PM in Manila on the week's last day.
+      jest.setSystemTime(new Date("2026-12-04T15:59:54.000Z"));
+      api.getRiderCommissionFree.mockReset();
+      signIn();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("gives an ineligible rider's review offer the normal line, never a commission-free promise", async () => {
+      api.getRiderCommissionFree.mockResolvedValue({ ...activeWeek, state: "before_first_delivery", commissionFreeStartDate: null, commissionFreeEndDate: null, day: 0 });
+      await render(<OfferCard offer={{ ...weekOffer, reviewData: true }} onAccept={jest.fn()} />);
+      await advance(10);
+
+      expect(screen.getByText("YOU EARN")).toBeTruthy();
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+      expect(screen.queryByText(/commission-free|at least/i)).toBeNull();
+    });
+
+    it("drops the floor wording at midnight, for a second offer on the same card", async () => {
+      api.getRiderCommissionFree.mockResolvedValue(activeWeek);
+      const view = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+      expect(screen.getByText("Of the ₱89.00 delivery fee")).toBeTruthy();
+      expect(screen.queryByText(/commission-free|Dec 4|80%/i)).toBeNull();
+
+      await view.rerender(<OfferCard offer={{ ...weekOffer, id: "ord_2" }} onAccept={jest.fn()} />);
+      await advance(10_000);
+      expect(screen.getByText("YOU EARN")).toBeTruthy();
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+    });
+
+    it("judges midnight by the clock at render, between timer ticks", async () => {
+      api.getRiderCommissionFree.mockResolvedValue(activeWeek);
+      const view = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+
+      // 12:00:00.060 AM Manila: past the last tick at 11:59:59, before the next.
+      await act(async () => {
+        jest.advanceTimersByTime(6_050);
+      });
+      await view.rerender(<OfferCard offer={{ ...weekOffer, id: "ord_2" }} onAccept={jest.fn()} />);
+      expect(screen.getByText("YOU EARN")).toBeTruthy();
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+    });
+
+    it("stops trusting an 'off' answer the moment it is over a minute old", async () => {
+      jest.setSystemTime(new Date("2026-12-03T04:00:00.000Z"));
+      api.getRiderCommissionFree.mockResolvedValueOnce({ ...activeWeek, enabled: false }).mockResolvedValue(activeWeek);
+      const view = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+
+      // 61 seconds after the answer, before the tick that would read it again.
+      await act(async () => {
+        jest.advanceTimersByTime(60_990);
+      });
+      await view.rerender(<OfferCard offer={{ ...weekOffer, id: "ord_2" }} onAccept={jest.fn()} />);
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+      expect(screen.getByText("Of the ₱89.00 delivery fee")).toBeTruthy();
+      expect(screen.queryByText(/80%/)).toBeNull();
+    });
+
+    it("reads again on a card reopened after the week is switched off, and only then states the share", async () => {
+      jest.setSystemTime(new Date("2026-12-03T04:00:00.000Z"));
+      api.getRiderCommissionFree.mockResolvedValueOnce(activeWeek).mockResolvedValue({ ...activeWeek, enabled: false });
+      const first = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+      await first.unmount();
+
+      await advance(58_000);
+      await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
+      await advance(10);
+      // 58 seconds old and still "on": no promise is made from it either way.
+      expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
+      expect(screen.queryByText(/commission-free/i)).toBeNull();
+
+      await advance(5_000);
+      expect(api.getRiderCommissionFree).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("YOU EARN")).toBeTruthy();
+      expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
+    });
+  });
+
   it("leads with the rider's share and names the gross fee under it", async () => {
+    // A fresh read that says the week is off: the share is stated.
+    api.getRiderCommissionFree.mockResolvedValue({ ...activeWeek, enabled: false });
+    signIn();
     await render(
       <OfferCard
         offer={{ ...offer, deliveryFeeMinor: 2500, riderCommissionBps: 8500, riderPayoutMinor: 2125 }}
@@ -119,7 +248,7 @@ describe("OfferCard earnings", () => {
       />,
     );
 
-    expect(screen.getByText("YOU EARN")).toBeTruthy();
+    expect(await screen.findByText("YOU EARN")).toBeTruthy();
     expect(screen.getByText("₱21.25")).toBeTruthy();
     expect(screen.getByText("85% of the ₱25.00 delivery fee")).toBeTruthy();
     expect(screen.getAllByTestId("earning-mark", { includeHiddenElements: true })).toHaveLength(1);

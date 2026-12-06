@@ -1,4 +1,5 @@
 import { Check, X } from "lucide-react-native";
+import { memo } from "react";
 import { Text, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
 
@@ -9,7 +10,8 @@ type Props = {
   index: number;
   check: PickupCheckDefinition;
   answer: CheckAnswer;
-  onAnswer: (passed: boolean) => void;
+  /** Named by the check, so one stable function serves every row. */
+  onAnswer: (code: PickupCheckDefinition["code"], passed: boolean) => void;
   disabled?: boolean;
   /**
    * An answer given another way, in place of Pass / Problem. The quantity
@@ -29,8 +31,11 @@ type Props = {
  * The chosen answer is a filled pill with a glyph and a word, so it survives
  * greyscale and a phone held in sunlight. Neither answer is yellow — the
  * screen's one yellow is the button that commits all six.
+ *
+ * Memoised: a digit typed into the count re-renders the pickup screen, and
+ * the five rows it did not touch have nothing new to draw.
  */
-export function PickupCheckRow({
+export const PickupCheckRow = memo(function PickupCheckRow({
   index,
   check,
   answer,
@@ -60,21 +65,21 @@ export function PickupCheckRow({
             label="Pass"
             selected={answer === true}
             disabled={disabled}
-            onPress={() => onAnswer(true)}
+            onPress={() => onAnswer(check.code, true)}
             icon={<Check size={16} color={answer === true ? colors.accentOn : colors.textSecondary} strokeWidth={3} />}
           />
           <Answer
             label="Problem"
             selected={answer === false}
             disabled={disabled}
-            onPress={() => onAnswer(false)}
+            onPress={() => onAnswer(check.code, false)}
             icon={<X size={16} color={answer === false ? colors.accentOn : colors.textSecondary} strokeWidth={3} />}
           />
         </View>
       )}
     </View>
   );
-}
+});
 
 function Answer({
   label,

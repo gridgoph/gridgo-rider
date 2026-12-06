@@ -1,4 +1,6 @@
 import type { WalletDelivery } from "@/lib/api";
+import { formatPhp } from "@/lib/api";
+import { riderPay, riderPayDetail } from "@/lib/riderPay";
 import type { CommissionFree } from "@/lib/riderOnboarding";
 
 /**
@@ -111,4 +113,97 @@ export function freeDeliveriesByOrder(deliveries: readonly WalletDelivery[] | nu
     if (row.commissionFree && !row.redeliveryId && !rows.has(row.orderId)) rows.set(row.orderId, row);
   }
   return rows;
+}
+
+/** A status read older than this says nothing about now: a Super Admin can switch the week off. */
+export const COMMISSION_FREE_FRESH_MS = 60_000;
+
+/**
+ * One read of `GET /me/rider-commission-free`. `ok: false` is a read that
+ * failed; `perk: null` with `ok: true` is an API without the week.
+ */
+export type CommissionFreeRead = { ok: boolean; perk: CommissionFree | null; atMs: number };
+
+/**
+ * The two instants a held read changes meaning: after `staleAtMs` it is too
+ * old to trust, and after `endsAtMs` its active week is over. Both belong to
+ * the rider's status, not to any one offer; `useCommissionFree` turns each
+ * into state at that exact instant, so a memoised render sees it change.
+ */
+export function commissionFreeInstants(read: CommissionFreeRead | null): {
+  staleAtMs: number | null;
+  endsAtMs: number | null;
+} {
+  if (!read) return { staleAtMs: null, endsAtMs: null };
+  const perk = read.perk;
+  const end = perk?.state === "active" && perk.commissionFreeEndDate ? Date.parse(perk.commissionFreeEndDate) : NaN;
+  return { staleAtMs: read.atMs + COMMISSION_FREE_FRESH_MS, endsAtMs: Number.isFinite(end) ? end : null };
+}
+
+/**
+ * What an offer may rely on: the rider's last status read, whether it is
+ * already too old to trust, and whether its active week is already over.
+ * `stale` and `ended` are inputs, never computed from a clock inside the pay
+ * calculation, which the React Compiler memoises (review of gridgo-rider#254).
+ */
+export type CommissionFreeView = { read: CommissionFreeRead | null; stale: boolean; ended: boolean };
+
+/** The view of `read` at `nowMs`. For a first render and for tests; the hook keeps it current. */
+export function commissionFreeViewAt(read: CommissionFreeRead | null, nowMs: number): CommissionFreeView {
+  const { staleAtMs, endsAtMs } = commissionFreeInstants(read);
+  return {
+    read,
+    stale: staleAtMs != null && nowMs > staleAtMs,
+    ended: endsAtMs != null && nowMs > endsAtMs,
+  };
+}
+
+/** Whether a fresh status read rules the uplift out: the week is off, absent from the API, or over. */
+function upliftRuledOut(view: CommissionFreeView | null): boolean {
+  if (!view?.read?.ok || view.stale) return false;
+  const read = view.read;
+  const perk = read.perk;
+  if (!perk || !perk.enabled || perk.state === "ended") return true;
+  return perk.state === "active" && view.ended;
+}
+
+export type OfferPayLines = {
+  label: "You earn" | "You earn at least";
+  earnedMinor: number;
+  detail: string | null;
+};
+
+/**
+ * What an offer says the rider takes home.
+ *
+ * The offer carries the normal share (`riderPayoutMinor`, `riderCommissionBps`).
+ * The commission-free uplift is decided by the server when the delivery
+ * completes, and whether this rider and this order qualify is not on the
+ * offer (gridgo-api `docs/RIDER_COMMISSION_FREE_API.md`). So the app promises
+ * no uplift and names no date (review of gridgo-rider#254):
+ *
+ * - the normal line — the payout and its share of the fee — when the uplift
+ *   cannot apply: a review order, or a fresh status read that says the week is
+ *   off or over by the current clock;
+ * - otherwise "You earn at least" the payout, beside the delivery fee and with
+ *   no percentage. True for every rider: the payout is the floor either way.
+ *
+ * Never a figure above the server's `riderPayoutMinor`; nothing is computed.
+ *
+ * Pass the whole `CommissionFreeView` from `useCommissionFree`: its `stale` and
+ * `ended` flags flip at those instants, so a memoised call is recomputed then.
+ */
+export function offerPayLines(
+  offer: Parameters<typeof riderPay>[0] & { reviewData?: boolean },
+  view: CommissionFreeView | null,
+): OfferPayLines {
+  const pay = riderPay(offer);
+  if (!pay.split || offer.reviewData === true || upliftRuledOut(view)) {
+    return { label: "You earn", earnedMinor: pay.earnedMinor, detail: riderPayDetail(pay) };
+  }
+  return {
+    label: "You earn at least",
+    earnedMinor: pay.earnedMinor,
+    detail: `Of the ${formatPhp(pay.deliveryFeeMinor)} delivery fee`,
+  };
 }

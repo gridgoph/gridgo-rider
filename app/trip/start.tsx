@@ -1,15 +1,14 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 
 import { ConfirmSheetBody } from "@/components/ConfirmSheetBody";
 import { InlineNotice } from "@/components/InlineNotice";
 import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
 import { useTripOrder } from "@/hooks/useTripOrder";
+import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
 import { dropoffLabel } from "@/lib/riderOrder";
-import type { RiderRefusal } from "@/lib/riderRefusals";
-import { useActiveTrip } from "@/store/activeTrip";
+import { clearTripActionFailure, runTripAction, useTripAction } from "@/store/tripActions";
 
 /**
  * Leaving the shop with the package.
@@ -20,36 +19,35 @@ import { useActiveTrip } from "@/store/activeTrip";
  * by dragging down or the back gesture, and cancelling costs nothing.
  */
 export default function StartDeliverySheet() {
-  const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
-  const setOrder = useActiveTrip((s) => s.setOrder);
-
-  const [busy, setBusy] = useState(false);
-  const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
+  // The request is the job's, not this sheet's (`store/tripActions.ts`).
+  const action = useTripAction(id, "start");
+  // A job offer closes this sheet, unanswered, so the offer can be seen.
+  const { dismiss } = useTripSheetYield(action);
+  const busy = action?.status === "pending";
+  const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function start() {
     if (!order) return;
-    setBusy(true);
-    setSubmitError(null);
-    try {
-      setOrder(await api.transitionOrder(order.id, "out_for_delivery"));
-      router.back();
-    } catch (e) {
-      setSubmitError(
-        api.tripRefusal(
-          e,
-          "The trip did not start. Try again before you leave the shop.",
-        ),
-      );
-    } finally {
-      setBusy(false);
-    }
+    const result = await runTripAction(
+      order.id,
+      "start",
+      () => api.transitionOrder(order.id, "out_for_delivery"),
+      "The trip did not start. Try again before you leave the shop.",
+    );
+    if (result === "done") dismiss();
+  }
+
+  // Closing after reading a failure: it has been seen, the trip screen need not repeat it.
+  function close() {
+    if (id) clearTripActionFailure(id, "start");
+    dismiss();
   }
 
   if (loading) {
-    return <ConfirmSheetSkeleton cancelLabel="Not yet" onCancel={() => router.back()} />;
+    return <ConfirmSheetSkeleton cancelLabel="Not yet" onCancel={close} />;
   }
 
   if (!order) {
@@ -61,7 +59,7 @@ export default function StartDeliverySheet() {
           title="This job did not load"
           body={loadError ?? "Go back to your trip and try again."}
           actionLabel="Back to the trip"
-          onAction={() => router.back()}
+          onAction={close}
         />
       </View>
     );
@@ -76,7 +74,7 @@ export default function StartDeliverySheet() {
       busy={busy}
       busyLabel="Recording…"
       onConfirm={() => void start()}
-      onCancel={() => router.back()}
+      onCancel={close}
     >
       {submitError ? (
         <InlineNotice
@@ -84,7 +82,7 @@ export default function StartDeliverySheet() {
           icon="circle-x"
           title="Trip not started"
           body={submitError.message}
-          {...(submitError.step ? { actionLabel: "Back to the trip", onAction: () => router.back() } : {})}
+          {...(submitError.step ? { actionLabel: "Back to the trip", onAction: close } : {})}
         />
       ) : (
         <Text className="text-caption text-text-muted">

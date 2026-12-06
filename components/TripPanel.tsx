@@ -13,6 +13,7 @@ import { groupOrderOf } from "@/lib/groupOrder";
 import { isHomePrinter } from "@/lib/homePrinter";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
+import { TripActionNotice } from "@/components/TripActionNotice";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import type { LocationFreshness } from "@/lib/locationFreshness";
@@ -23,6 +24,7 @@ import type { TripChatParty } from "@/lib/tripChat";
 import type { NextStop } from "@/lib/tripNav";
 import type { CashStage } from "@/lib/cash";
 import { tripStepNote, type TripStepAction, type TripStepKey } from "@/lib/tripSteps";
+import { useTripAction } from "@/store/tripActions";
 
 type Props = {
   trip: Order;
@@ -75,6 +77,9 @@ export function TripPanel({
   const signOff = owesSignOff(trip) ? signOffPrompt(trip) : null;
   const backup = useGroupBackup(step === "done" ? null : trip);
   const backupOpen = backup.load.status === "ready" && backup.load.backup.unlocked;
+  // Set off, sent from its sheet: still recording after the sheet has gone.
+  const setOff = useTripAction(trip.id, "start");
+  const saving = busy || setOff?.status === "pending";
 
   if (step === "done") {
     return (
@@ -145,6 +150,8 @@ export function TripPanel({
 
       <ContactBar trip={trip} party={party} directions={phase === "pickup_blocked" ? undefined : directions} />
 
+      {phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" onRetry={onAction} /> : null}
+
       {error ? (
         <View className="flex-row items-start gap-2" accessibilityRole="alert">
           <View className="pt-0.5">
@@ -157,7 +164,7 @@ export function TripPanel({
       {action.kind === "none" ? (
         <SecondaryButton label="Open my alerts" onPress={() => router.push("/alerts")} size="large" />
       ) : (
-        <PrimaryButton label={busy ? "Saving…" : action.label} onPress={onAction} disabled={busy} size="large" />
+        <PrimaryButton label={saving ? "Saving…" : action.label} onPress={onAction} disabled={saving} size="large" />
       )}
 
       <Pressable

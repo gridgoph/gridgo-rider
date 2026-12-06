@@ -1,6 +1,6 @@
 import * as WebBrowser from "expo-web-browser";
 import { ExternalLink, FileImage, FileText } from "lucide-react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { ArtworkPreview } from "@/components/ArtworkPreview";
@@ -10,7 +10,7 @@ import { getFile, getDownloadUrl, type Order, type StoredFile } from "@/lib/api"
 import { describeArtwork, isArtworkImage, readOrderArtwork, orderArtwork, type ArtworkReference, type PreviewLink } from "@/lib/orderArtwork";
 
 /** All production files, each with independent loading and recovery. */
-export function ArtworkPanel({ order }: { order: Order }) {
+export const ArtworkPanel = memo(function ArtworkPanel({ order }: { order: Order }) {
   const files = orderArtwork(order);
   if (!files.length) {
     return <Text className="text-body text-text-secondary">{order.artworkName
@@ -20,7 +20,7 @@ export function ArtworkPanel({ order }: { order: Order }) {
   return <View className="gap-3">{files.map((file) => (
     <ArtworkFile key={`${order.id}:${file.fileId}`} orderId={order.id} reference={file} />
   ))}</View>;
-}
+});
 
 type FileState =
   | { kind: "loading" }
