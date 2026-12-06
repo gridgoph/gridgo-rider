@@ -97,8 +97,8 @@ export const fullBleedScreenOptions = {
 };
 
 /**
- * The call screen (`app/call.tsx`): the whole display, over everything,
- * opened by a tap or by a call ringing in.
+ * The call screen (`app/call.tsx`): the whole display, over every screen
+ * but a job offer, opened by a tap or by a call ringing in.
  *
  * Full-screen and headerless like every phone's call screen. The swipe-back
  * gesture is off, because a call is the one screen where a stray edge swipe
@@ -108,7 +108,14 @@ export const fullBleedScreenOptions = {
  * going, and `OngoingCallBar` leads back.
  */
 export const callScreenOptions = {
-  presentation: "fullScreenModal" as const,
+  /*
+    Contained, not `fullScreenModal`: iOS presents a full-screen modal above the
+    whole app, the job-offer banner (`components/ShellOffer.tsx`) included, so
+    an offer could run its clock out behind a call. A contained modal is drawn
+    inside the stack and the banner stays on top. Android treats both the same
+    (react-native-screens' `ScreenViewManager`), so nothing changes there.
+  */
+  presentation: "containedModal" as const,
   headerShown: false,
   gestureEnabled: false,
   animation: "fade" as const,

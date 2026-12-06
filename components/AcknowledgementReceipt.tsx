@@ -10,6 +10,7 @@ import {
   receiptMoney,
   type AcknowledgementReceipt as Receipt,
 } from "@/lib/acknowledgementReceipt";
+import { orderReference } from "@/lib/orderReference";
 
 type Props = {
   receipt: Receipt;
@@ -46,7 +47,8 @@ export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ rec
       </View>
 
       <View>
-        <SpecRow label="Order number" value={receipt.orderNumber} />
+        {/* The API sends the order's key; the person signing reads the client's reference. */}
+        <SpecRow label="Order number" value={orderReference(receipt.orderNumber) ?? receipt.orderNumber} />
         <SpecRow label="Date" value={receiptIssuedLabel(receipt.issuedAt)} />
         <SpecRow label="Issued to" value={receipt.issuedTo} last />
       </View>

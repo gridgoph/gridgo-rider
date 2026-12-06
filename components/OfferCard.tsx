@@ -12,16 +12,17 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { OrderReference } from "@/components/OrderReference";
 import { StopList } from "@/components/StopList";
 import { TripMap } from "@/components/TripMap";
+import { useCommissionFree } from "@/hooks/useCommissionFree";
 import { useRoute } from "@/hooks/useRoute";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import { cashAmountsOf, isCashOrder } from "@/lib/cash";
+import { offerPayLines } from "@/lib/commissionFree";
 import { offerDistanceLabel } from "@/lib/dispatchOffer";
 import { homeOfferPickup } from "@/lib/homePrinter";
 import { routeNoteBesideSummary, routeSummaryLabel } from "@/lib/osrm";
 import { pickupReadyLabel } from "@/lib/pickupReady";
 import { feeDistanceLabel, pickupLabel, stopLatLng } from "@/lib/riderOrder";
-import { riderPay, riderPayDetail } from "@/lib/riderPay";
 import { tripDestination } from "@/lib/tripNav";
 
 /** Small enough to keep the whole decision on one screen, big enough to orient. */
@@ -73,8 +74,10 @@ export function OfferCard({
   const destination = tripDestination(offer);
   const dropoff = destination.point;
   const { route, loading: routeLoading } = useRoute({ from: pickup, to: dropoff });
-  const pay = riderPay(offer);
-  const payDetail = riderPayDetail(pay);
+  // The commission-free week can raise what this pays, at delivery (`offerPayLines`).
+  const freeWeek = useCommissionFree(!isCashOrder(offer));
+  const pay = offerPayLines(offer, freeWeek.perk, freeWeek.atMs);
+  const payDetail = freeWeek.known ? pay.detail : null;
   const routeNote = routeNoteBesideSummary(route);
   const readyLabel = pickupReadyLabel(offer);
   // A home printer's pin is not on the offer, so there is no route to draw:
@@ -107,7 +110,7 @@ export function OfferCard({
       <View className="gap-1">
         <View className="flex-row items-end justify-between gap-4">
           <View className="gap-0.5">
-            <Text className="text-overline text-text-muted">YOU EARN</Text>
+            <Text className="text-overline text-text-muted">{pay.label.toUpperCase()}</Text>
             <EarningAmount minor={pay.earnedMinor} size="h1" className="self-start" />
             {feeDistanceLabel(offer.deliveryDistanceMeters) ? (
               <Text className="text-caption text-text-muted">

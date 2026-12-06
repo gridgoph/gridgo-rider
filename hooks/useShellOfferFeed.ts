@@ -40,27 +40,36 @@ export function coveredOfferHoldMs(expiresAt: string | null, serverOffsetMs: num
 
 /**
  * The sheets that step aside for a job offer: the update notice, the
- * notifications explainer, and a confirmation the rider has not answered yet
- * (Sign out, Clear notifications), which is answered the safe way. Each is a
- * native sheet nothing in React can draw over — so each closes instead.
+ * notifications explainer, a confirmation the rider has not answered yet
+ * (Sign out, Clear notifications), which is answered the safe way, and a trip
+ * confirmation (Set off, Already packed), which is left unanswered and can be
+ * opened again. Each is a native sheet nothing in React can draw over — so
+ * each closes instead.
  */
-export function offerYieldingSheetOpen(input: { updateSheet: boolean; pushPrompt: boolean; confirm: boolean }): boolean {
-  return input.updateSheet || input.pushPrompt || input.confirm;
+export function offerYieldingSheetOpen(input: {
+  updateSheet: boolean;
+  pushPrompt: boolean;
+  confirm: boolean;
+  tripSheet?: boolean;
+}): boolean {
+  return input.updateSheet || input.pushPrompt || input.confirm || Boolean(input.tripSheet);
 }
 
 export function useYieldingSheetOpen(): boolean {
   const updateSheet = useAppUpdate((s) => s.open != null);
   const pushPrompt = usePushPromptStore((s) => s.open);
   const confirm = useSheets((s) => Boolean(s.confirm && !s.confirm.settled));
-  return offerYieldingSheetOpen({ updateSheet, pushPrompt, confirm });
+  const tripSheet = useSheets((s) => s.tripSheet);
+  return offerYieldingSheetOpen({ updateSheet, pushPrompt, confirm, tripSheet });
 }
 
 function yieldingSheetOpenNow(): boolean {
-  const confirm = useSheets.getState().confirm;
+  const { confirm, tripSheet } = useSheets.getState();
   return offerYieldingSheetOpen({
     updateSheet: useAppUpdate.getState().open != null,
     pushPrompt: usePushPromptStore.getState().open,
     confirm: Boolean(confirm && !confirm.settled),
+    tripSheet,
   });
 }
 

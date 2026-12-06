@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { StatusChip, type StatusIconName, type StatusTone } from "@/components/StatusChip";
@@ -15,7 +16,8 @@ import {
 type Props = {
   item: PickupCountItem;
   counted: number | null;
-  onChange: (counted: number | null) => void;
+  /** Named by the line, so one stable function serves every field. */
+  onChange: (item: PickupCountItem, counted: number | null) => void;
   disabled?: boolean;
 };
 
@@ -39,8 +41,10 @@ const VERDICT_STYLE: Record<
  * Once a number is in, the verdict says it in words ("20 short"), so the
  * rider and the supplier can both read the problem off the phone in sunlight
  * and in greyscale.
+ *
+ * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
-export function PickupCountField({ item, counted, onChange, disabled = false }: Props) {
+export const PickupCountField = memo(function PickupCountField({ item, counted, onChange, disabled = false }: Props) {
   const colors = useThemeColors();
   const verdict = countVerdict(item.expectedQuantity, counted);
   const label = verdictLabel(verdict);
@@ -65,7 +69,7 @@ export function PickupCountField({ item, counted, onChange, disabled = false }: 
       <View className={disabled ? "gg-disabled" : undefined}>
         <TextInput
           value={counted == null ? "" : String(counted)}
-          onChangeText={(text) => onChange(parseCount(text))}
+          onChangeText={(text) => onChange(item, parseCount(text))}
           editable={!disabled}
           keyboardType="number-pad"
           inputMode="numeric"
@@ -80,4 +84,4 @@ export function PickupCountField({ item, counted, onChange, disabled = false }: 
       </View>
     </View>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Text, View } from "react-native";
 
 import { ForcedByGridgo } from "@/components/ForcedByGridgo";
@@ -30,8 +31,10 @@ type Props = {
  * status chip. The screen title in the navigation bar already says which step
  * this is. The one exception is "Forced by GRIDGO", which changes what the
  * rider is checking for and so has to be read before the step starts.
+ *
+ * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
-export function TripStepHeader({ order, stopLabel, stopKind, navigate = false }: Props) {
+export const TripStepHeader = memo(function TripStepHeader({ order, stopLabel, stopKind, navigate = false }: Props) {
   return (
     <View className="gap-1">
       <Text className="text-overline text-text-muted">
@@ -58,4 +61,4 @@ export function TripStepHeader({ order, stopLabel, stopKind, navigate = false }:
       ) : null}
     </View>
   );
-}
+});

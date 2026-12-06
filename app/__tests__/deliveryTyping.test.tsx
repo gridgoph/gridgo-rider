@@ -284,3 +284,47 @@ describe("typing the receiver's name at the door", () => {
     });
   });
 });
+
+describe("typing the client's handover code at the door", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    api.health.mockResolvedValue({});
+    api.getOrder.mockResolvedValue(atDoor);
+    api.getAcknowledgementReceipt.mockResolvedValue(receipt);
+    (jest.requireMock("@/lib/api") as { getHandover: jest.Mock }).getHandover.mockResolvedValue({ otpRequired: true });
+  });
+
+  it("keeps every digit and redraws nothing heavy for each one", async () => {
+    await render(<DeliveryProofScreen />);
+    const codeInput = () => screen.getByLabelText("Client's six-digit handover code");
+    await screen.findByLabelText("Client's six-digit handover code");
+    resetCounts();
+
+    for (const code of ["0", "01", "012", "0123", "01234", "012345"]) {
+      await fireEvent.changeText(codeInput(), code);
+    }
+
+    expect(codeInput().props.value).toBe("012345");
+    // The screen under the prompt redraws once, when the sixth digit completes
+    // the code; before, it redrew with the pad and the door photo for every digit.
+    expect(renders.screen).toBeLessThanOrEqual(1);
+    expect(renders.pad).toBeLessThanOrEqual(1);
+    expect(renders.evidence).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps a half-typed code when the prompt is closed and opened again", async () => {
+    await render(<DeliveryProofScreen />);
+    const codeInput = () => screen.getByLabelText("Client's six-digit handover code");
+    await screen.findByLabelText("Client's six-digit handover code");
+
+    await fireEvent.changeText(codeInput(), "0123");
+    await fireEvent.press(screen.getByRole("button", { name: /^close$/i }));
+    expect(screen.getByRole("button", { name: "Handover code, Not entered" })).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: /^Handover code/ }));
+    expect(codeInput().props.value).toBe("0123");
+    await fireEvent.changeText(codeInput(), "012345");
+    await fireEvent.press(screen.getByRole("button", { name: /^close$/i }));
+    expect(screen.getByRole("button", { name: "Handover code, 012345" })).toBeTruthy();
+  });
+});

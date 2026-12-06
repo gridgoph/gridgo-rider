@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 
@@ -6,6 +6,7 @@ import { ConfirmSheetBody } from "@/components/ConfirmSheetBody";
 import { InlineNotice } from "@/components/InlineNotice";
 import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
 import { useTripOrder } from "@/hooks/useTripOrder";
+import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
 import { dropoffLabel } from "@/lib/riderOrder";
 import type { RiderRefusal } from "@/lib/riderRefusals";
@@ -20,13 +21,14 @@ import { useActiveTrip } from "@/store/activeTrip";
  * by dragging down or the back gesture, and cancelling costs nothing.
  */
 export default function StartDeliverySheet() {
-  const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
   const setOrder = useActiveTrip((s) => s.setOrder);
 
   const [busy, setBusy] = useState(false);
+  // A job offer closes this sheet, unanswered, so the offer can be seen.
+  const { dismiss } = useTripSheetYield(busy);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
 
   async function start() {
@@ -35,7 +37,7 @@ export default function StartDeliverySheet() {
     setSubmitError(null);
     try {
       setOrder(await api.transitionOrder(order.id, "out_for_delivery"));
-      router.back();
+      dismiss();
     } catch (e) {
       setSubmitError(
         api.tripRefusal(
@@ -49,7 +51,7 @@ export default function StartDeliverySheet() {
   }
 
   if (loading) {
-    return <ConfirmSheetSkeleton cancelLabel="Not yet" onCancel={() => router.back()} />;
+    return <ConfirmSheetSkeleton cancelLabel="Not yet" onCancel={() => dismiss()} />;
   }
 
   if (!order) {
@@ -61,7 +63,7 @@ export default function StartDeliverySheet() {
           title="This job did not load"
           body={loadError ?? "Go back to your trip and try again."}
           actionLabel="Back to the trip"
-          onAction={() => router.back()}
+          onAction={() => dismiss()}
         />
       </View>
     );
@@ -76,7 +78,7 @@ export default function StartDeliverySheet() {
       busy={busy}
       busyLabel="Recording…"
       onConfirm={() => void start()}
-      onCancel={() => router.back()}
+      onCancel={() => dismiss()}
     >
       {submitError ? (
         <InlineNotice
@@ -84,7 +86,7 @@ export default function StartDeliverySheet() {
           icon="circle-x"
           title="Trip not started"
           body={submitError.message}
-          {...(submitError.step ? { actionLabel: "Back to the trip", onAction: () => router.back() } : {})}
+          {...(submitError.step ? { actionLabel: "Back to the trip", onAction: () => dismiss() } : {})}
         />
       ) : (
         <Text className="text-caption text-text-muted">

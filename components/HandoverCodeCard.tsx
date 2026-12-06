@@ -1,11 +1,16 @@
+import { useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { fieldInputStyle } from "@/constants/theme";
 import { useThemeColors } from "@/hooks/useTheme";
 
 type Props = {
+  /** What was typed before this field opened; it then keeps its own text. */
   otp: string;
+  /** Every change, digits only and at most six. */
   onChange: (otp: string) => void;
+  /** The text as it stands when the field closes, so reopening it carries on. */
+  onDraft?: (otp: string) => void;
   disabled?: boolean;
   /** Open the keypad at once, as the full-screen prompt does on arrival. */
   autoFocus?: boolean;
@@ -13,9 +18,25 @@ type Props = {
   group?: boolean;
 };
 
-/** One real field preserves leading zeroes and lets the rider correct any digit. */
-export function HandoverCodeCard({ otp, onChange, disabled = false, autoFocus = false, group = false }: Props) {
+/**
+ * One real field preserves leading zeroes and lets the rider correct any digit.
+ *
+ * The digits as typed live here, not on the delivery screen: the screen only
+ * needs the code once all six are in, and redrawing it — the signature pad,
+ * the door photo — for each digit is the per-keystroke cost that froze the
+ * receiver's name on a slow phone (gridgo-rider#249, 6 Dec end-to-end test).
+ */
+export function HandoverCodeCard({ otp, onChange, onDraft, disabled = false, autoFocus = false, group = false }: Props) {
   const colors = useThemeColors();
+  const [text, setText] = useState(otp);
+  const latest = useRef({ text: otp, onDraft });
+  useEffect(() => {
+    latest.current.onDraft = onDraft;
+  }, [onDraft]);
+  useEffect(() => {
+    const held = latest.current;
+    return () => held.onDraft?.(held.text);
+  }, []);
   return (
     <View className="gap-4 rounded-card border-2 border-accent bg-surface p-6">
       <View className="gap-1">
@@ -30,8 +51,13 @@ export function HandoverCodeCard({ otp, onChange, disabled = false, autoFocus = 
       <TextInput
         className="gg-field text-h2"
         style={fieldInputStyle}
-        value={otp}
-        onChangeText={(value) => onChange(value.replace(/\D/g, "").slice(0, 6))}
+        value={text}
+        onChangeText={(value) => {
+          const digits = value.replace(/\D/g, "").slice(0, 6);
+          setText(digits);
+          latest.current.text = digits;
+          onChange(digits);
+        }}
         keyboardType="number-pad"
         maxLength={6}
         autoComplete="off"

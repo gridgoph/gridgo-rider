@@ -535,7 +535,7 @@ function RootStack() {
       <Stack.Screen name="trip/map" options={fullBleedScreenOptions} />
       {/*
         A voice call with the client or the shop (16B159C0): full screen,
-        over everything, whether it was placed here or rang in.
+        over every screen but a job offer, whether it was placed here or rang in.
       */}
       <Stack.Screen name="call" options={callScreenOptions} />
       <Stack.Screen name="trip/start" options={{ ...confirmSheetScreenOptions, contentStyle: sheetContent }} />

@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 
@@ -6,6 +6,7 @@ import { ConfirmSheetBody } from "@/components/ConfirmSheetBody";
 import { InlineNotice } from "@/components/InlineNotice";
 import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
 import { useTripOrder } from "@/hooks/useTripOrder";
+import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
 import { shopDisplayName } from "@/lib/handoffSignature";
 import { isHomePrinter } from "@/lib/homePrinter";
@@ -22,13 +23,14 @@ import { useActiveTrip } from "@/store/activeTrip";
  * recorded (gridgo-api `docs/SHOP_HANDOVER_API.md`, step 1).
  */
 export default function ArrivedPackedSheet() {
-  const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
 
   const [busy, setBusy] = useState(false);
+  // A job offer closes this sheet, unanswered, so the offer can be seen.
+  const { dismiss } = useTripSheetYield(busy);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
 
   async function record() {
@@ -37,7 +39,7 @@ export default function ArrivedPackedSheet() {
     setSubmitError(null);
     try {
       setActiveOrder(await api.markArrivedPacked(order.id));
-      router.back();
+      dismiss();
     } catch (e) {
       setSubmitError(
         api.tripRefusal(e, "It was not recorded. Try again, or tell Operations in the shop chat."),
@@ -48,7 +50,7 @@ export default function ArrivedPackedSheet() {
   }
 
   if (loading) {
-    return <ConfirmSheetSkeleton cancelLabel="Not packed" onCancel={() => router.back()} />;
+    return <ConfirmSheetSkeleton cancelLabel="Not packed" onCancel={() => dismiss()} />;
   }
 
   if (!order) {
@@ -60,7 +62,7 @@ export default function ArrivedPackedSheet() {
           title="This job did not load"
           body={loadError ?? "Go back to the pickup checks and try again."}
           actionLabel="Back to the checks"
-          onAction={() => router.back()}
+          onAction={() => dismiss()}
         />
       </View>
     );
@@ -75,7 +77,7 @@ export default function ArrivedPackedSheet() {
       busy={busy}
       busyLabel="Recording…"
       onConfirm={() => void record()}
-      onCancel={() => router.back()}
+      onCancel={() => dismiss()}
     >
       {submitError ? (
         <InlineNotice
@@ -83,7 +85,7 @@ export default function ArrivedPackedSheet() {
           icon="circle-x"
           title="Not recorded"
           body={submitError.message}
-          {...(submitError.step ? { actionLabel: "Go back", onAction: () => router.back() } : {})}
+          {...(submitError.step ? { actionLabel: "Go back", onAction: () => dismiss() } : {})}
         />
       ) : (
         <Text className="text-caption text-text-muted">

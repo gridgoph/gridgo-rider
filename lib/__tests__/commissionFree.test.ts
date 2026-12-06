@@ -119,3 +119,56 @@ describe("freeDeliveriesByOrder", () => {
     expect(freeDeliveriesByOrder(undefined).size).toBe(0);
   });
 });
+
+describe("an offer during the commission-free week (6 Dec end-to-end test, shot 183)", () => {
+  const { offerPayLines } = jest.requireActual<typeof import("@/lib/commissionFree")>("@/lib/commissionFree");
+  const offer = { deliveryFeeMinor: 8_900, riderPayoutMinor: 7_120, riderCommissionBps: 8_000 };
+  const NOW = Date.parse("2026-12-03T04:00:00.000Z");
+  const active = {
+    enabled: true,
+    state: "active" as const,
+    commissionFreeStartDate: "2026-11-27",
+    commissionFreeEndDate: "2026-12-04T15:59:59.999Z",
+    totalDays: 7,
+    day: 7,
+    riderCommissionBps: 10_000,
+  };
+
+  it("never says the normal share as if it were final while the week runs", () => {
+    const lines = offerPayLines(offer, active, NOW);
+    expect(lines.label).toBe("You earn at least");
+    expect(lines.earnedMinor).toBe(7_120);
+    expect(lines.detail).toBe(
+      "Commission-free until Dec 4, 11:59 PM: up to the whole ₱89.00 fee. GRIDGO confirms it at delivery.",
+    );
+    expect(lines.detail).not.toMatch(/80%/);
+  });
+
+  it("counts the first delivery, which starts the week", () => {
+    const lines = offerPayLines(offer, { ...active, state: "before_first_delivery", commissionFreeStartDate: null, commissionFreeEndDate: null, day: 0 }, NOW);
+    expect(lines.label).toBe("You earn at least");
+    expect(lines.detail).toBe(
+      "Your first delivery is commission-free: up to the whole ₱89.00 fee. GRIDGO confirms it at delivery.",
+    );
+  });
+
+  it("states the normal share when the week is off, over, or not known", () => {
+    for (const perk of [null, { ...active, enabled: false }, { ...active, state: "ended" as const }]) {
+      expect(offerPayLines(offer, perk, NOW)).toEqual({
+        label: "You earn",
+        earnedMinor: 7_120,
+        detail: "80% of the ₱89.00 delivery fee",
+      });
+    }
+    // Past the end the server no longer uplifts, whatever the cached state says.
+    expect(offerPayLines(offer, active, Date.parse("2026-12-04T16:00:00.000Z")).label).toBe("You earn");
+  });
+
+  it("adds nothing when the rider already keeps the whole fee", () => {
+    expect(offerPayLines({ deliveryFeeMinor: 8_900 }, active, NOW)).toEqual({
+      label: "You earn",
+      earnedMinor: 8_900,
+      detail: null,
+    });
+  });
+});

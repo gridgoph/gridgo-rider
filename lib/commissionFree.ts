@@ -1,4 +1,6 @@
 import type { WalletDelivery } from "@/lib/api";
+import { formatPhp } from "@/lib/api";
+import { riderPay, riderPayDetail } from "@/lib/riderPay";
 import type { CommissionFree } from "@/lib/riderOnboarding";
 
 /**
@@ -111,4 +113,58 @@ export function freeDeliveriesByOrder(deliveries: readonly WalletDelivery[] | nu
     if (row.commissionFree && !row.redeliveryId && !rows.has(row.orderId)) rows.set(row.orderId, row);
   }
   return rows;
+}
+
+/**
+ * Whether a delivery completed now may be commission-free. The server decides
+ * that at completion, not at the offer: on while a Super Admin has it on, for
+ * the rider's first delivery (which starts the week) and until the week's
+ * end. Review-data accounts never earn it, and the app cannot see that, so
+ * this is "may", never "will".
+ */
+function mayBeFreeAtDelivery(perk: CommissionFree | null | undefined, nowMs: number): boolean {
+  if (!perk?.enabled) return false;
+  if (perk.state === "before_first_delivery") return true;
+  if (perk.state !== "active" || !perk.commissionFreeEndDate) return false;
+  const end = Date.parse(perk.commissionFreeEndDate);
+  return Number.isFinite(end) && nowMs <= end;
+}
+
+export type OfferPayLines = {
+  label: "You earn" | "You earn at least";
+  earnedMinor: number;
+  detail: string | null;
+};
+
+/**
+ * What an offer says the rider takes home.
+ *
+ * The offer carries the normal share (`riderPayoutMinor`, `riderCommissionBps`
+ * snapshotted at checkout); the commission-free uplift to the whole fee is
+ * applied only when the delivery completes (gridgo-api
+ * `docs/RIDER_COMMISSION_FREE_API.md`, "Completion snapshots"). So while the
+ * week may apply, the normal share is the floor, not the answer: the card
+ * says "at least" and names the whole fee as the ceiling, instead of "80% of
+ * the fee" — which during the week was simply untrue (6 Dec end-to-end test).
+ * Nothing here computes a payout: both figures are the server's.
+ */
+export function offerPayLines(
+  offer: Parameters<typeof riderPay>[0],
+  perk: CommissionFree | null | undefined,
+  nowMs: number,
+): OfferPayLines {
+  const pay = riderPay(offer);
+  if (!pay.split || !mayBeFreeAtDelivery(perk, nowMs)) {
+    return { label: "You earn", earnedMinor: pay.earnedMinor, detail: riderPayDetail(pay) };
+  }
+  const fee = formatPhp(pay.deliveryFeeMinor);
+  const when =
+    perk?.state === "active" && perk.commissionFreeEndDate
+      ? `Commission-free until ${freeUntilLabel(perk.commissionFreeEndDate)}`
+      : "Your first delivery is commission-free";
+  return {
+    label: "You earn at least",
+    earnedMinor: pay.earnedMinor,
+    detail: `${when}: up to the whole ${fee} fee. GRIDGO confirms it at delivery.`,
+  };
 }

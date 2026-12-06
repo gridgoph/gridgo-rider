@@ -10,6 +10,8 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 type Props = {
   otp: string;
   onChange: (otp: string) => void;
+  /** The half-typed code when the prompt closes, to start from when it opens again. */
+  onDraft?: (otp: string) => void;
   onClose: () => void;
   disabled?: boolean;
   /** The delivery screen's action bar, so the focused field clears it. */
@@ -34,6 +36,7 @@ type Props = {
 export function HandoverCodePrompt({
   otp,
   onChange,
+  onDraft,
   onClose,
   disabled = false,
   stickyActionHeight,
@@ -45,7 +48,7 @@ export function HandoverCodePrompt({
       <View className="flex-row justify-end">
         <SecondaryButton label="Close" onPress={onClose} />
       </View>
-      <HandoverCodeCard otp={otp} onChange={onChange} disabled={disabled} autoFocus group={group} />
+      <HandoverCodeCard otp={otp} onChange={onChange} onDraft={onDraft} disabled={disabled} autoFocus group={group} />
       {children}
     </FormScroll>
   );

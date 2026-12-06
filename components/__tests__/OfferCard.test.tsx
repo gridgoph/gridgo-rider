@@ -1,7 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import { OfferCard } from "@/components/OfferCard";
+import { resetCommissionFreeForTests } from "@/hooks/useCommissionFree";
 import type { Order } from "@/lib/api";
+import { useSession } from "@/store/session";
+
+jest.mock("@/lib/api", () => ({
+  ...jest.requireActual("@/lib/api"),
+  getRiderCommissionFree: jest.fn(),
+}));
 
 jest.mock("@/components/TripMap", () => ({
   TripMap: () => null,
@@ -111,6 +118,36 @@ describe("OfferCard decision copy", () => {
 });
 
 describe("OfferCard earnings", () => {
+  afterEach(() => {
+    useSession.setState({ user: null } as never);
+    resetCommissionFreeForTests();
+  });
+
+  it("says the normal share is a floor during the commission-free week (6 Dec end-to-end test)", async () => {
+    const api = jest.requireMock("@/lib/api") as { getRiderCommissionFree: jest.Mock };
+    api.getRiderCommissionFree.mockResolvedValue({
+      enabled: true,
+      state: "active",
+      commissionFreeStartDate: "2026-11-27",
+      commissionFreeEndDate: "2099-12-04T15:59:59.999Z",
+      totalDays: 7,
+      day: 3,
+      riderCommissionBps: 10000,
+    });
+    useSession.setState({ user: { id: "user_rider", role: "rider" } } as never);
+    await render(
+      <OfferCard
+        offer={{ ...offer, deliveryFeeMinor: 8900, riderCommissionBps: 8000, riderPayoutMinor: 7120 }}
+        onAccept={jest.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("YOU EARN AT LEAST")).toBeTruthy();
+    expect(screen.getByText("₱71.20")).toBeTruthy();
+    expect(screen.getByText(/up to the whole ₱89\.00 fee\. GRIDGO confirms it at delivery\./)).toBeTruthy();
+    expect(screen.queryByText(/80% of/)).toBeNull();
+  });
+
   it("leads with the rider's share and names the gross fee under it", async () => {
     await render(
       <OfferCard

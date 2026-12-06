@@ -1,7 +1,7 @@
 import { ArtworkPanel } from "@/components/ArtworkPanel";
 import { ProductionSpecifications } from "@/components/ProductionSpecifications";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { BlockingOverlay } from "@/components/BlockingOverlay";
@@ -27,6 +27,7 @@ import { useThemeColors } from "@/hooks/useTheme";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import * as api from "@/lib/api";
+import type { PickupCountItem } from "@/lib/api";
 import { PICKUP_FAILURE_TARGETS } from "@/lib/attachments";
 import {
   canRunPickupChecks,
@@ -104,16 +105,16 @@ export default function PickupChecklistScreen() {
   const shopUnpaid = order ? cashStage(order, orderCash.detail) === "pay_shop" : false;
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
 
-  const {
-    getChecklist,
-    answerCheck,
-    saveFailureNote,
-    saveCount,
-    markChecked,
-    clearChecklist,
-    hydrated,
-    hydrate,
-  } = useTripProof();
+  // Each piece by itself: the store changes on every digit and every tap, and
+  // a subscription to the whole of it re-rendered this screen for each one.
+  const getChecklist = useTripProof((s) => s.getChecklist);
+  const answerCheck = useTripProof((s) => s.answerCheck);
+  const saveFailureNote = useTripProof((s) => s.saveFailureNote);
+  const saveCount = useTripProof((s) => s.saveCount);
+  const markChecked = useTripProof((s) => s.markChecked);
+  const clearChecklist = useTripProof((s) => s.clearChecklist);
+  const hydrated = useTripProof((s) => s.hydrated);
+  const hydrate = useTripProof((s) => s.hydrate);
 
   const [answers, setAnswers] = useState<ChecklistAnswers>(() => ({ ...EMPTY_ANSWERS }));
   const [counts, setCounts] = useState<CountDraft>({});
@@ -165,7 +166,7 @@ export default function PickupChecklistScreen() {
   const mode = order ? countMode(order) : ({ kind: "legacy" } as const);
   const flow = order?.handoverFlow ?? null;
   const packs = order ? ridersPack(order) : false;
-  const checks = pickupChecksFor(flow);
+  const checks = useMemo(() => pickupChecksFor(flow), [flow]);
   // Four groups over the six checks; rows are numbered in the order worked.
   const groups = pickupCheckGroups(flow);
   const workOrder = groups.flatMap((group) => group.codes);
@@ -198,15 +199,33 @@ export default function PickupChecklistScreen() {
     flow,
   );
 
-  function answer(code: (typeof checks)[number]["code"], passed: boolean) {
-    setAnswers((current) => ({ ...current, [code]: passed }));
-    if (id) answerCheck(id, code, passed);
-  }
+  // Stable, so a digit typed into one count redraws that field and the rows it
+  // changes, never the five check rows and panels it does not touch.
+  const answer = useCallback(
+    (code: (typeof checks)[number]["code"], passed: boolean) => {
+      setAnswers((current) => ({ ...current, [code]: passed }));
+      if (id) answerCheck(id, code, passed);
+    },
+    [id, answerCheck],
+  );
 
-  function count(key: string, counted: number | null) {
-    setCounts((current) => ({ ...current, [key]: counted }));
-    if (id) saveCount(id, key, counted);
-  }
+  const count = useCallback(
+    (item: PickupCountItem, counted: number | null) => {
+      const key = countKey(item.lineItemId);
+      setCounts((current) => ({ ...current, [key]: counted }));
+      if (id) saveCount(id, key, counted);
+    },
+    [id, saveCount],
+  );
+
+  const countCheck = useMemo(() => {
+    const quantity = checks.find((check) => check.code === "quantity_match");
+    const counted = order != null && countMode(order).kind !== "legacy";
+    const unpacked = order != null && ridersPack(order);
+    return quantity && counted
+      ? { ...quantity, label: "Count the pieces", verify: unpacked ? COUNT_VERIFY_UNPACKED : COUNT_VERIFY }
+      : quantity;
+  }, [checks, order]);
 
   async function submit() {
     if (!order || blocked || submitting.current) return;
@@ -409,13 +428,9 @@ export default function PickupChecklistScreen() {
                     <PickupCheckRow
                       key={check.code}
                       index={workOrder.indexOf(check.code)}
-                      check={
-                        check.code === "quantity_match" && mode.kind !== "legacy"
-                          ? { ...check, label: "Count the pieces", verify: packs ? COUNT_VERIFY_UNPACKED : COUNT_VERIFY }
-                          : check
-                      }
+                      check={check.code === "quantity_match" && countCheck ? countCheck : check}
                       answer={effective[check.code]}
-                      onAnswer={(passed) => answer(check.code, passed)}
+                      onAnswer={answer}
                       disabled={busy || !canRunPickupChecks(order)}
                     >
                       {check.code !== "quantity_match" ? undefined : mode.kind === "count" ? (
@@ -428,7 +443,7 @@ export default function PickupChecklistScreen() {
                               <PickupCountField
                                 item={item}
                                 counted={counts[countKey(item.lineItemId)] ?? null}
-                                onChange={(next) => count(countKey(item.lineItemId), next)}
+                                onChange={count}
                                 disabled={busy || !canRunPickupChecks(order)}
                               />
                             </View>

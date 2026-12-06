@@ -1,4 +1,5 @@
 import { useRouter, type Href } from "expo-router";
+import { memo } from "react";
 import { CircleAlert, MessageSquare, Navigation, Phone, type LucideIcon } from "lucide-react-native";
 import { Text, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
@@ -27,8 +28,10 @@ type Props = {
  * report a problem to Operations (the support chat — the existing route for a
  * problem report). Each a 56pt square with a glyph and a word. A control whose
  * window is closed stays in its place, greyed, rather than moving the others.
+ *
+ * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
-export function ContactBar({ trip, party, directions }: Props) {
+export const ContactBar = memo(function ContactBar({ trip, party, directions }: Props) {
   const router = useRouter();
   // A group order is handed to its host, the only member calls and chat reach.
   const who = party === "shop" ? (isHomePrinter(trip) ? "the home printer" : "the shop") : `the ${receiverWord(trip)}`;
@@ -69,7 +72,7 @@ export function ContactBar({ trip, party, directions }: Props) {
       />
     </View>
   );
-}
+});
 
 function QuickAction({
   icon: Icon,

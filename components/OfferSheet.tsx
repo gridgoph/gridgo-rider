@@ -10,10 +10,12 @@ import { HomePrinterTag } from "@/components/HomePrinterTag";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { StopList } from "@/components/StopList";
+import { useCommissionFree } from "@/hooks/useCommissionFree";
 import { useRoute } from "@/hooks/useRoute";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import { cashAmountsOf, isCashOrder } from "@/lib/cash";
+import { offerPayLines } from "@/lib/commissionFree";
 import { receiverWord } from "@/lib/groupOrder";
 import { homeOfferPickup } from "@/lib/homePrinter";
 import {
@@ -25,7 +27,6 @@ import {
 } from "@/lib/dispatchOffer";
 import { roadTimeEstimateLabel } from "@/lib/osrm";
 import { pickupLabel, stopLatLng } from "@/lib/riderOrder";
-import { riderPay, riderPayDetail } from "@/lib/riderPay";
 import { tripDestination } from "@/lib/tripNav";
 
 type Props = {
@@ -69,8 +70,6 @@ const HURRY_SECONDS = 10;
  */
 export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAccept, onDecline }: Props) {
   const colors = useThemeColors();
-  const pay = riderPay(offer);
-  const payDetail = riderPayDetail(pay);
   const destination = tripDestination(offer);
   const { route } = useRoute({ from: stopLatLng(offer.pickup), to: destination.point });
   const distance = offerDistanceLabel(offer);
@@ -84,6 +83,9 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
   // shop's cash confirmed in hand; a new offer starts unticked.
   const cash = isCashOrder(offer);
   const amounts = cashAmountsOf(offer);
+  // The commission-free week can raise what this pays, at delivery (`offerPayLines`).
+  const freeWeek = useCommissionFree(!cash);
+  const pay = offerPayLines(offer, freeWeek.perk, freeWeek.atMs);
   const [haveCash, setHaveCash] = useState<{ id: string; value: boolean }>({ id: offer.id, value: false });
   const cashReady = !cash || (amounts != null && haveCash.id === offer.id && haveCash.value);
 
@@ -155,9 +157,10 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
         )
       ) : (
         <View className="gap-1">
-          <Text className="text-caption text-text-secondary">You earn</Text>
+          <Text className="text-caption text-text-secondary">{pay.label}</Text>
           <EarningAmount minor={pay.earnedMinor} size="display" className="self-start" />
-          {payDetail ? <Text className="text-caption text-text-secondary">{payDetail}</Text> : null}
+          {/* Said once the week is known, so the line never changes its mind mid-offer. */}
+          {pay.detail && freeWeek.known ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
         </View>
       )}
 
