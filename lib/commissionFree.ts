@@ -125,17 +125,46 @@ export const COMMISSION_FREE_FRESH_MS = 60_000;
 export type CommissionFreeRead = { ok: boolean; perk: CommissionFree | null; atMs: number };
 
 /**
- * Whether a fresh status read rules the uplift out for a delivery completed
- * now: the week is switched off, absent from the API, or over by the clock
- * the caller reads now — never by the time the status was fetched.
+ * The two instants a held read changes meaning: after `staleAtMs` it is too
+ * old to trust, and after `endsAtMs` its active week is over. Both belong to
+ * the rider's status, not to any one offer; `useCommissionFree` turns each
+ * into state at that exact instant, so a memoised render sees it change.
  */
-function upliftRuledOut(read: CommissionFreeRead | null, nowMs: number): boolean {
-  if (!read?.ok || nowMs - read.atMs > COMMISSION_FREE_FRESH_MS) return false;
+export function commissionFreeInstants(read: CommissionFreeRead | null): {
+  staleAtMs: number | null;
+  endsAtMs: number | null;
+} {
+  if (!read) return { staleAtMs: null, endsAtMs: null };
+  const perk = read.perk;
+  const end = perk?.state === "active" && perk.commissionFreeEndDate ? Date.parse(perk.commissionFreeEndDate) : NaN;
+  return { staleAtMs: read.atMs + COMMISSION_FREE_FRESH_MS, endsAtMs: Number.isFinite(end) ? end : null };
+}
+
+/**
+ * What an offer may rely on: the rider's last status read, whether it is
+ * already too old to trust, and whether its active week is already over.
+ * `stale` and `ended` are inputs, never computed from a clock inside the pay
+ * calculation, which the React Compiler memoises (review of gridgo-rider#254).
+ */
+export type CommissionFreeView = { read: CommissionFreeRead | null; stale: boolean; ended: boolean };
+
+/** The view of `read` at `nowMs`. For a first render and for tests; the hook keeps it current. */
+export function commissionFreeViewAt(read: CommissionFreeRead | null, nowMs: number): CommissionFreeView {
+  const { staleAtMs, endsAtMs } = commissionFreeInstants(read);
+  return {
+    read,
+    stale: staleAtMs != null && nowMs > staleAtMs,
+    ended: endsAtMs != null && nowMs > endsAtMs,
+  };
+}
+
+/** Whether a fresh status read rules the uplift out: the week is off, absent from the API, or over. */
+function upliftRuledOut(view: CommissionFreeView | null): boolean {
+  if (!view?.read?.ok || view.stale) return false;
+  const read = view.read;
   const perk = read.perk;
   if (!perk || !perk.enabled || perk.state === "ended") return true;
-  if (perk.state !== "active") return false;
-  const end = perk.commissionFreeEndDate ? Date.parse(perk.commissionFreeEndDate) : NaN;
-  return Number.isFinite(end) && nowMs > end;
+  return perk.state === "active" && view.ended;
 }
 
 export type OfferPayLines = {
@@ -161,17 +190,15 @@ export type OfferPayLines = {
  *
  * Never a figure above the server's `riderPayoutMinor`; nothing is computed.
  *
- * `nowMs` is the clock at this render, sampled here by default: the week's
- * end and the answer's age are judged against it, never a time held over
- * from a timer tick.
+ * Pass the whole `CommissionFreeView` from `useCommissionFree`: its `stale` and
+ * `ended` flags flip at those instants, so a memoised call is recomputed then.
  */
 export function offerPayLines(
   offer: Parameters<typeof riderPay>[0] & { reviewData?: boolean },
-  read: CommissionFreeRead | null,
-  nowMs: number = Date.now(),
+  view: CommissionFreeView | null,
 ): OfferPayLines {
   const pay = riderPay(offer);
-  if (!pay.split || offer.reviewData === true || upliftRuledOut(read, nowMs)) {
+  if (!pay.split || offer.reviewData === true || upliftRuledOut(view)) {
     return { label: "You earn", earnedMinor: pay.earnedMinor, detail: riderPayDetail(pay) };
   }
   return {
