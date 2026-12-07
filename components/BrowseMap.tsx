@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
-import { View } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
 
 import { MapFrame, type MapFrameHandle } from "@/components/MapFrame";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useThemeColors, useThemeName } from "@/hooks/useTheme";
-import { parseBrowseMapMessage } from "@/lib/browseMap";
+import { groupablePlaces, parseBrowseMapMessage, stopSizes } from "@/lib/browseMap";
 import { isValidLatLng, type LatLng } from "@/lib/geo";
 import { buildMapHtml, type MapModel, type MapPlace, type MapView } from "@/lib/mapHtml";
+import { pinGroupsFor } from "@/lib/pinGroups";
 
 type Props = {
   places: readonly MapPlace[];
@@ -27,10 +29,21 @@ type Props = {
    * city so the two stops are read before Accept. No route is drawn — a
    * straight line would look like one.
    */
-  stops?: { pickup: LatLng | null; dropoff: LatLng | null; pickupLabel: string; dropoffLabel: string } | null;
+  stops?: {
+    pickup: LatLng | null;
+    dropoff: LatLng | null;
+    pickupLabel: string;
+    dropoffLabel: string;
+    /** The shop the pickup marker stands for: drawn under it as always, never counted in a group. */
+    pickupId?: string | null;
+  } | null;
   /** Depth of what the host draws over the top and bottom; the camera centres between them. */
   safeTop?: number;
   safeBottom?: number;
+  /** Depth of everything over the map's foot (panel, card, locate button): a fan opens only above it. */
+  fanInsetBottom?: number;
+  /** A same-building group whose fan would not fit: these shops, to list. */
+  onGroup?: (ids: string[]) => void;
 };
 
 /**
@@ -51,11 +64,27 @@ export function BrowseMap({
   stops = null,
   safeTop = 0,
   safeBottom = 0,
+  fanInsetBottom,
+  onGroup,
 }: Props) {
   const theme = useThemeName();
   const colors = useThemeColors();
   const frameRef = useRef<MapFrameHandle>(null);
   const readyRef = useRef(false);
+  const reduceMotion = useReducedMotion();
+  // Android's WebView sets its text at the phone's font size; iOS's does not.
+  const { fontScale } = useWindowDimensions();
+  const textScale = Platform.OS === "android" ? fontScale : 1;
+  // Shop pins that would overlap become one numbered pin, worked out for every
+  // zoom once per set of pins, so panning never regroups. A live refresh that
+  // hands over the same shops again keeps the last answer (pinGroupsFor).
+  // Left out of grouping only while its pickup marker is actually drawn; an
+  // offer with no pickup point to draw leaves its shop an ordinary pin.
+  const pickupId = stops && isValidLatLng(stops.pickup) ? (stops.pickupId ?? null) : null;
+  const placeGroups = useMemo(
+    () => pinGroupsFor(groupablePlaces(places, selectedPlaceId, pickupId), { textScale }),
+    [places, selectedPlaceId, pickupId, textScale],
+  );
 
   const model: MapModel = useMemo(
     () => ({
@@ -66,6 +95,7 @@ export function BrowseMap({
       dropoffLabel: stops?.dropoffLabel ?? "",
       pickupKind: "shop",
       dropoffKind: "client",
+      stopSizes: stops ? stopSizes(stops.pickupLabel, stops.dropoffLabel, textScale) : null,
       routeCoordinates: [],
       routeColor: colors.actionYellow,
       rider: isValidLatLng(rider) ? rider : null,
@@ -74,11 +104,14 @@ export function BrowseMap({
       routeUnavailable: false,
       places,
       selectedPlaceId,
+      placeGroups,
+      fanInsetBottom: fanInsetBottom ?? safeBottom,
+      reduceMotion,
       view,
       safeTop,
       safeBottom,
     }),
-    [theme, colors.actionYellow, rider, riderHeading, riderStale, places, selectedPlaceId, view, stops, safeTop, safeBottom],
+    [theme, colors.actionYellow, rider, riderHeading, riderStale, places, selectedPlaceId, placeGroups, fanInsetBottom, reduceMotion, view, stops, textScale, safeTop, safeBottom],
   );
 
   const html = useMemo(() => buildMapHtml(model), [model.theme]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -101,7 +134,8 @@ export function BrowseMap({
         }}
         onMessage={(raw) => {
           const tap = parseBrowseMapMessage(raw);
-          if (tap) onSelectPlace?.(tap.id);
+          if (tap?.type === "place") onSelectPlace?.(tap.id);
+          else if (tap?.type === "group") onGroup?.(tap.ids);
         }}
       />
     </View>
