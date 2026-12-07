@@ -1,4 +1,5 @@
-import { firstOpenView, groupablePlaces, groupListHeight, parseBrowseMapMessage, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { firstOpenView, groupablePlaces, groupListHeight, parseBrowseMapMessage, shopOrderBadges, shopsToMapPlaces, stopSizes, viewOn } from "@/lib/browseMap";
+import { chipSize } from "@/lib/pinGroups";
 
 describe("browse map messages", () => {
   it("accepts a pin tap and ignores everything else", () => {
@@ -39,6 +40,26 @@ describe("browse map messages", () => {
     expect(pins[0]).toMatchObject({ alone: true, kind: "office" });
     expect(pins[1]).toMatchObject({ badge: 2, label: "", open: true, selected: false });
     expect(pins[2]).toMatchObject({ kind: "shop", selected: true, name: "Shop B" });
+    expect(pins[2].alone).toBeUndefined();
+  });
+
+  it("keeps the shop an offer's pickup marker stands for out of every group", () => {
+    const places = [
+      { id: "shop_a", name: "Shop A", lat: 7.1, lng: 125.6 },
+      { id: "shop_b", name: "Shop B", lat: 7.1, lng: 125.6 },
+    ];
+    expect(groupablePlaces(places, null, "shop_a").map((row) => !!row.alone)).toEqual([true, false]);
+    expect(groupablePlaces(places, null, null).map((row) => !!row.alone)).toEqual([false, false]);
+  });
+
+  it("measures an offer's stop markers with their captions, at the phone's text scale", () => {
+    const sizes = stopSizes("Test Print Shop, Matina", "", 1);
+    const shop = chipSize({ caption: "Test Print Shop" });
+    expect(sizes.pickup).toEqual([Math.round(shop.width), Math.round(shop.height), Math.round(shop.dy)]);
+    // An empty drop-off label is drawn as "Client", as the page draws it.
+    const client = chipSize({ caption: "Client" });
+    expect(sizes.dropoff[0]).toBe(Math.round(client.width));
+    expect(stopSizes("Test Print Shop", "C", 1.3).pickup[1]).toBeGreaterThan(sizes.pickup[1]);
   });
 
   it("keeps shop identity when projecting onto the map model", () => {

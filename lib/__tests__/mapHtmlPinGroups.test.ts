@@ -1,10 +1,11 @@
 /**
  * @jest-environment jsdom
  */
-import { groupablePlaces } from "@/lib/browseMap";
+import { groupablePlaces, stopSizes } from "@/lib/browseMap";
+import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import { buildMapHtml, type MapModel, type MapPlace } from "@/lib/mapHtml";
 import { FAN_ZOOM, pinGroupsByZoom, projectPoint } from "@/lib/pinGroups";
-import { DEFAULT_ZOOM, LONE_SHOPS, MAP_FIXTURE, OFFICE, place, UM_BOLTON, UM_MATINA } from "@/test/pinGroupFixtures";
+import { DEFAULT_ZOOM, LONE_SHOPS, MAP_FIXTURE, OFFICE, pixelsFrom, place, UM_BOLTON, UM_MATINA } from "@/test/pinGroupFixtures";
 
 // The rider's Map tab page itself, run against a stand-in for Leaflet that
 // records what the page asks of the map: which pins it draws, where a tap
@@ -183,23 +184,40 @@ function loadPage(model: MapModel): Page {
   };
 }
 
-type ModelOptions = { selected?: string | null; foot?: number; top?: number; rider?: { lat: number; lng: number } | null; theme?: "light" | "dark"; reduceMotion?: boolean };
+type LatLngLike = { lat: number; lng: number };
+type Stops = { pickup?: LatLngLike | null; dropoff?: LatLngLike | null; pickupLabel?: string; dropoffLabel?: string; pickupId?: string | null };
+type ModelOptions = {
+  selected?: string | null;
+  foot?: number;
+  top?: number;
+  rider?: LatLngLike | null;
+  theme?: "light" | "dark";
+  reduceMotion?: boolean;
+  /** An offer's two stops, as the Map tab passes them to BrowseMap. */
+  stops?: Stops;
+  textScale?: number;
+};
 
 function modelFor(places: MapPlace[], options: ModelOptions = {}): MapModel {
   const selected = options.selected ?? null;
+  const stops = options.stops ?? {};
+  const scale = options.textScale ?? 1;
   return {
     theme: options.theme ?? "light",
-    pickup: null,
-    dropoff: null,
-    pickupLabel: "",
-    dropoffLabel: "",
+    pickup: stops.pickup ?? null,
+    dropoff: stops.dropoff ?? null,
+    pickupLabel: stops.pickupLabel ?? "",
+    dropoffLabel: stops.dropoffLabel ?? "",
+    pickupKind: "shop",
+    dropoffKind: "client",
+    stopSizes: stopSizes(stops.pickupLabel ?? "", stops.dropoffLabel ?? "", scale),
     routeCoordinates: [],
     routeColor: "#FFDE58",
     rider: options.rider ?? null,
     routeUnavailable: false,
     places,
     selectedPlaceId: selected,
-    placeGroups: pinGroupsByZoom(groupablePlaces(places, selected)),
+    placeGroups: pinGroupsByZoom(groupablePlaces(places, selected, stops.pickupId ?? null), { textScale: scale }),
     safeTop: options.top ?? 96,
     safeBottom: options.foot ?? 0,
     fanInsetBottom: options.foot ?? 0,
@@ -217,6 +235,22 @@ function groupPins(page: Page) {
 
 function groupOf(page: Page, count: number) {
   return groupPins(page).find((marker) => marker.element.querySelector("text")?.textContent === String(count));
+}
+
+/** Where Leaflet stacks a marker: its point's screen y plus its offset (higher is on top). */
+function stackOf(page: Page, marker: FakeMarker): number {
+  const at = (page.map as unknown as { latLngToContainerPoint: (a: unknown) => Point }).latLngToContainerPoint(marker.latlng);
+  return at.y + (marker.options.zIndexOffset ?? 0);
+}
+
+function markerTitled(page: Page, title: string) {
+  return page.markers().find((marker) => marker.options.title === title)!;
+}
+
+/** The centre the fake camera last moved to. */
+function centreNow(page: Page): LatLngLike {
+  const at = page.map.setView.mock.calls.at(-1)![0] as [number, number] | LatLngLike;
+  return Array.isArray(at) ? { lat: at[0], lng: at[1] } : at;
 }
 
 function lettered(page: Page) {
@@ -428,6 +462,82 @@ describe("rider map pin groups, in the page", () => {
     page.map.setView([7.07, 125.6], 3);
     expect(groupPins(page)).toHaveLength(1);
     expect(groupPins(page)[0].element.querySelector("text")?.textContent).toBe(String(MAP_FIXTURE.length));
+  });
+
+  it("review: an offer's pickup marker stands over every shop and group pin, and the shop it stands for joins no group", () => {
+    // The offered pickup on shop A, shop B 4px south, at zoom 18.
+    const pins = [place("a", UM_MATINA), place("b", pixelsFrom(UM_MATINA, 0, 4, 18))];
+    const stops = { pickup: UM_MATINA, pickupLabel: "Offer pickup", pickupId: "a" };
+    const page = open(pins, { stops }, [UM_MATINA.lat, UM_MATINA.lng], 18);
+    expect(groupPins(page)).toHaveLength(0);
+    const pickup = markerTitled(page, "Offer pickup");
+    for (const pin of page.pins().filter((marker) => marker !== pickup)) expect(stackOf(page, pin)).toBeLessThan(stackOf(page, pickup));
+    // A building of two shops 2px south of a pickup that is not theirs: the group pin is under the pickup too.
+    const building = [place("c", pixelsFrom(UM_MATINA, 0, 2, 18)), place("d", pixelsFrom(UM_MATINA, 0, 2, 18))];
+    const other = open(building, { stops: { pickup: UM_MATINA, pickupLabel: "Offer pickup", pickupId: "elsewhere" } }, [UM_MATINA.lat, UM_MATINA.lng], 18);
+    const group = groupOf(other, 2)!;
+    expect(stackOf(other, group)).toBeLessThan(stackOf(other, markerTitled(other, "Offer pickup")));
+    // Selected, the group is still under it.
+    other.apply(modelFor(building, { selected: "c", stops: { pickup: UM_MATINA, pickupLabel: "Offer pickup" } }));
+    expect(stackOf(other, groupOf(other, 2)!)).toBeLessThan(stackOf(other, markerTitled(other, "Offer pickup")));
+  });
+
+  it("review: a stop's caption blocks a fan it would sit under; the building is listed instead", () => {
+    const pair = [place("a", UM_MATINA), place("b", UM_MATINA)];
+    // The drop-off's tip 70px east and 80px north of the building, at zoom 18.
+    const dropoff = pixelsFrom(UM_MATINA, 70, -80, 18);
+    const long = open(pair, { foot: 200, stops: { dropoff, dropoffLabel: "Test Client With A Rather Long Name" } }, [UM_MATINA.lat, UM_MATINA.lng], 18);
+    groupOf(long, 2)!.click();
+    expect(fanned(long)).toHaveLength(0);
+    expect(long.posted).toContainEqual({ type: "group", ids: ["a", "b"] });
+    // A short caption there is clear of the ring: the fan opens.
+    const short = open(pair, { foot: 200, stops: { dropoff, dropoffLabel: "C" } }, [UM_MATINA.lat, UM_MATINA.lng], 18);
+    groupOf(short, 2)!.click();
+    expect(fanned(short)).toHaveLength(2);
+  });
+
+  it("review: a selected shop with a second shop 25px east at zoom 18 is one group pin, drawn selected and saying its name", () => {
+    const pins = [place("a", UM_MATINA, { name: "Al" }), place("b", pixelsFrom(UM_MATINA, 25, 0, 18))];
+    const page = open(pins, { selected: "a" }, [UM_MATINA.lat, UM_MATINA.lng], 18);
+    expect(page.pins()).toHaveLength(1);
+    const group = groupOf(page, 2)!;
+    expect(group.element.querySelector(".pin-group.is-selected")).not.toBeNull();
+    expect(group.element.getAttribute("aria-label")).toBe("2 shops here, Al selected, double tap to zoom");
+    // Zoomed in to where they come apart, the selected shop is its own pin again.
+    group.click();
+    expect(page.map.zoom).toBe(19);
+    expect(groupPins(page)).toHaveLength(0);
+    expect(page.pins().find((marker) => marker.options.title === "Al")!.element.querySelector(".is-selected")).not.toBeNull();
+  });
+
+  it("review: shops at the Office's door are one group pin drawn under the Office pin, never over it", () => {
+    const pins = [OFFICE, place("door_a", GRIDGO_OFFICE), place("door_b", GRIDGO_OFFICE)];
+    const page = open(pins, {}, [GRIDGO_OFFICE.lat, GRIDGO_OFFICE.lng], 19);
+    const office = page.pins().find((marker) => marker.options.title === "GRIDGO Office")!;
+    const group = groupOf(page, 2)!;
+    expect(stackOf(page, group)).toBeLessThan(stackOf(page, office));
+    // Selected, still under it.
+    page.apply(modelFor(pins, { selected: "door_a" }));
+    expect(stackOf(page, groupOf(page, 2)!)).toBeLessThan(stackOf(page, office));
+  });
+
+  it("review: a pan that takes an open fan under the panel folds it when the camera settles, without regrouping", () => {
+    const pair = [place("a", UM_MATINA), place("b", UM_MATINA)];
+    const page = loadPage(modelFor(pair, { top: 64, foot: 200 }));
+    page.map.size = point(360, 624);
+    page.map.setView([UM_MATINA.lat, UM_MATINA.lng], 18);
+    groupOf(page, 2)!.click();
+    expect(fanned(page)).toHaveLength(2);
+    // A short drag that keeps the ring in view keeps it open.
+    page.map.setView(pixelsFrom(centreNow(page), 0, -20, 18), 18);
+    expect(fanned(page)).toHaveLength(2);
+    // Dragging the map content down 150px puts the lower pin under the panel.
+    const moves = page.map.setView.mock.calls.length;
+    page.map.setView(pixelsFrom(centreNow(page), 0, -150, 18), 18);
+    expect(fanned(page)).toHaveLength(0);
+    expect(groupOf(page, 2)).toBeDefined();
+    expect(page.map.setView.mock.calls.length).toBe(moves + 1);
+    expect(page.posted.filter((message) => (message as { type: string }).type === "group")).toEqual([]);
   });
 
   it("draws nothing of the kind on a trip map, which has no places", () => {

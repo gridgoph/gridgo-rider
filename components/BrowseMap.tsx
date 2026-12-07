@@ -4,7 +4,7 @@ import { Platform, useWindowDimensions, View } from "react-native";
 import { MapFrame, type MapFrameHandle } from "@/components/MapFrame";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useThemeColors, useThemeName } from "@/hooks/useTheme";
-import { groupablePlaces, parseBrowseMapMessage } from "@/lib/browseMap";
+import { groupablePlaces, parseBrowseMapMessage, stopSizes } from "@/lib/browseMap";
 import { isValidLatLng, type LatLng } from "@/lib/geo";
 import { buildMapHtml, type MapModel, type MapPlace, type MapView } from "@/lib/mapHtml";
 import { pinGroupsFor } from "@/lib/pinGroups";
@@ -29,7 +29,14 @@ type Props = {
    * city so the two stops are read before Accept. No route is drawn — a
    * straight line would look like one.
    */
-  stops?: { pickup: LatLng | null; dropoff: LatLng | null; pickupLabel: string; dropoffLabel: string } | null;
+  stops?: {
+    pickup: LatLng | null;
+    dropoff: LatLng | null;
+    pickupLabel: string;
+    dropoffLabel: string;
+    /** The shop the pickup marker stands for: drawn under it as always, never counted in a group. */
+    pickupId?: string | null;
+  } | null;
   /** Depth of what the host draws over the top and bottom; the camera centres between them. */
   safeTop?: number;
   safeBottom?: number;
@@ -71,9 +78,10 @@ export function BrowseMap({
   // Shop pins that would overlap become one numbered pin, worked out for every
   // zoom once per set of pins, so panning never regroups. A live refresh that
   // hands over the same shops again keeps the last answer (pinGroupsFor).
+  const pickupId = stops?.pickupId ?? null;
   const placeGroups = useMemo(
-    () => pinGroupsFor(groupablePlaces(places, selectedPlaceId), { textScale }),
-    [places, selectedPlaceId, textScale],
+    () => pinGroupsFor(groupablePlaces(places, selectedPlaceId, pickupId), { textScale }),
+    [places, selectedPlaceId, pickupId, textScale],
   );
 
   const model: MapModel = useMemo(
@@ -85,6 +93,7 @@ export function BrowseMap({
       dropoffLabel: stops?.dropoffLabel ?? "",
       pickupKind: "shop",
       dropoffKind: "client",
+      stopSizes: stops ? stopSizes(stops.pickupLabel, stops.dropoffLabel, textScale) : null,
       routeCoordinates: [],
       routeColor: colors.actionYellow,
       rider: isValidLatLng(rider) ? rider : null,
@@ -100,7 +109,7 @@ export function BrowseMap({
       safeTop,
       safeBottom,
     }),
-    [theme, colors.actionYellow, rider, riderHeading, riderStale, places, selectedPlaceId, placeGroups, fanInsetBottom, reduceMotion, view, stops, safeTop, safeBottom],
+    [theme, colors.actionYellow, rider, riderHeading, riderStale, places, selectedPlaceId, placeGroups, fanInsetBottom, reduceMotion, view, stops, textScale, safeTop, safeBottom],
   );
 
   const html = useMemo(() => buildMapHtml(model), [model.theme]); // eslint-disable-line react-hooks/exhaustive-deps

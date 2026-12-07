@@ -1,7 +1,7 @@
 import { groupablePlaces } from "@/lib/browseMap";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import type { MapPlace } from "@/lib/mapHtml";
-import type { GroupablePin } from "@/lib/pinGroups";
+import { projectPoint, type GroupablePin } from "@/lib/pinGroups";
 
 /**
  * Shops as the rider's Map tab pins them, for the pin-grouping tests and
@@ -54,4 +54,14 @@ export function scatteredPlaces(count: number): MapPlace[] {
     return seed / 2147483647;
   };
   return Array.from({ length: count }, (_, index) => place(`shop_${index}`, { lat: 7.04 + next() * 0.08, lng: 125.56 + next() * 0.1 }));
+}
+
+/** The point `dx`, `dy` screen pixels from `at` at a zoom (east and south positive), for "4px south at zoom 18". */
+export function pixelsFrom(at: { lat: number; lng: number }, dx: number, dy: number, zoom: number): { lat: number; lng: number } {
+  const scale = 256 * 2 ** zoom;
+  const p = projectPoint(at.lat, at.lng, zoom);
+  const x = p.x + dx;
+  const y = p.y + dy;
+  const n = Math.PI - (2 * Math.PI * y) / scale;
+  return { lat: (180 / Math.PI) * Math.atan(Math.sinh(n)), lng: (x / scale) * 360 - 180 };
 }

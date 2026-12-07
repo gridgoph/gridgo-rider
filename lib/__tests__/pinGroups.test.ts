@@ -23,6 +23,7 @@ import {
   OFFICE,
   pin,
   PIN_FIXTURE,
+  pixelsFrom,
   place,
   scatteredPlaces,
   STREET_PAIR,
@@ -40,8 +41,24 @@ function groupOf(groups: PinGroup[], id: string, pins = PIN_FIXTURE): PinGroup |
   return groups.find((group) => group.members.some((index) => pins[index].id === id));
 }
 
-function box(row: GroupablePin, zoom: number) {
-  return { ...projectPoint(row.lat, row.lng, zoom), ...pinSize(row) };
+function box(row: GroupablePin, zoom: number, scale = 1) {
+  return { ...projectPoint(row.lat, row.lng, zoom), ...pinSize(row, scale) };
+}
+
+/** Every pin drawn at a zoom, at its real footprint: groups, and shops on their own (Office included). */
+function drawnBoxes(pins: GroupablePin[], zoom: number, scale = 1) {
+  const drawn = groupsAtZoom(pinGroupsByZoom(pins, { textScale: scale }), zoom);
+  const grouped = new Set(drawn.flatMap((group) => group.members));
+  return [
+    ...drawn.map((group) => ({ alone: false, ...projectPoint(group.lat, group.lng, zoom), width: group.width, height: group.height, dy: group.dy })),
+    ...pins.flatMap((row, index) => (grouped.has(index) ? [] : [{ alone: !!row.alone, ...box(row, zoom, scale) }])),
+  ];
+}
+
+/** No two of these touch; Office (`alone`) is left out, as it stands over whatever is under it. */
+function noOverlaps(boxes: ReturnType<typeof drawnBoxes>): boolean {
+  const shops = boxes.filter((row) => !row.alone);
+  return shops.every((a, i) => shops.slice(i + 1).every((b) => !boxesOverlap(a, b, 0)));
 }
 
 describe("pin groups", () => {
@@ -118,12 +135,46 @@ describe("pin groups", () => {
     expect(pinGroupsFor(PIN_FIXTURE.map((row) => (row.id === "lone_east" ? { ...row, badge: 1 } : row)))).not.toBe(first);
   });
 
-  it("never swallows the selected shop into a group that zoom can split: its card is open", () => {
+  it("groups a selected shop with the shops it overlaps, like any other, and the group is drawn selected and says its name", () => {
     const pins = groupablePlaces(MAP_FIXTURE, "street_a");
     const groups = pinGroupsByZoom(pins);
-    for (const zoom of [DEFAULT_ZOOM, 16, 18]) expect(groupOf(groupsAtZoom(groups, zoom), "street_a", pins)).toBeUndefined();
-    // Its street neighbour stands on its own spot, never moved.
-    expect(groupOf(groupsAtZoom(groups, DEFAULT_ZOOM), "street_b", pins)).toBeUndefined();
+    const street = groupOf(groupsAtZoom(groups, DEFAULT_ZOOM), "street_a", pins)!;
+    expect(ids(street, pins)).toEqual(["street_a", "street_b"]);
+    expect(street.selected).toBe(true);
+    expect(street.title).toBe("2 shops here, Test street_a selected, double tap to zoom");
+    // Zoomed in to where they come apart, the selected shop is its own pin again, with its name under it.
+    expect(groupOf(groupsAtZoom(groups, street.split!), "street_a", pins)).toBeUndefined();
+    // A group without the selected shop is not drawn selected.
+    expect(groupOf(groupsAtZoom(groups, DEFAULT_ZOOM), "bolton_a", pins)!.selected).toBeFalsy();
+  });
+
+  it("review: a selected shop and a second shop 25px east at zoom 18 are one group pin, and no zoom draws two overlapping pins", () => {
+    const east = pixelsFrom(UM_MATINA, 25, 0, 18);
+    const pins = groupablePlaces([place("a", UM_MATINA, { name: "Al" }), place("b", east)], "a");
+    const at18 = groupsAtZoom(pinGroupsByZoom(pins), 18);
+    expect(at18).toHaveLength(1);
+    expect(at18[0].selected).toBe(true);
+    expect(at18[0].title).toBe("2 shops here, Al selected, double tap to zoom");
+    for (let zoom = 0; zoom <= 19; zoom += 1) expect(noOverlaps(drawnBoxes(pins, zoom))).toBe(true);
+  });
+
+  it("review: a selected building pair with a shop 48px south at zoom 18, at 130% text, never draws the group's caption over the shop", () => {
+    const south = pixelsFrom(UM_MATINA, 0, 48, 18);
+    for (const selected of [null, "a", "c"]) {
+      const pins = groupablePlaces([place("a", UM_MATINA), place("b", UM_MATINA), place("c", south)], selected);
+      for (let zoom = 0; zoom <= 19; zoom += 1) expect(noOverlaps(drawnBoxes(pins, zoom, 1.3))).toBe(true);
+    }
+  });
+
+  it("measures every overlap at the real drawn footprint: selected caption, order badge and text scale included", () => {
+    const pins = groupablePlaces(
+      scatteredPlaces(200).map((row, index) => (index % 7 === 0 ? { ...row, badge: 1 + (index % 3) } : row)),
+      scatteredPlaces(200)[11].id,
+    );
+    for (const scale of [1, 1.3]) {
+      const groups = pinGroupsByZoom(pins, { textScale: scale });
+      for (let zoom = groups.lowZoom; zoom <= groups.maxZoom; zoom += 1) expect(noOverlaps(drawnBoxes(pins, zoom, scale))).toBe(true);
+    }
   });
 
   it("keeps a building that holds the selected shop as one group pin at its spot, drawn selected, at every zoom", () => {

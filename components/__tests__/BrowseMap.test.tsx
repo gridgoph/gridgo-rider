@@ -41,6 +41,15 @@ it("sends the shops' groups and does not regroup a fresh list of the same shops"
   spy.mockRestore();
 });
 
+it("leaves the offer's pickup shop out of every group and sends both stops' footprints", async () => {
+  const stops = { pickup: { lat: 7.07131, lng: 125.61284 }, dropoff: null, pickupLabel: "Test bolton_a", dropoffLabel: "", pickupId: "bolton_a" };
+  await render(<BrowseMap places={MAP_FIXTURE} stops={stops} />);
+  const model = posted.at(-1)!;
+  const bolton = MAP_FIXTURE.findIndex((row) => row.id === "bolton_a");
+  for (const groups of Object.values(model.placeGroups!.zooms)) expect(groups.some((group) => group.members.includes(bolton))).toBe(false);
+  expect(model.stopSizes!.pickup[1]).toBeGreaterThan(48);
+});
+
 it("hands a building's list to the screen and a pin tap to the shop", async () => {
   const onGroup = jest.fn();
   const onSelectPlace = jest.fn();

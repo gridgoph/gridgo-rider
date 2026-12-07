@@ -101,6 +101,8 @@ export type MapModel = {
    * Defaults to `safeBottom`.
    */
   fanInsetBottom?: number | null;
+  /** What the offer's pickup and drop-off markers cover, caption included, px [width, height, dy] (`stopSizes`). */
+  stopSizes?: { pickup: [number, number, number]; dropoff: [number, number, number] } | null;
   /** The phone asks for less motion: the camera jumps and a fan appears without sliding out. */
   reduceMotion?: boolean;
   /** When set, the camera goes here instead of fitting markers. */
@@ -472,6 +474,15 @@ export function buildMapHtml(model: MapModel): string {
     var drawnBoxes = [];
     var fixedBoxes = [];
     var FAN_ZOOM = ${FAN_ZOOM};
+    /*
+      Stacking. Leaflet stacks a marker by its screen y plus its offset, and
+      two pins only overlap within ~80px of each other, so these gaps hold.
+      Shop and group pins sit lowest (a selected one a little higher), then an
+      offer's stops (200, 600 in focus) and GRIDGO Office (300), then the
+      rider (800). An offer's stops and the Office always stand over a shop
+      or group pin, as they did before groups.
+    */
+    var SELECTED_Z = 100;
     var cameraReady = false;
     var lastViewKey = '';
     var lastTripKey = '';
@@ -696,7 +707,7 @@ export function buildMapHtml(model: MapModel): string {
           title: g.title,
           interactive: g.tappable !== false,
           keyboard: g.tappable !== false,
-          zIndexOffset: g.selected ? 400 : 200
+          zIndexOffset: g.selected ? SELECTED_Z : 0
         }, g.tappable !== false ? function () { tapGroup(g); } : null, g.title, null);
         drawnBoxes.push({ ids: ids, lat: g.lat, lng: g.lng, w: g.width, h: g.height, dy: g.dy });
       });
@@ -712,7 +723,7 @@ export function buildMapHtml(model: MapModel): string {
             title: title,
             interactive: true,
             keyboard: true,
-            zIndexOffset: selected ? 400 : (placeKind === 'office' ? 300 : 0)
+            zIndexOffset: placeKind === 'office' ? 300 : (selected ? SELECTED_Z : 0)
           }, function () { notifyHost({ type: 'place', id: place.id }); }, null, null);
         var size = sizes[i] || [34, 48, -21];
         drawnBoxes.push({ ids: [place.id], lat: place.lat, lng: place.lng, w: size[0], h: size[1], dy: size[2] });
@@ -914,6 +925,9 @@ export function buildMapHtml(model: MapModel): string {
         map.on('moveend', function () {
           moving = false;
           if (pendingFan) commitFan();
+          // A pan rechecks an open fan where the camera settled (the same
+          // fit check), and folds it if it no longer fits. Nothing regroups.
+          else if (fan && MODEL.places) drawPlaces(MODEL);
         });
         map.on('zoomend', function () {
           var now = map.getZoom();
@@ -1028,7 +1042,8 @@ export function buildMapHtml(model: MapModel): string {
         }).addTo(map);
         markers.push(p);
         bounds.push([m.pickup.lat, m.pickup.lng]);
-        fixedBoxes.push({ ids: [], lat: m.pickup.lat, lng: m.pickup.lng, w: 34, h: 48, dy: -21 });
+        var pickupSize = (m.stopSizes && m.stopSizes.pickup) || [34, 48, -21];
+        fixedBoxes.push({ ids: [], lat: m.pickup.lat, lng: m.pickup.lng, w: pickupSize[0], h: pickupSize[1], dy: pickupSize[2] });
       }
       if (m.dropoff) {
         var dropKind = stopKind('dropoff', 'dropoff');
@@ -1039,7 +1054,8 @@ export function buildMapHtml(model: MapModel): string {
         }).addTo(map);
         markers.push(d);
         bounds.push([m.dropoff.lat, m.dropoff.lng]);
-        fixedBoxes.push({ ids: [], lat: m.dropoff.lat, lng: m.dropoff.lng, w: 34, h: 48, dy: -21 });
+        var dropoffSize = (m.stopSizes && m.stopSizes.dropoff) || [34, 48, -21];
+        fixedBoxes.push({ ids: [], lat: m.dropoff.lat, lng: m.dropoff.lng, w: dropoffSize[0], h: dropoffSize[1], dy: dropoffSize[2] });
       }
       if (m.rider) {
         var r = L.marker([m.rider.lat, m.rider.lng], {

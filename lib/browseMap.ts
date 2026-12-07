@@ -10,7 +10,7 @@ import type { Order } from "@/lib/api";
 import type { DirectoryShop } from "@/lib/directoryShops";
 import type { LatLng } from "@/lib/geo";
 import type { MapPlace, MapView } from "@/lib/mapHtml";
-import type { GroupablePin } from "@/lib/pinGroups";
+import { chipSize, type GroupablePin } from "@/lib/pinGroups";
 
 /** Camera used when the rider recenters before a GPS fix arrives. */
 export const DAVAO_MAP_CENTER: LatLng = { lat: 7.1907, lng: 125.4553 };
@@ -55,12 +55,14 @@ export function shopOrderBadges(
 
 /**
  * The map's places as `lib/pinGroups.ts` reads them, index for index: shop
- * pins can group, GRIDGO Office never does. Rider pins show no price or open
+ * pins can group; GRIDGO Office never does, and nor does the shop an offer's
+ * pickup marker already stands for (`pickupId`), which is drawn over it. Rider pins show no price or open
  * state, so their label is empty and a group says "shops".
  */
 export function groupablePlaces(
   places: readonly MapPlace[],
   selectedId: string | null,
+  pickupId: string | null = null,
 ): GroupablePin[] {
   return places.map((place) => ({
     id: place.id,
@@ -72,8 +74,25 @@ export function groupablePlaces(
     kind: place.kind ?? "shop",
     selected: selectedId != null && place.id === selectedId,
     ...(place.badge ? { badge: place.badge } : {}),
-    ...(place.kind === "office" ? { alone: true } : {}),
+    ...(place.kind === "office" || (pickupId != null && place.id === pickupId) ? { alone: true } : {}),
   }));
+}
+
+/**
+ * What an offer's two stop markers cover on screen, px [width, height, dy]:
+ * the teardrop and the caption the page draws under it (`m.pickupLabel ||
+ * 'Shop'`), at the phone's text scale. A fan must not open over either.
+ */
+export function stopSizes(
+  pickupLabel: string,
+  dropoffLabel: string,
+  textScale = 1,
+): { pickup: [number, number, number]; dropoff: [number, number, number] } {
+  const size = (caption: string): [number, number, number] => {
+    const box = chipSize({ caption }, Math.max(1, textScale));
+    return [Math.round(box.width), Math.round(box.height), Math.round(box.dy)];
+  };
+  return { pickup: size(pickupLabel || "Shop"), dropoff: size(dropoffLabel || "Client") };
 }
 
 /** The locate button's row over the panel: 48pt and 12pt under it. */

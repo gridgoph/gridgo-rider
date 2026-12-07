@@ -607,6 +607,7 @@ export default function MapHomeScreen() {
                     dropoff: tripDestination(offer).point,
                     pickupLabel: pickupLabel(offer),
                     dropoffLabel: tripDestination(offer).label,
+                    pickupId: offer.supplierId ?? null,
                   }
                 : null
             }

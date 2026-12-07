@@ -57,8 +57,10 @@ jest.mock("@/components/BrowseMap", () => {
       onSelectPlace,
       onGroup,
       fanInsetBottom,
+      stops,
     }: {
       places: { id: string; badge?: number }[];
+      stops?: { pickupId?: string | null } | null;
       onSelectPlace?: (id: string) => void;
       onGroup?: (ids: string[]) => void;
       fanInsetBottom?: number;
@@ -68,6 +70,7 @@ jest.mock("@/components/BrowseMap", () => {
         {/* The page asks for a list when a building's fan would not fit on screen. */}
         <Pressable testID="browse-map-group" onPress={() => onGroup?.(["user_lovis_printshop", "user_same_building"])} />
         <Text testID="map-fan-foot">{String(fanInsetBottom ?? "")}</Text>
+        <Text testID="map-pickup-shop">{String(stops?.pickupId ?? "")}</Text>
         <Text testID="map-pins">{places.map(place => place.id).join(",")}</Text>
         <Text testID="map-badges">
           {places
@@ -351,6 +354,8 @@ describe("the map home", () => {
     expect(screen.getByText("Tarpaulin 3×6 ft")).toBeTruthy();
     // The shop the offer leaves from carries a badge on the map.
     await waitFor(() => expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1"));
+    // The offer's pickup marker stands for that shop: the map keeps it out of every group.
+    expect(screen.getByTestId("map-pickup-shop").props.children).toBe("user_lovis_printshop");
   });
 
   it("opens an offer tapped from a push even while offline", async () => {
