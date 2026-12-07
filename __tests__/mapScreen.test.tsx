@@ -55,12 +55,19 @@ jest.mock("@/components/BrowseMap", () => {
     BrowseMap: ({
       places,
       onSelectPlace,
+      onGroup,
+      fanInsetBottom,
     }: {
       places: { id: string; badge?: number }[];
       onSelectPlace?: (id: string) => void;
+      onGroup?: (ids: string[]) => void;
+      fanInsetBottom?: number;
     }) => (
       <View>
         <Pressable testID="browse-map" accessibilityLabel="City map" onPress={() => onSelectPlace?.("user_lovis_printshop")} />
+        {/* The page asks for a list when a building's fan would not fit on screen. */}
+        <Pressable testID="browse-map-group" onPress={() => onGroup?.(["user_lovis_printshop", "user_same_building"])} />
+        <Text testID="map-fan-foot">{String(fanInsetBottom ?? "")}</Text>
         <Text testID="map-pins">{places.map(place => place.id).join(",")}</Text>
         <Text testID="map-badges">
           {places
@@ -248,6 +255,48 @@ describe("the map home", () => {
     expect(screen.getByText("Lovis Printshop")).toBeTruthy();
     await act(async () => fireEvent.press(screen.getByLabelText("Close shop details")));
     expect(screen.queryByText("Lovis Printshop")).toBeNull();
+  });
+
+  it("lists a building's shops when its fan would not fit, and a row opens that shop as its pin does", async () => {
+    api.listRiderPickupShops.mockResolvedValue([
+      {
+        supplierId: "user_lovis_printshop",
+        shopName: "Lovis Printshop",
+        shop: { lat: 7.06555, lng: 125.59595, label: "UM Matina, Davao City" },
+        categories: [],
+        itemCount: 8,
+      },
+      {
+        supplierId: "user_same_building",
+        shopName: "Second Floor Prints",
+        shop: { lat: 7.06555, lng: 125.59595, label: "UM Matina, 2F, Davao City" },
+        categories: [],
+        itemCount: 3,
+      },
+    ]);
+    await renderMap(<MapScreen />);
+    await waitFor(() => expect(screen.getByTestId("map-pins").props.children).toContain("user_same_building"));
+    await act(async () => fireEvent.press(screen.getByTestId("browse-map-group")));
+    expect(await screen.findByText("2 shops here")).toBeTruthy();
+    expect(screen.getByLabelText("Lovis Printshop, UM Matina, Davao City")).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByLabelText("Second Floor Prints, UM Matina, 2F, Davao City")));
+    // Exactly what its pin does: the shop's card, and the list is gone.
+    expect(screen.queryByTestId("place-group-list")).toBeNull();
+    expect(screen.getByTestId("map-place-card")).toBeTruthy();
+    expect(screen.getByText("Second Floor Prints")).toBeTruthy();
+    // Close puts the map back as it was.
+    await act(async () => fireEvent.press(screen.getByTestId("browse-map-group")));
+    await act(async () => fireEvent.press(screen.getByLabelText("Close the list of shops here")));
+    expect(screen.queryByTestId("place-group-list")).toBeNull();
+  });
+
+  it("tells the map how deep everything over its foot is, so a fan opens above it", async () => {
+    await renderMap(<MapScreen />);
+    await waitFor(() => expect(api.listRiderPickupShops).toHaveBeenCalled());
+    await act(async () =>
+      fireEvent(screen.getByTestId("map-foot"), "layout", { nativeEvent: { layout: { x: 0, y: 500, width: 390, height: 344.4 } } }),
+    );
+    expect(screen.getByTestId("map-fan-foot").props.children).toBe("344");
   });
 
   it("picks up an approval while open, removes a closed shop, and reloads after reconnect", async () => {

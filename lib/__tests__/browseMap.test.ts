@@ -1,4 +1,4 @@
-import { firstOpenView, parseBrowseMapMessage, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { firstOpenView, groupablePlaces, parseBrowseMapMessage, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 
 describe("browse map messages", () => {
   it("accepts a pin tap and ignores everything else", () => {
@@ -9,6 +9,29 @@ describe("browse map messages", () => {
     expect(parseBrowseMapMessage("{")).toBeNull();
     expect(parseBrowseMapMessage(JSON.stringify({ type: "route" }))).toBeNull();
     expect(parseBrowseMapMessage(JSON.stringify({ type: "place", id: "  " }))).toBeNull();
+  });
+
+  it("accepts a building's list of shops, and nothing malformed", () => {
+    expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: ["a", "b"] }))).toEqual({ type: "group", ids: ["a", "b"] });
+    expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: [] }))).toBeNull();
+    expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: ["a", 3] }))).toBeNull();
+    expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: ["a", " "] }))).toBeNull();
+    expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: "a" }))).toBeNull();
+  });
+
+  it("reads places for grouping index for index: shops can group, GRIDGO Office never", () => {
+    const pins = groupablePlaces(
+      [
+        { id: "gridgo-office", name: "GRIDGO Office", lat: 7.09, lng: 125.62, kind: "office" },
+        { id: "shop_a", name: "Shop A", lat: 7.1, lng: 125.6, kind: "shop", badge: 2 },
+        { id: "shop_b", name: "Shop B", lat: 7.1, lng: 125.6 },
+      ],
+      "shop_b",
+    );
+    expect(pins.map((row) => row.id)).toEqual(["gridgo-office", "shop_a", "shop_b"]);
+    expect(pins[0]).toMatchObject({ alone: true, kind: "office" });
+    expect(pins[1]).toMatchObject({ badge: 2, label: "", open: true, selected: false });
+    expect(pins[2]).toMatchObject({ kind: "shop", selected: true, name: "Shop B" });
   });
 
   it("keeps shop identity when projecting onto the map model", () => {

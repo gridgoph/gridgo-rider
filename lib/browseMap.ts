@@ -10,15 +10,16 @@ import type { Order } from "@/lib/api";
 import type { DirectoryShop } from "@/lib/directoryShops";
 import type { LatLng } from "@/lib/geo";
 import type { MapPlace, MapView } from "@/lib/mapHtml";
+import type { GroupablePin } from "@/lib/pinGroups";
 
 /** Camera used when the rider recenters before a GPS fix arrives. */
 export const DAVAO_MAP_CENTER: LatLng = { lat: 7.1907, lng: 125.4553 };
 export const DAVAO_MAP_ZOOM = 13;
 
-export type BrowseMapTap = {
-  type: "place";
-  id: string;
-};
+export type BrowseMapTap =
+  | { type: "place"; id: string }
+  /** A same-building group whose fan would not fit: list these shops instead. */
+  | { type: "group"; ids: string[] };
 
 export function shopsToMapPlaces(
   shops: readonly DirectoryShop[],
@@ -52,6 +53,29 @@ export function shopOrderBadges(
   return badges;
 }
 
+/**
+ * The map's places as `lib/pinGroups.ts` reads them, index for index: shop
+ * pins can group, GRIDGO Office never does. Rider pins show no price or open
+ * state, so their label is empty and a group says "shops".
+ */
+export function groupablePlaces(
+  places: readonly MapPlace[],
+  selectedId: string | null,
+): GroupablePin[] {
+  return places.map((place) => ({
+    id: place.id,
+    lat: place.lat,
+    lng: place.lng,
+    label: "",
+    open: true,
+    name: place.name,
+    kind: place.kind ?? "shop",
+    selected: selectedId != null && place.id === selectedId,
+    ...(place.badge ? { badge: place.badge } : {}),
+    ...(place.kind === "office" ? { alone: true } : {}),
+  }));
+}
+
 export function viewOn(point: LatLng, zoom = 15): MapView {
   return { lat: point.lat, lng: point.lng, zoom };
 }
@@ -67,7 +91,11 @@ export function firstOpenView(
 
 export function parseBrowseMapMessage(raw: string): BrowseMapTap | null {
   try {
-    const value = JSON.parse(raw) as { type?: unknown; id?: unknown };
+    const value = JSON.parse(raw) as { type?: unknown; id?: unknown; ids?: unknown };
+    if (value.type === "group" && Array.isArray(value.ids) && value.ids.length > 0 && value.ids.length <= 500) {
+      const ids = (value.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+      return ids.length === value.ids.length ? { type: "group", ids } : null;
+    }
     if (value.type !== "place" || typeof value.id !== "string" || !value.id.trim()) {
       return null;
     }

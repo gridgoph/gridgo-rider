@@ -1,7 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LocateFixed, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AttentionChip } from "@/components/AttentionChip";
@@ -10,6 +10,7 @@ import { MapStatusStrip } from "@/components/MapStatusStrip";
 import { OfferOpeningPanel } from "@/components/OfferOpeningPanel";
 import { OfferSheet } from "@/components/OfferSheet";
 import { OnlinePanel } from "@/components/OnlinePanel";
+import { PlaceGroupList } from "@/components/PlaceGroupList";
 import { StarterBanner } from "@/components/StarterBanner";
 import { Screen } from "@/components/Screen";
 import { StepRail } from "@/components/StepRail";
@@ -78,6 +79,8 @@ const OPENING_LIMIT_MS = 25_000;
 const COUNTDOWN_TICK_MS = 500;
 
 const NO_ORDERS: api.Order[] = [];
+/** The locate button's row over the panel: 48pt and 12pt under it. */
+const LOCATE_ROW = 60;
 
 /**
  * Home: the map, and the whole shift on it.
@@ -143,6 +146,11 @@ export default function MapHomeScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [topHeight, setTopHeight] = useState(0);
   const [bottomHeight, setBottomHeight] = useState(0);
+  // Everything over the map's foot: the panel, a shop's card, the locate button.
+  const [footHeight, setFootHeight] = useState(0);
+  // A building whose shops would not fan out on screen: listed instead.
+  const [groupIds, setGroupIds] = useState<string[] | null>(null);
+  const { height: windowHeight } = useWindowDimensions();
   const acted = useRef(new Set<string>());
   const centeredOnMe = useRef(false);
 
@@ -423,6 +431,20 @@ export default function MapHomeScreen() {
   const badges = useMemo(() => shopOrderBadges([offer, trip]), [offer, trip]);
   const selectedShop = shops.find((entry) => entry.id === selectedId) ?? null;
   const places = useMemo(() => shopsToMapPlaces(shops, badges), [shops, badges]);
+  const groupRows = useMemo(
+    () =>
+      (groupIds ?? []).flatMap((id) => {
+        const entry = shops.find((row) => row.id === id);
+        return entry ? [{ id, name: entry.name, address: entry.address }] : [];
+      }),
+    [groupIds, shops],
+  );
+  function pickPlace(id: string) {
+    setGroupIds(null);
+    setSelectedId(id);
+  }
+  // An offer or a job takes the map's foot: a building's list does not wait under it.
+  if ((inTrip || showOffer) && groupIds) setGroupIds(null);
 
   async function toggleOnline() {
     if (!userId || !approval.canWork) return;
@@ -574,8 +596,10 @@ export default function MapHomeScreen() {
             interactive={focused}
             safeTop={topHeight}
             safeBottom={bottomHeight}
+            fanInsetBottom={footHeight}
             selectedPlaceId={selectedId}
-            onSelectPlace={(id) => setSelectedId(id)}
+            onSelectPlace={pickPlace}
+            onGroup={setGroupIds}
             stops={
               showOffer && offer
                 ? {
@@ -617,8 +641,21 @@ export default function MapHomeScreen() {
           {attention ? <AttentionChip summary={attention} /> : null}
         </View>
 
-        <View pointerEvents="box-none" className="absolute inset-x-0 bottom-0">
-          {!inTrip && !showOffer && selectedShop ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute inset-x-0 bottom-0"
+          testID="map-foot"
+          onLayout={(event) => setFootHeight(Math.round(event.nativeEvent.layout.height))}
+        >
+          {!inTrip && !showOffer && groupRows.length ? (
+            <PlaceGroupList
+              rows={groupRows}
+              // Between the top strip and the locate button: it scrolls rather than covering them.
+              maxHeight={Math.max(120, windowHeight - topHeight - bottomHeight - LOCATE_ROW - 16)}
+              onPick={pickPlace}
+              onClose={() => setGroupIds(null)}
+            />
+          ) : !inTrip && !showOffer && selectedShop ? (
             <View className="mx-4 mb-3 flex-row items-start gap-3 rounded-card border border-outline bg-surface p-4" testID="map-place-card">
               <View className="min-w-0 flex-1">
                 <Text className="text-h3 text-text-primary">{selectedShop.name}</Text>

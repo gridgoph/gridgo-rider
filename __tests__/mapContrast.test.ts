@@ -43,3 +43,19 @@ it.each(SURFACES)("%s sets no text in muted or warning colour", (file) => {
   expect(source).not.toMatch(/text-text-muted/);
   expect(source).not.toMatch(/text-warning/);
 });
+
+/*
+  A group of shops on the Map tab is one shop teardrop with the count where a
+  shop's letter goes (lib/mapHtml.ts, groupHtml → pinHead with PIN_SKIN.shop).
+  The pin's fill and ink are the same in both themes, so one ratio covers both.
+*/
+it("the shop-group count is ink on yellow at AA in both themes", () => {
+  const source = readFileSync(join(__dirname, "..", "lib/mapHtml.ts"), "utf8");
+  const skin = source.match(/shop:\s*\{ cls: 'pin-shop',\s*fill: '(#[0-9A-Fa-f]{6})', stroke: '#[0-9A-Fa-f]{6}', ink: '(#[0-9A-Fa-f]{6})'/);
+  expect(skin).not.toBeNull();
+  expect(contrast(skin![2], skin![1])).toBeGreaterThanOrEqual(4.5);
+  expect(source).toMatch(/pinHead\(PIN_SKIN\.shop, count\)/);
+  // The badge on a group's shoulder is the single pin's badge, light and dark.
+  expect(contrast("#ffffff", "#1a1a1a")).toBeGreaterThanOrEqual(4.5);
+  expect(contrast("#000000", "#f0f0f0")).toBeGreaterThanOrEqual(4.5);
+});
