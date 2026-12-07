@@ -10,6 +10,7 @@
 
 import { cartoDarkTileUrl } from "@/lib/cartoTiles";
 import type { LatLng, LonLat } from "@/lib/geo";
+import { FAN_ZOOM, type PinGroups } from "@/lib/pinGroups";
 
 export type MapTheme = "light" | "dark";
 export type MapPinKind = "shop" | "client" | "office";
@@ -88,6 +89,22 @@ export type MapModel = {
    */
   places?: readonly MapPlace[] | null;
   selectedPlaceId?: string | null;
+  /**
+   * Shop pins that would overlap, as one numbered pin per zoom
+   * (`lib/pinGroups.ts`), indexed into `places`. A tap on one zooms in, or
+   * fans a building out.
+   */
+  placeGroups?: PinGroups | null;
+  /**
+   * Depth, in CSS pixels, of everything the host draws over the map's foot
+   * (the panel, a shop's card, the locate button). A fan opens only above it.
+   * Defaults to `safeBottom`.
+   */
+  fanInsetBottom?: number | null;
+  /** What the offer's pickup and drop-off markers cover, caption included, px [width, height, dy] (`stopSizes`). */
+  stopSizes?: { pickup: [number, number, number]; dropoff: [number, number, number] } | null;
+  /** The phone asks for less motion: the camera jumps and a fan appears without sliding out. */
+  reduceMotion?: boolean;
   /** When set, the camera goes here instead of fitting markers. */
   view?: MapView | null;
   /**
@@ -306,6 +323,42 @@ export function buildMapHtml(model: MapModel): string {
       box-shadow: 0 3px 10px rgba(0,0,0,0.5);
     }
     /*
+      Shops whose pins would overlap are one pin: the count in the head, the
+      group's words under it, the same yellow teardrop. A building that never
+      comes apart fans out round its spot, a thin line back to the door. Hit
+      areas reach 44px.
+    */
+    .pin-group, .pin.is-fanned { position: relative; }
+    .pin-group::after, .pin.is-fanned::after {
+      content: ''; position: absolute; left: -5px; right: -5px; top: -4px; height: 56px;
+    }
+    .pfan { position: absolute; left: 0; top: 0; }
+    .pfan-line {
+      position: absolute; left: 0; top: -0.75px; height: 1.5px; transform-origin: 0 50%;
+      background: rgba(26,26,26,0.6); pointer-events: none;
+    }
+    .dark-attr .pfan-line { background: rgba(240,240,240,0.6); }
+    .pfan-dot {
+      position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 999px; box-sizing: border-box;
+      background: #1a1a1a; border: 2px solid #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); pointer-events: none;
+    }
+    .dark-attr .pfan-dot { background: #F0F0F0; border-color: #000000; }
+    /* The pin stands with its tip (17, 45) on (dx, dy) from the spot. */
+    .pfan-chip {
+      position: absolute; left: -17px; top: -45px; transform-origin: 17px 45px;
+      transform: translate(var(--dx), var(--dy));
+    }
+    .pfan.is-new .pfan-chip { animation: pfan-out 200ms ease-out; }
+    .pfan.is-new .pfan-line { animation: pfan-line 200ms ease-out; }
+    @keyframes pfan-out {
+      from { opacity: 0; transform: translate(0, 0) scale(0.6); }
+      to { opacity: 1; transform: translate(var(--dx), var(--dy)) scale(1); }
+    }
+    @keyframes pfan-line { from { opacity: 0; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .pfan.is-new .pfan-chip, .pfan.is-new .pfan-line { animation: none; }
+    }
+    /*
       The heading strip.
 
       Yellow means one thing on this map — the way through the city — so the
@@ -406,6 +459,30 @@ export function buildMapHtml(model: MapModel): string {
     var routeLayer = null;
     var accuracyCircle = null;
     var markers = [];
+    // Place pins by key ('p:<id>', 'g:<ids>', 'f:<id>'): a redraw (a GPS
+    // tick, a new zoom, a tap) touches only the pins that changed.
+    var placeMarkers = {};
+    var placeTaps = {};
+    // A same-building group spread round its spot: { key, ids, lat, lng }.
+    var fan = null;
+    // A tap's fan waits for its own camera move to end; one group action per move.
+    var pendingFan = null;
+    var moving = false;
+    var lastZoom = null;
+    // Where the last draw put each place pin, and the trip pins and rider, for
+    // checking what a fan would cover: { ids, lat, lng, w, h, dy }.
+    var drawnBoxes = [];
+    var fixedBoxes = [];
+    var FAN_ZOOM = ${FAN_ZOOM};
+    /*
+      Stacking. Leaflet stacks a marker by its screen y plus its offset, and
+      two pins only overlap within ~80px of each other, so these gaps hold.
+      Shop and group pins sit lowest (a selected one a little higher), then an
+      offer's stops (200, 600 in focus) and GRIDGO Office (300), then the
+      rider (800). An offer's stops and the Office always stand over a shop
+      or group pin, as they did before groups.
+    */
+    var SELECTED_Z = 100;
     var cameraReady = false;
     var lastViewKey = '';
     var lastTripKey = '';
@@ -484,45 +561,296 @@ export function buildMapHtml(model: MapModel): string {
     }
 
     function pinIcon(kind, shortLabel, selected, longLabel, badge) {
-      if (kind === 'rider') {
-        /*
-          Pointing only when the phone actually knows the course. Stationary,
-          the platform reports none, and an arrow aimed at whichever way the
-          rider last moved is worse than no arrow: it is confidently wrong at
-          exactly the moment somebody is standing still working out where to go.
-        */
-        var stale = Boolean(MODEL.riderStale);
-        var pointing = !stale && typeof MODEL.riderHeading === 'number';
-        var cone = pointing
-          ? '<div class="pin-cone" style="transform: rotate(' + MODEL.riderHeading + 'deg)"></div>'
-          : '';
+      if (kind !== 'rider') {
         return L.divIcon({
           className: '',
-          html: '<div class="pin pin-rider' + (pointing ? ' is-pointing' : '') + (stale ? ' is-stale' : '') + '">'
-            + '<div class="pin-halo"></div>' + cone + '<div class="pin-mark"></div></div>',
-          iconSize: [28, 28],
-          iconAnchor: [14, 14]
+          html: pinHtml(kind, shortLabel, selected, longLabel, badge, ''),
+          iconSize: [34, 48],
+          iconAnchor: [17, 45]
         });
       }
-
-      var skin = PIN_SKIN[pinSkinFor(kind)];
-      var cls = 'pin ' + skin.cls + (selected ? ' is-focus is-selected' : '');
-      var caption = pinCaption(longLabel === '' ? '' : (longLabel || shortLabel));
-      var labelHtml = caption ? '<div class="pin-label">' + escapeHtml(caption) + '</div>' : '';
+      /*
+        Pointing only when the phone actually knows the course. Stationary,
+        the platform reports none, and an arrow aimed at whichever way the
+        rider last moved is worse than no arrow: it is confidently wrong at
+        exactly the moment somebody is standing still working out where to go.
+      */
+      var stale = Boolean(MODEL.riderStale);
+      var pointing = !stale && typeof MODEL.riderHeading === 'number';
+      var cone = pointing
+        ? '<div class="pin-cone" style="transform: rotate(' + MODEL.riderHeading + 'deg)"></div>'
+        : '';
       return L.divIcon({
         className: '',
-        html: '<div class="' + cls + '">'
-          + '<div class="pin-stack">'
-          + '<div class="pin-ring"></div>'
-          + '<div class="pin-tip"></div>'
-          + pinHead(skin, String(shortLabel == null ? '' : shortLabel))
-          + (badge > 0 ? '<div class="pin-badge">' + escapeHtml(String(badge > 9 ? '9+' : badge)) + '</div>' : '')
-          + '</div>'
-          + labelHtml
-          + '</div>',
-        iconSize: [34, 48],
-        iconAnchor: [17, 45]
+        html: '<div class="pin pin-rider' + (pointing ? ' is-pointing' : '') + (stale ? ' is-stale' : '') + '">'
+          + '<div class="pin-halo"></div>' + cone + '<div class="pin-mark"></div></div>',
+        iconSize: [28, 28],
+        iconAnchor: [14, 14]
       });
+    }
+
+    function pinHtml(kind, shortLabel, selected, longLabel, badge, extra) {
+      var skin = PIN_SKIN[pinSkinFor(kind)];
+      var cls = 'pin ' + skin.cls + (selected ? ' is-focus is-selected' : '') + (extra || '');
+      var caption = pinCaption(longLabel === '' ? '' : (longLabel || shortLabel));
+      var labelHtml = caption ? '<div class="pin-label">' + escapeHtml(caption) + '</div>' : '';
+      return '<div class="' + cls + '">'
+        + '<div class="pin-stack">'
+        + '<div class="pin-ring"></div>'
+        + '<div class="pin-tip"></div>'
+        + pinHead(skin, String(shortLabel == null ? '' : shortLabel))
+        + (badge > 0 ? '<div class="pin-badge">' + escapeHtml(String(badge > 9 ? '9+' : badge)) + '</div>' : '')
+        + '</div>'
+        + labelHtml
+        + '</div>';
+    }
+
+    /*
+      Shops whose pins would overlap: one shop teardrop, the count where a
+      shop's letter goes, and the group's words ("shops") where a selected
+      shop's name goes. The count is ink on yellow, as every letter is.
+    */
+    function groupHtml(g, selected) {
+      var count = g.members.length > 99 ? '99+' : String(g.members.length);
+      return '<div class="pin pin-shop pin-group' + (selected ? ' is-focus is-selected' : '') + '">'
+        + '<div class="pin-stack">'
+        + '<div class="pin-ring"></div>'
+        + '<div class="pin-tip"></div>'
+        + pinHead(PIN_SKIN.shop, count)
+        + (g.badge > 0 ? '<div class="pin-badge">' + escapeHtml(String(g.badge > 9 ? '9+' : g.badge)) + '</div>' : '')
+        + '</div>'
+        + '<div class="pin-label">' + escapeHtml(g.label) + '</div>'
+        + '</div>';
+    }
+
+    // A fanned-out pin: the marker stays on the spot, the pin's tip stands at
+    // (dx, dy), and a thin line runs back to a dot on the spot.
+    function spreadHtml(inner, dx, dy) {
+      var length = Math.sqrt(dx * dx + dy * dy);
+      var angle = Math.atan2(dy, dx) * 180 / Math.PI;
+      return '<div class="pfan" style="--dx:' + dx + 'px;--dy:' + dy + 'px">'
+        + '<div class="pfan-line" style="width:' + length.toFixed(1) + 'px;transform:rotate(' + angle.toFixed(1) + 'deg)"></div>'
+        + '<div class="pfan-dot"></div>'
+        + '<div class="pfan-chip">' + inner + '</div></div>';
+    }
+
+    function placeTitleOf(place) {
+      var kind = place.kind === 'office' ? 'office' : 'shop';
+      var name = place.name || (kind === 'office' ? 'GRIDGO Office' : 'Shop');
+      return place.badge > 0 ? name + ', ' + place.badge + (place.badge === 1 ? ' order for you' : ' orders for you') : name;
+    }
+
+    function clearPlaceMarkers() {
+      Object.keys(placeMarkers).forEach(function (key) { map.removeLayer(placeMarkers[key].marker); });
+      placeMarkers = {};
+      placeTaps = {};
+      drawnBoxes = [];
+    }
+
+    // Keep the pin under this key if it would be drawn the same; otherwise
+    // (re)draw it. A GPS tick redraws no shop.
+    function placePin(next, key, at, html, size, anchor, options, onTap, words, animate) {
+      var sig = html + '|' + at[0] + ',' + at[1] + '|' + options.zIndexOffset + '|' + options.title + '|' + options.interactive;
+      next[key] = true;
+      placeTaps[key] = onTap;
+      var had = placeMarkers[key];
+      if (had && had.sig === sig) return;
+      if (had) map.removeLayer(had.marker);
+      var fresh = animate && !had;
+      var marker = L.marker(at, Object.assign({
+        icon: L.divIcon({ className: '', html: fresh ? animate(html) : html, iconSize: size, iconAnchor: anchor })
+      }, options)).addTo(map);
+      var el = marker.getElement && marker.getElement();
+      if (el && words) el.setAttribute('aria-label', words);
+      if (onTap) marker.on('click', function () { var tap = placeTaps[key]; if (tap) tap(); });
+      placeMarkers[key] = { marker: marker, sig: sig };
+    }
+
+    // The groups for the zoom on screen. A pan never changes them: overlap on
+    // screen depends on the zoom alone.
+    function groupZoomNow(m) {
+      var g = m.placeGroups;
+      var z = map.getZoom();
+      if (!g || typeof z !== 'number' || !isFinite(z)) return null;
+      return Math.min(g.maxZoom, Math.max(g.lowZoom, Math.round(z)));
+    }
+
+    function placed(place) {
+      return place && isFinite(place.lat) && isFinite(place.lng);
+    }
+
+    function drawPlaces(m) {
+      var places = m.places || [];
+      var next = {};
+      var byId = {};
+      places.forEach(function (p, i) { if (p) byId[p.id] = i; });
+      var groupsModel = m.placeGroups || null;
+      // An open fan stands only while its building is the same shops.
+      var def = fan && groupsModel && groupsModel.fans ? groupsModel.fans[fan.key] : null;
+      if (fan && !(def && def.members.length === fan.ids.length && def.members.every(function (i, k) {
+        return places[i] && places[i].id === fan.ids[k];
+      }))) fan = null;
+      var inFan = {};
+      if (fan) fan.ids.forEach(function (id) { inFan[id] = true; });
+      var gz = groupZoomNow(m);
+      var groups = gz == null ? [] : (groupsModel.zooms[gz] || []);
+      var sizes = (groupsModel && groupsModel.sizes) || [];
+      var covered = {};
+      drawnBoxes = [];
+      groups.forEach(function (g) {
+        if (!g.members.every(function (i) { return places[i]; })) return;
+        // A fanned building is drawn by its fan; anything else near it stays its own pin.
+        if (g.members.some(function (i) { return inFan[places[i].id]; })) return;
+        g.members.forEach(function (i) { covered[i] = true; });
+        var ids = g.members.map(function (i) { return places[i].id; });
+        placePin(next, 'g:' + ids.slice().sort().join(','), [g.lat, g.lng], groupHtml(g, g.selected), [34, 48], [17, 45], {
+          title: g.title,
+          interactive: g.tappable !== false,
+          keyboard: g.tappable !== false,
+          zIndexOffset: g.selected ? SELECTED_Z : 0
+        }, g.tappable !== false ? function () { tapGroup(g); } : null, g.title, null);
+        drawnBoxes.push({ ids: ids, lat: g.lat, lng: g.lng, w: g.width, h: g.height, dy: g.dy });
+      });
+      places.forEach(function (place, i) {
+        if (!placed(place) || covered[i] || inFan[place.id]) return;
+        var selected = Boolean(m.selectedPlaceId && place.id === m.selectedPlaceId);
+        var placeKind = place.kind === 'office' ? 'office' : 'shop';
+        var letter = placeKind === 'office' ? 'GO' : (place.name || '?').charAt(0).toUpperCase();
+        var name = place.name || (placeKind === 'office' ? 'GRIDGO Office' : 'Shop');
+        var title = placeTitleOf(place);
+        placePin(next, 'p:' + place.id, [place.lat, place.lng],
+          pinHtml(placeKind, letter, selected, selected ? name : '', Number(place.badge) || 0, ''), [34, 48], [17, 45], {
+            title: title,
+            interactive: true,
+            keyboard: true,
+            zIndexOffset: placeKind === 'office' ? 300 : (selected ? SELECTED_Z : 0)
+          }, function () { notifyHost({ type: 'place', id: place.id }); }, null, null);
+        var size = sizes[i] || [34, 48, -21];
+        drawnBoxes.push({ ids: [place.id], lat: place.lat, lng: place.lng, w: size[0], h: size[1], dy: size[2] });
+      });
+      // The fit check a fan opens with runs on every redraw: a taller panel, a
+      // smaller map or a pin arriving under it folds it. It is never moved.
+      if (fan && !fanFitsHere({ ids: fan.ids, lat: fan.lat, lng: fan.lng, def: def })) {
+        fan = null;
+        drawPlaces(m);
+        return;
+      }
+      if (fan) drawFan(m, places, byId, next, def);
+      Object.keys(placeMarkers).forEach(function (key) {
+        if (next[key]) return;
+        map.removeLayer(placeMarkers[key].marker);
+        delete placeMarkers[key];
+        delete placeTaps[key];
+      });
+    }
+
+    function drawFan(m, places, byId, next, def) {
+      var centre = map.latLngToLayerPoint([fan.lat, fan.lng]);
+      var spread = fan.fresh && !m.reduceMotion ? function (html) { return html.replace('class="pfan"', 'class="pfan is-new"'); } : null;
+      fan.fresh = false;
+      fan.ids.forEach(function (id, k) {
+        var place = places[byId[id]];
+        var own = map.latLngToLayerPoint([place.lat, place.lng]);
+        var offset = def.offsets[k] || [0, 0];
+        var dx = Math.round(centre.x + offset[0] - own.x);
+        var dy = Math.round(centre.y + offset[1] - own.y);
+        var selected = Boolean(m.selectedPlaceId && place.id === m.selectedPlaceId);
+        // No caption in a fan, selected or not: the shop's card names it.
+        var inner = pinHtml('shop', (place.name || '?').charAt(0).toUpperCase(), selected, '', Number(place.badge) || 0, ' is-fanned');
+        placePin(next, 'f:' + place.id, [place.lat, place.lng], spreadHtml(inner, dx, dy), [0, 0], [0, 0], {
+          title: placeTitleOf(place),
+          interactive: true,
+          keyboard: true,
+          zIndexOffset: selected ? 1600 : 1500
+        }, function () { notifyHost({ type: 'place', id: place.id }); }, null, spread);
+      });
+    }
+
+    // A tap on a group: zoom in to where it comes apart. Shops in one building
+    // never do, so the map goes to their street and spreads them round the
+    // spot, or lists them when a fan would not fit. One group action per
+    // camera move: a second tap while the map is still moving is ignored.
+    function tapGroup(g) {
+      if (moving || pendingFan) return;
+      var places = MODEL.places || [];
+      var z = Math.round(map.getZoom());
+      var animate = !MODEL.reduceMotion;
+      // Looking at a group is the rider's own move: the camera stops following them.
+      followRider = false;
+      fan = null;
+      if (g.split != null) {
+        map.setView([g.lat, g.lng], Math.max(g.split, z + 1), { animate: animate });
+        return;
+      }
+      var target = Math.max(FAN_ZOOM, z);
+      var groupsModel = MODEL.placeGroups;
+      var def = (groupsModel && groupsModel.fans && groupsModel.fans[g.key]) || null;
+      var order = def ? def.members : g.members;
+      pendingFan = { key: g.key, ids: order.map(function (i) { return places[i].id; }), lat: g.lat, lng: g.lng, def: def };
+      // The fan is committed when this move ends (moveend), never before.
+      map.setView(fanCentre(pendingFan, target), target, { animate: animate });
+    }
+
+    // The visible map: the screen less the panels over its top and its foot.
+    function visibleArea() {
+      var size = map.getSize();
+      var top = typeof MODEL.safeTop === 'number' && MODEL.safeTop > 0 ? MODEL.safeTop : 0;
+      var foot = typeof MODEL.fanInsetBottom === 'number' && MODEL.fanInsetBottom > 0
+        ? MODEL.fanInsetBottom
+        : (typeof MODEL.safeBottom === 'number' && MODEL.safeBottom > 0 ? MODEL.safeBottom : 0);
+      return { width: size.x, height: size.y, top: top, bottom: size.y - foot };
+    }
+
+    // Where the map must centre so the fan's ring sits in the middle of the visible map.
+    function fanCentre(p, zoom) {
+      var area = visibleArea();
+      var box = p.def ? p.def.box : [0, 0, 0, 0];
+      var want = L.point(area.width / 2 - (box[0] + box[2]) / 2, (area.top + area.bottom) / 2 - (box[1] + box[3]) / 2);
+      var spot = map.project([p.lat, p.lng], zoom);
+      return map.unproject(spot.subtract(want.subtract(L.point(area.width / 2, area.height / 2))), zoom);
+    }
+
+    // Mirrors fanFits in lib/pinGroups.ts: every target inside the visible
+    // map and clear of every other pin drawn there, the rider and the trip
+    // stops included.
+    function fanFitsHere(p) {
+      if (!p.def) return false;
+      var area = visibleArea();
+      var margin = 8;
+      var spot = map.latLngToContainerPoint([p.lat, p.lng]);
+      var others = drawnBoxes.concat(fixedBoxes).filter(function (b) {
+        return !b.ids.some(function (id) { return p.ids.indexOf(id) !== -1; });
+      }).map(function (b) {
+        var at = map.latLngToContainerPoint([b.lat, b.lng]);
+        return { x: at.x, y: at.y + b.dy, w: b.w + 8, h: Math.max(44, b.h + 8) };
+      });
+      return p.def.offsets.every(function (offset, i) {
+        var t = p.def.targets[i];
+        var w = t[0], h = t[1];
+        var x = spot.x + offset[0], y = spot.y + offset[1] + t[2];
+        if (x - w / 2 < margin || x + w / 2 > area.width - margin) return false;
+        if (y - h / 2 < area.top + margin || y + h / 2 > area.bottom - margin) return false;
+        return others.every(function (o) {
+          return Math.abs(x - o.x) >= (w + o.w) / 2 || Math.abs(y - o.y) >= (h + o.h) / 2;
+        });
+      });
+    }
+
+    function commitFan() {
+      var p = pendingFan;
+      pendingFan = null;
+      if (!fanFitsHere(p)) {
+        // Too many for a ring, or it would cover a neighbour: the host lists them.
+        notifyHost({ type: 'group', ids: p.ids.slice() });
+        return;
+      }
+      fan = { key: p.key, ids: p.ids.slice(), lat: p.lat, lng: p.lng, fresh: true };
+      drawPlaces(MODEL);
+      if (!fan) return;
+      // Keyboard focus moves to the first revealed shop, not back to the page.
+      var first = placeMarkers['f:' + fan.ids[0]];
+      var el = first && first.marker.getElement && first.marker.getElement();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
 
     /*
@@ -592,6 +920,29 @@ export function buildMapHtml(model: MapModel): string {
           map.boxZoom.disable();
           map.keyboard.disable();
         }
+        // Zooming regroups the shop pins; any zoom out folds a fan.
+        map.on('movestart zoomstart', function () { moving = true; });
+        map.on('moveend', function () {
+          moving = false;
+          if (pendingFan) commitFan();
+          // A pan rechecks an open fan where the camera settled (the same
+          // fit check), and folds it if it no longer fits. Nothing regroups.
+          else if (fan && MODEL.places) drawPlaces(MODEL);
+        });
+        map.on('zoomend', function () {
+          var now = map.getZoom();
+          if (fan && lastZoom != null && now < lastZoom) fan = null;
+          lastZoom = now;
+          if (MODEL.places) drawPlaces(MODEL);
+        });
+        // A smaller map (a rotated phone) rechecks an open fan.
+        map.on('resize', function () { if (MODEL.places) drawPlaces(MODEL); });
+        // A tap on the map itself (not a pin) folds a fan.
+        map.on('click', function () {
+          if (!fan) return;
+          fan = null;
+          if (MODEL.places) drawPlaces(MODEL);
+        });
       }
 
       var url = isDark ? DARK_TILES : LIGHT_TILES;
@@ -667,6 +1018,7 @@ export function buildMapHtml(model: MapModel): string {
       }
 
       clearMarkers();
+      fixedBoxes = [];
       var bounds = [];
       function stopKind(role, fallback) {
         var raw = role === 'pickup' ? m.pickupKind : m.dropoffKind;
@@ -690,6 +1042,8 @@ export function buildMapHtml(model: MapModel): string {
         }).addTo(map);
         markers.push(p);
         bounds.push([m.pickup.lat, m.pickup.lng]);
+        var pickupSize = (m.stopSizes && m.stopSizes.pickup) || [34, 48, -21];
+        fixedBoxes.push({ ids: [], lat: m.pickup.lat, lng: m.pickup.lng, w: pickupSize[0], h: pickupSize[1], dy: pickupSize[2] });
       }
       if (m.dropoff) {
         var dropKind = stopKind('dropoff', 'dropoff');
@@ -700,6 +1054,8 @@ export function buildMapHtml(model: MapModel): string {
         }).addTo(map);
         markers.push(d);
         bounds.push([m.dropoff.lat, m.dropoff.lng]);
+        var dropoffSize = (m.stopSizes && m.stopSizes.dropoff) || [34, 48, -21];
+        fixedBoxes.push({ ids: [], lat: m.dropoff.lat, lng: m.dropoff.lng, w: dropoffSize[0], h: dropoffSize[1], dy: dropoffSize[2] });
       }
       if (m.rider) {
         var r = L.marker([m.rider.lat, m.rider.lng], {
@@ -709,27 +1065,16 @@ export function buildMapHtml(model: MapModel): string {
         }).addTo(map);
         markers.push(r);
         bounds.push([m.rider.lat, m.rider.lng]);
+        fixedBoxes.push({ ids: [], lat: m.rider.lat, lng: m.rider.lng, w: 28, h: 28, dy: 0 });
       }
 
       var places = m.places || [];
       for (var i = 0; i < places.length; i++) {
-        var place = places[i];
-        if (!place || !isFinite(place.lat) || !isFinite(place.lng)) continue;
-        var selected = Boolean(m.selectedPlaceId && place.id === m.selectedPlaceId);
-        var placeKind = place.kind === 'office' ? 'office' : 'shop';
-        var letter = placeKind === 'office' ? 'GO' : (place.name || '?').charAt(0).toUpperCase();
-        var placeTitle = place.name || (placeKind === 'office' ? 'GRIDGO Office' : 'Shop');
-        var shop = L.marker([place.lat, place.lng], {
-          icon: pinIcon(placeKind, letter, selected, selected ? placeTitle : '', Number(place.badge) || 0),
-          title: place.badge > 0 ? placeTitle + ', ' + place.badge + (place.badge === 1 ? ' order for you' : ' orders for you') : placeTitle,
-          zIndexOffset: selected ? 400 : (placeKind === 'office' ? 300 : 0)
-        }).addTo(map);
-        shop.on('click', (function (id) {
-          return function () { notifyHost({ type: 'place', id: id }); };
-        })(place.id));
-        markers.push(shop);
-        bounds.push([place.lat, place.lng]);
+        if (placed(places[i])) bounds.push([places[i].lat, places[i].lng]);
       }
+      // Shop pins are keyed: only the ones that changed are redrawn.
+      if (m.places) drawPlaces(m);
+      else { fan = null; pendingFan = null; clearPlaceMarkers(); }
 
       var padTop = typeof m.safeTop === 'number' && m.safeTop > 0 ? m.safeTop : 0;
       var padBottom = typeof m.safeBottom === 'number' && m.safeBottom > 0 ? m.safeBottom : 0;

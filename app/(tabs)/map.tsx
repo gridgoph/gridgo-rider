@@ -10,6 +10,7 @@ import { MapStatusStrip } from "@/components/MapStatusStrip";
 import { OfferOpeningPanel } from "@/components/OfferOpeningPanel";
 import { OfferSheet } from "@/components/OfferSheet";
 import { OnlinePanel } from "@/components/OnlinePanel";
+import { PlaceGroupList } from "@/components/PlaceGroupList";
 import { StarterBanner } from "@/components/StarterBanner";
 import { Screen } from "@/components/Screen";
 import { StepRail } from "@/components/StepRail";
@@ -28,7 +29,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, groupListHeight, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
@@ -143,6 +144,12 @@ export default function MapHomeScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [topHeight, setTopHeight] = useState(0);
   const [bottomHeight, setBottomHeight] = useState(0);
+  // Everything over the map's foot: the panel, a shop's card, the locate button.
+  const [footHeight, setFootHeight] = useState(0);
+  // A building whose shops would not fan out on screen: listed instead.
+  const [groupIds, setGroupIds] = useState<string[] | null>(null);
+  // The map screen's own height (the tab bar is not part of it).
+  const [screenHeight, setScreenHeight] = useState(0);
   const acted = useRef(new Set<string>());
   const centeredOnMe = useRef(false);
 
@@ -423,6 +430,20 @@ export default function MapHomeScreen() {
   const badges = useMemo(() => shopOrderBadges([offer, trip]), [offer, trip]);
   const selectedShop = shops.find((entry) => entry.id === selectedId) ?? null;
   const places = useMemo(() => shopsToMapPlaces(shops, badges), [shops, badges]);
+  const groupRows = useMemo(
+    () =>
+      (groupIds ?? []).flatMap((id) => {
+        const entry = shops.find((row) => row.id === id);
+        return entry ? [{ id, name: entry.name, address: entry.address }] : [];
+      }),
+    [groupIds, shops],
+  );
+  function pickPlace(id: string) {
+    setGroupIds(null);
+    setSelectedId(id);
+  }
+  // An offer or a job takes the map's foot: a building's list does not wait under it.
+  if ((inTrip || showOffer) && groupIds) setGroupIds(null);
 
   async function toggleOnline() {
     if (!userId || !approval.canWork) return;
@@ -541,6 +562,7 @@ export default function MapHomeScreen() {
     <Screen edges={[]}>
       <View
         className="flex-1"
+        onLayout={(event) => setScreenHeight(Math.round(event.nativeEvent.layout.height))}
         pointerEvents={focused ? "auto" : "none"}
         // The Leaflet iframe is its own compositor surface on web: hide it
         // with the tab, or it keeps eating clicks on the next one.
@@ -574,8 +596,10 @@ export default function MapHomeScreen() {
             interactive={focused}
             safeTop={topHeight}
             safeBottom={bottomHeight}
+            fanInsetBottom={footHeight}
             selectedPlaceId={selectedId}
-            onSelectPlace={(id) => setSelectedId(id)}
+            onSelectPlace={pickPlace}
+            onGroup={setGroupIds}
             stops={
               showOffer && offer
                 ? {
@@ -583,6 +607,7 @@ export default function MapHomeScreen() {
                     dropoff: tripDestination(offer).point,
                     pickupLabel: pickupLabel(offer),
                     dropoffLabel: tripDestination(offer).label,
+                    pickupId: offer.supplierId ?? null,
                   }
                 : null
             }
@@ -617,8 +642,21 @@ export default function MapHomeScreen() {
           {attention ? <AttentionChip summary={attention} /> : null}
         </View>
 
-        <View pointerEvents="box-none" className="absolute inset-x-0 bottom-0">
-          {!inTrip && !showOffer && selectedShop ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute inset-x-0 bottom-0"
+          testID="map-foot"
+          onLayout={(event) => setFootHeight(Math.round(event.nativeEvent.layout.height))}
+        >
+          {!inTrip && !showOffer && groupRows.length ? (
+            <PlaceGroupList
+              rows={groupRows}
+              // Between the top strip and the locate button: it scrolls rather than covering them.
+              maxHeight={groupListHeight(screenHeight, topHeight, bottomHeight)}
+              onPick={pickPlace}
+              onClose={() => setGroupIds(null)}
+            />
+          ) : !inTrip && !showOffer && selectedShop ? (
             <View className="mx-4 mb-3 flex-row items-start gap-3 rounded-card border border-outline bg-surface p-4" testID="map-place-card">
               <View className="min-w-0 flex-1">
                 <Text className="text-h3 text-text-primary">{selectedShop.name}</Text>
