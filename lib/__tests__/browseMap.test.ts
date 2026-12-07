@@ -1,4 +1,4 @@
-import { firstOpenView, groupablePlaces, parseBrowseMapMessage, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { firstOpenView, groupablePlaces, groupListHeight, parseBrowseMapMessage, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 
 describe("browse map messages", () => {
   it("accepts a pin tap and ignores everything else", () => {
@@ -17,6 +17,13 @@ describe("browse map messages", () => {
     expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: ["a", 3] }))).toBeNull();
     expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: ["a", " "] }))).toBeNull();
     expect(parseBrowseMapMessage(JSON.stringify({ type: "group", ids: "a" }))).toBeNull();
+  });
+
+  it("caps a building's list at the room the map screen leaves, never the window", () => {
+    // 740pt map screen, 70pt top strip, 230pt panel: 740 - 70 - 230 - 60 (locate row) - 24.
+    expect(groupListHeight(740, 70, 230)).toBe(356);
+    expect(groupListHeight(400, 70, 230)).toBe(120);
+    expect(groupListHeight(0, 70, 230)).toBe(240);
   });
 
   it("reads places for grouping index for index: shops can group, GRIDGO Office never", () => {

@@ -43,7 +43,8 @@ export function PlaceGroupList({
           <X size={20} color={colors.textSecondary} strokeWidth={2} />
         </Pressable>
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled">
+      {/* Shrinks inside the card's maxHeight so the header and Close stay on screen. */}
+      <ScrollView className="shrink" keyboardShouldPersistTaps="handled">
         {rows.map((row) => (
           <Pressable
             key={row.id}

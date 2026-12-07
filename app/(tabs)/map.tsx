@@ -1,7 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LocateFixed, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AttentionChip } from "@/components/AttentionChip";
@@ -29,7 +29,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, groupListHeight, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
@@ -79,8 +79,6 @@ const OPENING_LIMIT_MS = 25_000;
 const COUNTDOWN_TICK_MS = 500;
 
 const NO_ORDERS: api.Order[] = [];
-/** The locate button's row over the panel: 48pt and 12pt under it. */
-const LOCATE_ROW = 60;
 
 /**
  * Home: the map, and the whole shift on it.
@@ -150,7 +148,8 @@ export default function MapHomeScreen() {
   const [footHeight, setFootHeight] = useState(0);
   // A building whose shops would not fan out on screen: listed instead.
   const [groupIds, setGroupIds] = useState<string[] | null>(null);
-  const { height: windowHeight } = useWindowDimensions();
+  // The map screen's own height (the tab bar is not part of it).
+  const [screenHeight, setScreenHeight] = useState(0);
   const acted = useRef(new Set<string>());
   const centeredOnMe = useRef(false);
 
@@ -563,6 +562,7 @@ export default function MapHomeScreen() {
     <Screen edges={[]}>
       <View
         className="flex-1"
+        onLayout={(event) => setScreenHeight(Math.round(event.nativeEvent.layout.height))}
         pointerEvents={focused ? "auto" : "none"}
         // The Leaflet iframe is its own compositor surface on web: hide it
         // with the tab, or it keeps eating clicks on the next one.
@@ -651,7 +651,7 @@ export default function MapHomeScreen() {
             <PlaceGroupList
               rows={groupRows}
               // Between the top strip and the locate button: it scrolls rather than covering them.
-              maxHeight={Math.max(120, windowHeight - topHeight - bottomHeight - LOCATE_ROW - 16)}
+              maxHeight={groupListHeight(screenHeight, topHeight, bottomHeight)}
               onPick={pickPlace}
               onClose={() => setGroupIds(null)}
             />

@@ -76,6 +76,19 @@ export function groupablePlaces(
   }));
 }
 
+/** The locate button's row over the panel: 48pt and 12pt under it. */
+const LOCATE_ROW = 60;
+
+/**
+ * The tallest a building's list may be: what the map screen leaves between
+ * the top strip and the locate button, less the list's own 12pt margin and a
+ * 12pt gap under the strip. It scrolls past that rather than covering them.
+ */
+export function groupListHeight(screen: number, top: number, panel: number): number {
+  if (!(screen > 0)) return 240;
+  return Math.max(120, screen - top - panel - LOCATE_ROW - 24);
+}
+
 export function viewOn(point: LatLng, zoom = 15): MapView {
   return { lat: point.lat, lng: point.lng, zoom };
 }
