@@ -50,6 +50,17 @@ it("leaves the offer's pickup shop out of every group and sends both stops' foot
   expect(model.stopSizes!.pickup[1]).toBeGreaterThan(48);
 });
 
+it("groups an offer's shop like any other when the offer has no pickup point to draw: nothing is hidden", async () => {
+  const stops = { pickup: null, dropoff: null, pickupLabel: "Test bolton_a", dropoffLabel: "", pickupId: "bolton_a" };
+  await render(<BrowseMap places={MAP_FIXTURE} stops={stops} />);
+  const model = posted.at(-1)!;
+  expect(model.pickup).toBeNull();
+  const bolton = MAP_FIXTURE.findIndex((row) => row.id === "bolton_a");
+  const neighbour = MAP_FIXTURE.findIndex((row) => row.id === "bolton_b");
+  const building = model.placeGroups!.zooms[14].find((group) => group.members.includes(bolton));
+  expect(building?.members).toEqual(expect.arrayContaining([bolton, neighbour]));
+});
+
 it("hands a building's list to the screen and a pin tap to the shop", async () => {
   const onGroup = jest.fn();
   const onSelectPlace = jest.fn();

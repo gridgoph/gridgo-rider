@@ -78,7 +78,9 @@ export function BrowseMap({
   // Shop pins that would overlap become one numbered pin, worked out for every
   // zoom once per set of pins, so panning never regroups. A live refresh that
   // hands over the same shops again keeps the last answer (pinGroupsFor).
-  const pickupId = stops?.pickupId ?? null;
+  // Left out of grouping only while its pickup marker is actually drawn; an
+  // offer with no pickup point to draw leaves its shop an ordinary pin.
+  const pickupId = stops && isValidLatLng(stops.pickup) ? (stops.pickupId ?? null) : null;
   const placeGroups = useMemo(
     () => pinGroupsFor(groupablePlaces(places, selectedPlaceId, pickupId), { textScale }),
     [places, selectedPlaceId, pickupId, textScale],
