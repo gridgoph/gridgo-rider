@@ -18,6 +18,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { ReceiptReminder } from "@/components/ReceiptReminder";
 import { ReceiptSignature } from "@/components/ReceiptSignature";
 import type { SignaturePadHandle } from "@/components/SignaturePad";
+import type { SignatureStroke } from "@/lib/signature";
 import { Screen } from "@/components/Screen";
 import { ProofStepSkeleton } from "@/components/SkeletonScreens";
 import { StickyActionBar, StickyActionFallback } from "@/components/StickyActionBar";
@@ -162,6 +163,16 @@ export default function DeliveryProofScreen() {
   // a letter that does not change that answer re-renders nothing here
   // (gridgo-rider#249).
   const signerNameRef = useRef("");
+  // The receiver's ink, kept beside the name so both outlive the form's
+  // remount after the camera (gridgo-rider#261). In memory only.
+  const receiptInkRef = useRef<{ strokes: SignatureStroke[]; width: number } | null>(null);
+  const keepReceiptInk = useCallback((strokes: SignatureStroke[], width: number) => {
+    receiptInkRef.current = strokes.length ? { strokes, width } : null;
+  }, []);
+  const receiptDraft = useCallback(
+    () => ({ name: signerNameRef.current, strokes: receiptInkRef.current?.strokes, width: receiptInkRef.current?.width }),
+    [],
+  );
   const [nameProblem, setNameProblem] = useState<string | null>(() => signerNameProblem(""));
   const changeSignerName = useCallback((name: string) => {
     signerNameRef.current = name;
@@ -310,6 +321,7 @@ export default function DeliveryProofScreen() {
   useEffect(() => {
     signatureUploadRef.current = UPLOAD_IDLE;
     signerNameRef.current = "";
+    receiptInkRef.current = null;
   }, [id]);
 
   // The card follows the door photo: by then the package is in the client's
@@ -336,18 +348,20 @@ export default function DeliveryProofScreen() {
   const receiptArNumber = receipt.load.status === "ready" ? receipt.load.receipt.arNumber : null;
 
   /*
-    The signing form is mounted only while the receipt is open for signing.
-    Whenever it goes — the app backgrounded, the code refused, the receipt
-    re-checked — its name field and pad come back empty, so everything held
-    for them goes with it: the name, its validity, the signed flag and any
-    file stored for the old ink. What Confirm sends is always what the form
-    shows.
+    The signing form is mounted only while the receipt is open for signing,
+    and the receipt hides whenever the app leaves the front — which the system
+    camera does for the door photo — until the job has been read again
+    (`useAcknowledgementReceipt`). That trip is not the handover ending, so
+    the name, the ink and any file stored for that ink are kept, and the form
+    comes back with them (gridgo-rider#261): what it shows is still exactly
+    what Confirm sends. They go only when the handover itself goes — the job
+    moved on, a refused code, a no-show — and the form then starts empty.
   */
-  const signingShown = digitalReceipt && !noShowReported;
-  const [signingWasShown, setSigningWasShown] = useState(signingShown);
-  if (signingWasShown !== signingShown) {
-    setSigningWasShown(signingShown);
-    if (!signingShown) {
+  const handoverOpen = receiptCard && !noShowReported && receipt.stage === "at_door";
+  const [handoverWasOpen, setHandoverWasOpen] = useState(handoverOpen);
+  if (handoverWasOpen !== handoverOpen) {
+    setHandoverWasOpen(handoverOpen);
+    if (!handoverOpen) {
       setNameProblem(signerNameProblem(""));
       setSigned(false);
       setInked(false);
@@ -357,11 +371,12 @@ export default function DeliveryProofScreen() {
   }
   const resetSignatureAttempt = signatureAttempt.reset;
   useEffect(() => {
-    if (signingShown) return;
+    if (handoverOpen) return;
     signerNameRef.current = "";
+    receiptInkRef.current = null;
     signatureUploadRef.current = UPLOAD_IDLE;
     resetSignatureAttempt();
-  }, [signingShown, resetSignatureAttempt]);
+  }, [handoverOpen, resetSignatureAttempt]);
 
   function reportSignatureUpload(phase: EvidenceUpload) {
     signatureUploadRef.current = phase;
@@ -740,12 +755,15 @@ export default function DeliveryProofScreen() {
                       key={id ?? ""}
                       padRef={padRef}
                       onSignerName={changeSignerName}
+                      restoreDraft={receiptDraft}
+                      onStrokes={keepReceiptInk}
                       inked={inked}
                       onSignedChange={setSigned}
                       onInkChange={signatureChanged}
                       onDrawingChange={setDrawing}
                       upload={signatureUpload}
                       onClear={() => {
+                        receiptInkRef.current = null;
                         padRef.current?.clear();
                         signatureChanged(false);
                       }}

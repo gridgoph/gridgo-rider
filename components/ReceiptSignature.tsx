@@ -8,6 +8,9 @@ import { StatusChip } from "@/components/StatusChip";
 import { TextField } from "@/components/TextField";
 import { useThemeColors } from "@/hooks/useTheme";
 import { uploadStatusLine, type EvidenceUpload } from "@/lib/proofEvidence";
+import type { SignatureStroke } from "@/lib/signature";
+
+export type ReceiptSignatureDraft = { name: string; strokes?: SignatureStroke[]; width?: number };
 
 type Props = {
   padRef: Ref<SignaturePadHandle>;
@@ -16,6 +19,13 @@ type Props = {
    * letter re-renders the field and nothing around it (gridgo-rider#249).
    */
   onSignerName: (name: string) => void;
+  /**
+   * What was already entered, when the form comes back after the app was away
+   * — the system camera for the door photo (gridgo-rider#261). Read once, on mount.
+   */
+  restoreDraft?: () => ReceiptSignatureDraft;
+  /** Every completed stroke, so the screen can hand them back on the next mount. */
+  onStrokes?: (strokes: SignatureStroke[], width: number) => void;
   inked: boolean;
   onSignedChange: (signed: boolean) => void;
   onInkChange: (inked: boolean) => void;
@@ -37,6 +47,8 @@ type Props = {
 export function ReceiptSignature({
   padRef,
   onSignerName,
+  restoreDraft,
+  onStrokes,
   inked,
   onSignedChange,
   onInkChange,
@@ -47,24 +59,30 @@ export function ReceiptSignature({
   disabled = false,
 }: Props) {
   const colors = useThemeColors();
+  const [draft] = useState<ReceiptSignatureDraft>(() => restoreDraft?.() ?? { name: "" });
   const { width } = useWindowDimensions();
   const padHeight = Math.min(260, Math.max(200, Math.round((width - 80) * 0.55)));
   const status = uploadStatusLine(upload, "signature");
   const onStrokesChange = useCallback(
-    (strokes: readonly unknown[]) => onInkChange(strokes.length > 0),
-    [onInkChange],
+    (strokes: SignatureStroke[], strokeWidth: number) => {
+      onStrokes?.(strokes, strokeWidth);
+      onInkChange(strokes.length > 0);
+    },
+    [onInkChange, onStrokes],
   );
 
   return (
     <View className="gap-3" testID="receipt-signature">
       <View className="gap-2">
         <Text className="text-caption text-text-secondary">Name of the person receiving</Text>
-        <SignerNameField onSignerName={onSignerName} editable={!disabled} />
+        <SignerNameField initialName={draft.name} onSignerName={onSignerName} editable={!disabled} />
       </View>
 
       <SignaturePad
         ref={padRef}
         height={padHeight}
+        initialStrokes={draft.strokes}
+        initialWidth={draft.width}
         baseline
         onSignedChange={onSignedChange}
         onStrokesChange={onStrokesChange}
@@ -107,13 +125,15 @@ export function ReceiptSignature({
  * crosses from too short to long enough (`signerNameProblem`).
  */
 function SignerNameField({
+  initialName,
   onSignerName,
   editable,
 }: {
+  initialName: string;
   onSignerName: (name: string) => void;
   editable: boolean;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   return (
     <TextField
       value={name}
