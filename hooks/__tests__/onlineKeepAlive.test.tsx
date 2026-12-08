@@ -1,8 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, renderHook } from "@testing-library/react-native";
+import * as Location from "expo-location";
 import { AppState } from "react-native";
 
-import type * as api from "@/lib/api";
+import * as api from "@/lib/api";
+import { handleServiceFixes, setTripLocationTarget } from "@/lib/tripLocationTask";
 import { ONLINE_NOTICE } from "@/lib/onlineKeepAlive";
 import { useOnlineKeepAlive as useKeepAliveService } from "@/hooks/useOnlineKeepAlive";
 import { useActiveTrip } from "@/store/activeTrip";
@@ -15,6 +17,8 @@ const mockNative = {
   stop: jest.fn(),
   isRunning: jest.fn(() => true),
 };
+
+jest.mock("@/lib/api", () => ({ ...jest.requireActual("@/lib/api"), postLocation: jest.fn(async () => ({})) }));
 
 // A getter: the hook's import runs before this file's constants exist.
 jest.mock("@/modules/online-keepalive", () => ({
@@ -131,6 +135,38 @@ it("starts once, not on every unrelated store change", async () => {
   await act(async () => useActiveTrip.setState({ loading: true }));
   await act(async () => setRiderOnline("someone-else", true));
   expect(mockNative.start).toHaveBeenCalledTimes(1);
+});
+
+it("takes back before the trip's service stops itself in the background, though the trip store still names the job", async () => {
+  useActiveTrip.setState({ order: trip("picked_up") });
+  await mount();
+  await act(async () => setRiderOnline("r1", true));
+  expect(mockNative.start).not.toHaveBeenCalled();
+
+  // GRIDGO is off screen; the server answers the next ping that the job is over.
+  setAppState("background");
+  setTripLocationTarget({ orderId: "o1" });
+  (Location.hasStartedLocationUpdatesAsync as jest.Mock).mockResolvedValueOnce(true);
+  (api.postLocation as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }));
+  await act(async () => handleServiceFixes([{ coords: { latitude: 7.07, longitude: 125.61, accuracy: 8 }, timestamp: Date.now() }]));
+
+  expect(mockNative.start).toHaveBeenCalledTimes(1);
+  // Started while the trip's foreground service was still up: that is what Android allows.
+  expect(mockNative.start.mock.invocationCallOrder[0]).toBeLessThan(
+    (Location.stopLocationUpdatesAsync as jest.Mock).mock.invocationCallOrder[0],
+  );
+  // Later store changes before the trip is re-read do not take it away again.
+  await act(async () => useActiveTrip.setState({ loading: false }));
+  expect(mockNative.stop).not.toHaveBeenCalled();
+
+  // Back on screen with the job still in the store, the trip tracks it again
+  // and owns the foreground: never two notices at once.
+  await act(async () => {
+    setTripLocationTarget({ orderId: "o1" });
+    useActiveTrip.setState({ loading: true });
+  });
+  expect(mockNative.stop).toHaveBeenCalledTimes(1);
+  setTripLocationTarget(null);
 });
 
 describe("when the phone refuses the service", () => {

@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 import { currentApproval } from "@/hooks/useApproval";
 import { accountHold } from "@/lib/accountHold";
 import { ONLINE_NOTICE, wantsOnlineKeepAlive } from "@/lib/onlineKeepAlive";
+import { setTrackingEndedListener, trackingEndedFor } from "@/lib/tripLocationTask";
 import { OnlineKeepAliveModule } from "@/modules/online-keepalive";
 import { useActiveTrip } from "@/store/activeTrip";
 import { keepAliveRefused, keepAliveRunning } from "@/store/onlineKeepAlive";
@@ -18,9 +19,11 @@ import { useSession } from "@/store/session";
  * It follows the stores through `subscribe` rather than render, so a job that
  * ends with GRIDGO off screen hands back at once — while the trip's own
  * foreground service is still up, which is what lets Android allow the start.
- * Mounted before `useTripTracking` for the same reason. A start Android
- * refuses in the background is tried again on the next return to the front;
- * one refused with GRIDGO on screen is said once on the online panel.
+ * Mounted before `useTripTracking` for the same reason; and when the trip's
+ * service stops itself on the server's word, it calls here first
+ * (`setTrackingEndedListener`). A start Android refuses in the background is
+ * tried again on the next return to the front; one refused with GRIDGO on
+ * screen is said once on the online panel.
  */
 export function useOnlineKeepAlive(): void {
   useEffect(() => {
@@ -31,12 +34,15 @@ export function useOnlineKeepAlive(): void {
     function wanted(): boolean {
       const user = useSession.getState().user;
       const userId = user?.id ?? null;
+      const order = useActiveTrip.getState().order;
       return wantsOnlineKeepAlive({
         userId,
         held: Boolean(accountHold(user)),
         canWork: Boolean(user) && currentApproval().canWork,
         online: Boolean(userId && useRiderOnline.getState().online[userId]),
-        order: useActiveTrip.getState().order,
+        // A job the trip's service already ended on the server's word no
+        // longer owns the foreground, though the store has not re-read it yet.
+        order: order && trackingEndedFor(order.id) ? null : order,
       });
     }
 
@@ -80,6 +86,7 @@ export function useOnlineKeepAlive(): void {
       useRiderOnline.subscribe(onChange),
       useActiveTrip.subscribe(onChange),
     ];
+    setTrackingEndedListener(onChange);
     const appState = AppState.addEventListener("change", (next) => {
       if (next === "active") sync(true);
     });
@@ -88,6 +95,7 @@ export function useOnlineKeepAlive(): void {
     sync();
     return () => {
       stores.forEach((unsubscribe) => unsubscribe());
+      setTrackingEndedListener(null);
       appState.remove();
       if (started) {
         try {

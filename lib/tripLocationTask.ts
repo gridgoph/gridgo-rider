@@ -34,10 +34,14 @@ let target: Target | null = null;
 let lastSentFixMs: number | null = null;
 let inFlight = false;
 let backgroundFixListener: ((nowMs: number) => void) | null = null;
+let endedOrderId: string | null = null;
+let trackingEndedListener: (() => void) | null = null;
 
 /** Which job the service posts for. Null ends posting at once. */
 export function setTripLocationTarget(next: Target | null): void {
   if (next?.orderId !== target?.orderId) lastSentFixMs = null;
+  // Tracking a job again means it owns the foreground again.
+  if (next) endedOrderId = null;
   target = next;
 }
 
@@ -52,6 +56,26 @@ export function setBackgroundFixListener(listener: ((nowMs: number) => void) | n
 
 function supported(): boolean {
   return Platform.OS === "android" || Platform.OS === "ios";
+}
+
+/**
+ * The server said this job is no longer the rider's to track (delivered,
+ * cancelled, reassigned) and the service stopped itself, before the trip
+ * store has re-read the job. Until it does, the job is over for anything that
+ * asks here.
+ */
+export function trackingEndedFor(orderId: string): boolean {
+  return endedOrderId === orderId;
+}
+
+/**
+ * Called just before the service stops itself for a job the server ended, so
+ * the "You're online" service (`hooks/useOnlineKeepAlive.ts`) can start while
+ * this foreground service still holds GRIDGO up: Android allows that start
+ * from the background, and not after. One listener; null removes it.
+ */
+export function setTrackingEndedListener(listener: (() => void) | null): void {
+  trackingEndedListener = listener;
 }
 
 /** The phone delivered fixes. Exported for tests; the task calls it. */
@@ -81,6 +105,12 @@ export async function handleServiceFixes(
   } catch (error) {
     if (pingEndsTracking(error) && target?.orderId === current.orderId) {
       target = null;
+      endedOrderId = current.orderId;
+      try {
+        trackingEndedListener?.();
+      } catch {
+        // The hand-back is best effort; the service still stops.
+      }
       await stopTripLocationUpdates();
     }
   } finally {
