@@ -65,6 +65,8 @@ import {
   type CoveredOffer,
 } from "@/store/liveOffer";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
+import { useOnlineKeepAlive } from "@/store/onlineKeepAlive";
+import { KEEP_ALIVE_REFUSED_LINE } from "@/lib/onlineKeepAlive";
 import { askConfirm } from "@/store/sheets";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
@@ -108,6 +110,7 @@ export default function MapHomeScreen() {
   const standing = verificationStatusOf(user);
   const approval = useApproval();
   const online = useIsRiderOnline(userId);
+  const keepAliveNotice = useOnlineKeepAlive((s) => s.notice);
   // An offer alert tapped: its sheet opens even while offline (the tap is the ask).
   const params = useLocalSearchParams<{ offer?: string | string[] }>();
   const pushedOffer = typeof params.offer === "string" ? params.offer : null;
@@ -757,6 +760,7 @@ export default function MapHomeScreen() {
                 loadError={online ? offersError : null}
                 limitLine={starterOffersClosedLine(starter?.standing ?? null)}
                 blockedLine={approval.canWork ? null : approvalBlockedLine(standing)}
+                keepAliveLine={keepAliveNotice ? KEEP_ALIVE_REFUSED_LINE : null}
                 onToggle={() => void toggleOnline()}
               />
               </>
