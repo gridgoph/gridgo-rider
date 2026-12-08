@@ -165,7 +165,7 @@ function AppShell() {
   // once, so the flag is the whole gate — no route, no back-stack entry, and
   // nothing about where the launch lands is decided here.
   //
-  // Except a launch from a job-offer alert: that offer's 30 seconds are
+  // Except a launch from a job-offer alert: that offer's countdown is
   // already running, so the intro never starts, and one tapped while it plays
   // (the launch response can arrive a beat after the first render) ends it.
   const [introPlaying, setIntroPlaying] = useState(() => {
