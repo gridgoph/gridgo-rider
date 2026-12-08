@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import * as api from "@/lib/api";
 import { CLERK_JOIN_TIMEOUT_MS } from "@/lib/authGate";
+import { clerkTokenProvider } from "@/lib/clerkToken";
 import {
   bindClerkSignOut,
   isClerkAdoptionBlocked,
@@ -101,8 +102,7 @@ export function useClerkSessionBridge(): boolean {
     // metadata. Membership is the API projection, not Clerk publicMetadata.
     beginClerkSession();
     handledSession.current = sessionId;
-    const removeProvider = api.setTokenProvider((options) =>
-      getToken(options?.skipCache ? { skipCache: true } : undefined));
+    const removeProvider = api.setTokenProvider(clerkTokenProvider(getToken));
     let cancelled = false;
 
     void adoptClerkSession().then((adoption) => {
