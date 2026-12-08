@@ -1,4 +1,4 @@
-import { offerAlertsToDismiss, shadeOfferOrderId } from "@/lib/offerNotifications";
+import { offerAlertsToDismiss, postedAtMs, shadeOfferOrderId } from "@/lib/offerNotifications";
 
 const foreign = (query: string) => `expo-notifications://foreign_notifications?${query}`;
 
@@ -34,5 +34,14 @@ describe("which alerts the map clears", () => {
 
   it("keeps a row the read cannot have seen, or whose post time is unknown", () => {
     expect(offerAlertsToDismiss([row("ended", 3_000), row("shown", 3_000), row("other", null)], [], "shown", 2_000)).toEqual([]);
+  });
+});
+
+describe("when the phone posted an alert", () => {
+  it("is milliseconds on Android and seconds on iOS, as expo-notifications 57 reports them", () => {
+    expect(postedAtMs(1_796_700_000_000, "android")).toBe(1_796_700_000_000);
+    expect(postedAtMs(1_796_700_000, "ios")).toBe(1_796_700_000_000);
+    expect(postedAtMs(undefined, "ios")).toBeNull();
+    expect(postedAtMs(Number.NaN, "android")).toBeNull();
   });
 });

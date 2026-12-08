@@ -85,11 +85,20 @@ type Presented = {
   request: { identifier: string; content: { data?: unknown }; trigger: unknown };
 };
 
-function toRow(notification: Presented): ShadeRow {
+/**
+ * When the phone posted a row, in ms. expo-notifications 57 reports it in
+ * different units per platform: Android passes `StatusBarNotification.postTime`
+ * (ms), iOS `UNNotification.date.timeIntervalSince1970` (seconds).
+ */
+export function postedAtMs(date: unknown, os: string): number | null {
+  if (typeof date !== "number" || !Number.isFinite(date)) return null;
+  return os === "ios" ? date * 1000 : date;
+}
+
+function toRow(notification: Presented, os: string): ShadeRow {
   const trigger = notification.request.trigger;
   const payload = trigger && typeof trigger === "object" ? (trigger as { payload?: unknown }).payload : undefined;
-  // Android's post time for the row (`StatusBarNotification.postTime`), in ms.
-  const postedAt = typeof notification.date === "number" && Number.isFinite(notification.date) ? notification.date : null;
+  const postedAt = postedAtMs(notification.date, os);
   return { identifier: notification.request.identifier, data: notification.request.content.data, payload, postedAt };
 }
 
@@ -111,7 +120,7 @@ export async function dismissOfferAlerts(
   try {
     const presented = (await Notifications.getPresentedNotificationsAsync()) as Presented[];
     if (!stillValid()) return;
-    const ids = offerAlertsToDismiss(presented.map(toRow), liveOrderIds, shownOrderId, readSentAt);
+    const ids = offerAlertsToDismiss(presented.map((row) => toRow(row, Platform.OS)), liveOrderIds, shownOrderId, readSentAt);
     await Promise.all(ids.map((id) => Notifications.dismissNotificationAsync(id).catch(() => undefined)));
   } catch {
     // Expo Go, or a phone that cannot list its notifications.

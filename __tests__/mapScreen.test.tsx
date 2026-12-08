@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -813,6 +813,15 @@ describe("on a job", () => {
  * only, with the phone's post time. By default it was posted before the test
  * starts, so any read the map makes has seen it.
  */
+/**
+ * A row as expo-notifications reports it on iOS: the request identifier is the
+ * APNs collapse id, the payload rides on the trigger, and `date` is in
+ * **seconds** (`UNNotification.date.timeIntervalSince1970`).
+ */
+function iosRow(identifier: string, postedAtMs: number, payload: Record<string, string> = {}) {
+  return { date: postedAtMs / 1000, request: { identifier, content: { data: null }, trigger: { type: "push", payload } } };
+}
+
 function shadeRow(tag: string | null, postedAt = Date.parse(SERVER_NOW) - 5_000) {
   const identifier = `expo-notifications://foreign_notifications?${tag ? `tag=${encodeURIComponent(tag)}&` : ""}id=0`;
   return { date: postedAt, request: { identifier, content: { title: "New delivery job", data: {} }, trigger: { type: "push" } } };
@@ -826,7 +835,13 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     appStateListeners.forEach((listener) => listener(state));
   }
   let appStateSpy: jest.SpyInstance | null = null;
+  const realOS = Platform.OS;
+  function setOS(os: "android" | "ios") {
+    Object.defineProperty(Platform, "OS", { value: os, configurable: true });
+  }
   beforeEach(() => {
+    // The rows below are Android's unless a test says otherwise.
+    setOS("android");
     appStateListeners = [];
     appStateSpy = jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
       appStateListeners.push(listener as (state: string) => void);
@@ -835,6 +850,7 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
   });
   afterEach(() => {
+    setOS(realOS as "android" | "ios");
     appStateSpy?.mockRestore();
     Object.defineProperty(AppState, "currentState", { value: realAppState, configurable: true });
   });
@@ -843,8 +859,6 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     mockPresented = [
       shadeRow("dispatch-offer-ord_offer"),
       shadeRow("dispatch-offer-ord_ended"),
-      // iOS keeps the payload: an ended offer with no tag is still known by its data.
-      { date: Date.parse(SERVER_NOW) - 5_000, request: { identifier: "ios-1", content: { data: {} }, trigger: { type: "push", payload: { type: "dispatch_available", orderId: "ord_gone" } } } },
       // A chat, and an untagged row from an older server: not provably an offer, so left alone.
       { date: Date.parse(SERVER_NOW) - 5_000, request: { identifier: "chat-1", content: { data: { type: "order_message", orderId: "ord_offer" } }, trigger: { type: "push" } } },
       shadeRow(null),
@@ -852,12 +866,29 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     setRiderOnline(rider.id, true);
     await renderMap(<MapScreen />);
     await screen.findByTestId("offer-sheet");
-    await waitFor(() => expect(mockDismiss).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mockDismiss).toHaveBeenCalledTimes(2));
     expect(mockDismiss.mock.calls.map(([id]) => id).sort()).toEqual([
       "expo-notifications://foreign_notifications?tag=dispatch-offer-ord_ended&id=0",
       "expo-notifications://foreign_notifications?tag=dispatch-offer-ord_offer&id=0",
-      "ios-1",
     ]);
+  });
+
+  it("on iOS reads the post time in seconds: clears an ended offer the read saw, keeps a newer one (review of #263)", async () => {
+    setOS("ios");
+    mockPresented = [
+      // iOS keeps the payload: an ended offer with no tag is still known by its data.
+      iosRow("ios-1", Date.parse(SERVER_NOW) - 5_000, { type: "dispatch_available", orderId: "ord_gone" }),
+      // A newer reservation, known by its collapse id, posted after the read was asked for.
+      iosRow("dispatch-offer-ord_new", Date.parse(SERVER_NOW) + 60_000),
+    ];
+    setRiderOnline(rider.id, true);
+    await renderMap(<MapScreen />);
+    await screen.findByTestId("offer-sheet");
+    await waitFor(() => expect(mockDismiss).toHaveBeenCalledWith("ios-1"));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1_000);
+    });
+    expect(mockDismiss).not.toHaveBeenCalledWith("dispatch-offer-ord_new");
   });
 
   it("keeps a live offer's alert while its card is not on screen, and clears it when the offer runs out", async () => {
@@ -919,7 +950,11 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     expect(mockDismiss).not.toHaveBeenCalled();
   });
 
-  it("keeps a new unseen offer's alert that the map's held read cannot have seen (review of #263)", async () => {
+  it.each(["android", "ios"] as const)("keeps a new unseen offer's alert that the map's held read cannot have seen, on %s (review of #263)", async (os) => {
+    setOS(os);
+    const newRow = (postedAtMs: number) =>
+      os === "ios" ? iosRow("dispatch-offer-ord_offer", postedAtMs) : shadeRow("dispatch-offer-ord_offer", postedAtMs);
+    const newRowId = os === "ios" ? "dispatch-offer-ord_offer" : "expo-notifications://foreign_notifications?tag=dispatch-offer-ord_offer&id=0";
     // Online, the map reads no offers; the rider leaves the app and the map.
     api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
     setRiderOnline(rider.id, true);
@@ -935,7 +970,7 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(12_000);
     });
-    mockPresented = [shadeRow("dispatch-offer-ord_offer", Date.now())];
+    mockPresented = [newRow(Date.now())];
     // They come back to the map. Its focus refresh is still on its way, so it holds the empty read.
     let answer: (value: { offers: Order[]; serverTime: string }) => void = () => undefined;
     api.listDispatchOffers.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
@@ -951,7 +986,7 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     // The refresh answers with the offer and its card is on screen: now its alert may go.
     await act(async () => answer({ offers: [offered], serverTime: new Date().toISOString() }));
     await screen.findByTestId("offer-sheet");
-    await waitFor(() => expect(mockDismiss).toHaveBeenCalledWith("expo-notifications://foreign_notifications?tag=dispatch-offer-ord_offer&id=0"));
+    await waitFor(() => expect(mockDismiss).toHaveBeenCalledWith(newRowId));
   });
 
   it("dismisses nothing when the app leaves the front while the tray lookup is out (review of #263)", async () => {
