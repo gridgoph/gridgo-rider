@@ -33,6 +33,7 @@ import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, groupListHeight, shopO
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
+  liveOffers,
   offerFractionLeft,
   offerIdOf,
   offerSecondsLeft,
@@ -41,6 +42,7 @@ import {
 import type { MapView } from "@/lib/mapHtml";
 import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE, offerAnswerInFlight } from "@/lib/offerActions";
 import { readDispatchOffers } from "@/lib/offerRead";
+import { useOfferAlertCleanup } from "@/hooks/useOfferAlertCleanup";
 import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
@@ -332,6 +334,16 @@ export default function MapHomeScreen() {
   useEffect(() => {
     setShownOffer(shownOfferId);
   }, [shownOfferId]);
+  // Alerts for this card, or for offers that have ended, leave the shade (gridgo-rider#260).
+  useOfferAlertCleanup({
+    focused,
+    liveOrderIds:
+      offers && approval.canWork
+        ? liveOffers(withoutAnswered(offers, answered), userId, serverNow).map((live) => live.id)
+        : null,
+    shownOrderId: shownOfferId,
+    readSentAt: offersSentAt,
+  });
   useEffect(() => {
     setMapFocused(focused);
   }, [focused]);

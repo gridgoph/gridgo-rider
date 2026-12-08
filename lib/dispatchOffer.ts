@@ -33,20 +33,41 @@ export function currentOffer(
   riderId: string | null,
   serverNowMs: number,
 ): Order | null {
-  const open = offers.filter((order) => order.state === "ready_for_dispatch" && !order.riderId);
-  const timed = open.filter((order) => order.dispatchOffer != null);
-  if (!timed.length) {
+  const open = openOffers(offers);
+  if (!open.some(isTimed)) {
     return [...open].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0] ?? null;
   }
-  return (
-    timed.find((order) => {
-      const offer = order.dispatchOffer;
-      if (offer?.status !== "offered") return false;
-      if (riderId && offer.riderId && offer.riderId !== riderId) return false;
-      const expires = offer.expiresAt ? Date.parse(offer.expiresAt) : NaN;
-      return Number.isFinite(expires) && expires > serverNowMs;
-    }) ?? null
-  );
+  return liveOffers(offers, riderId, serverNowMs)[0] ?? null;
+}
+
+/**
+ * Every offer still open to this rider, by the same rule as `currentOffer`,
+ * which draws the first of them. An offer missing from this list has ended:
+ * expired, taken, declined or withdrawn.
+ */
+export function liveOffers(
+  offers: readonly Order[],
+  riderId: string | null,
+  serverNowMs: number,
+): Order[] {
+  const open = openOffers(offers);
+  const timed = open.filter(isTimed);
+  if (!timed.length) return open;
+  return timed.filter((order) => {
+    const offer = order.dispatchOffer;
+    if (offer?.status !== "offered") return false;
+    if (riderId && offer.riderId && offer.riderId !== riderId) return false;
+    const expires = offer.expiresAt ? Date.parse(offer.expiresAt) : NaN;
+    return Number.isFinite(expires) && expires > serverNowMs;
+  });
+}
+
+function openOffers(offers: readonly Order[]): Order[] {
+  return offers.filter((order) => order.state === "ready_for_dispatch" && !order.riderId);
+}
+
+function isTimed(order: Order): boolean {
+  return order.dispatchOffer != null;
 }
 
 /**
