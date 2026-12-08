@@ -29,7 +29,7 @@ import { offerIdOf } from "@/lib/dispatchOffer";
  *   it is `lapsed`: it holds no sheet any more, but the map still owes the
  *   rider the sentence about it the next time it is in front.
  *
- * In memory only: an offer is someone else's live state with a 30-second clock.
+ * In memory only: an offer is someone else's live state with its own countdown.
  */
 export type CoveredOffer = {
   orderId: string;

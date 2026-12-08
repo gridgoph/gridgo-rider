@@ -24,7 +24,7 @@ import { hydrateRiderOnline, useIsRiderOnline, useRiderOnline } from "@/store/ri
 import { useSession } from "@/store/session";
 import { useSheets } from "@/store/sheets";
 
-/** Under the offer's 30 seconds with room to spare; a live dispatch hint is quicker still. */
+/** Well inside the offer's countdown; a live dispatch hint is quicker still. */
 export const SHELL_OFFER_POLL_MS = 10_000;
 /** How long an untimed offer (an older API) holds the sheets, standing in for a countdown. */
 export const UNTIMED_OFFER_HOLD_MS = 30_000;
