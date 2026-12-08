@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ph.gridgo'
+version = '1.0.0'
+
+android {
+  namespace "ph.gridgo.onlinekeepalive"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

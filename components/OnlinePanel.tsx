@@ -1,4 +1,4 @@
-import { Circle, CircleDot } from "lucide-react-native";
+import { Circle, CircleDot, TriangleAlert } from "lucide-react-native";
 import { Text, View } from "react-native";
 
 import { OnlineSwitch } from "@/components/OnlineSwitch";
@@ -20,6 +20,8 @@ type Props = {
   limitLine?: string | null;
   /** Why this account takes no offers, when it is not simply waiting for review. */
   blockedLine?: string | null;
+  /** Said once: this phone would not keep GRIDGO running while online. */
+  keepAliveLine?: string | null;
   onToggle: () => void;
 };
 
@@ -31,7 +33,7 @@ type Props = {
  * own rotation, so an offer can still be reserved for a rider who is offline
  * here — and the panel says so, rather than letting it time out unseen.
  */
-export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOutcome, loadError, limitLine, blockedLine, onToggle }: Props) {
+export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOutcome, loadError, limitLine, blockedLine, keepAliveLine, onToggle }: Props) {
   const colors = useThemeColors();
   const title = !canWork ? "Not taking jobs yet" : online ? "You're online" : "You're offline";
   const body = !canWork
@@ -73,6 +75,14 @@ export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOut
       >
         {body}
       </Text>
+      {keepAliveLine && online && canWork ? (
+        <View className="flex-row items-start gap-2" accessibilityRole="text" testID="keep-alive-line">
+          <View className="pt-0.5">
+            <TriangleAlert size={16} color={colors.warning} strokeWidth={2.5} />
+          </View>
+          <Text className="min-w-0 flex-1 text-body text-text-secondary">{keepAliveLine}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }

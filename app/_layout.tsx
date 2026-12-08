@@ -1,4 +1,5 @@
 import { useTripTracking } from "@/hooks/useTripTracking";
+import { useOnlineKeepAlive } from "@/hooks/useOnlineKeepAlive";
 import { useTripBubble } from "@/hooks/useTripBubble";
 import { useAlertStream } from "@/hooks/useAlertStream";
 import { useRiderApplyLoader } from "@/hooks/useApplyGate";
@@ -127,6 +128,9 @@ function AppShell() {
   useRiderApplyLoader();
   // Same seat as push: arrival is about where the phone is, not which screen
   // is open, so the geofence lives here rather than on the Active tab.
+  // Android's "You're online" service first: a job ending off screen hands
+  // back to it before the trip's service stops (lib/onlineKeepAlive.ts).
+  useOnlineKeepAlive();
   useTripTracking();
   useArrivalAlert();
   // The Android delivery bubble over the rider's map app (lib/tripBubble.ts).

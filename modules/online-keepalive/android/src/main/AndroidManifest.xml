@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    "You're online": while the rider is Online with no job in hand, one quiet
+    ongoing notice keeps GRIDGO running so a delivery offer shows the moment
+    they come back to it, instead of after a cold start. It reads nothing and
+    tracks nothing. During a job the trip's location service takes over.
+  -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+  <application>
+    <service
+      android:name=".OnlineKeepAliveService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Keeps the rider app running only while the rider has switched themselves Online to receive delivery offers, so a time-limited offer (60 seconds) can be shown at once instead of after a cold start. It shows an ongoing notice, uses no location and does no work of its own. It stops when the rider goes Offline, signs out, starts a delivery, or closes the app." />
+    </service>
+  </application>
+</manifest>
