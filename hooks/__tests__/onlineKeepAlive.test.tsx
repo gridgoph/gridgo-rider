@@ -14,8 +14,8 @@ import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 
 const mockNative = {
-  start: jest.fn(async (_title: string, _body: string, _channel: string, _adopt: string) => true),
-  stop: jest.fn(),
+  start: jest.fn(async (_title: string, _body: string, _channel: string, _adopt: string, _seq: number) => true),
+  stop: jest.fn((_seq: number) => {}),
   isRunning: jest.fn(() => true),
 };
 
@@ -78,7 +78,7 @@ it("starts when the rider goes online, with the online notice", async () => {
   await mount();
   await act(async () => setRiderOnline("r1", true));
   expect(mockNative.start).toHaveBeenCalledTimes(1);
-  expect(mockNative.start).toHaveBeenCalledWith(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel, TRIP_LOCATION_TASK);
+  expect(mockNative.start).toHaveBeenCalledWith(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel, TRIP_LOCATION_TASK, expect.any(Number));
 });
 
 it("starts at launch for a rider who was left online", async () => {
@@ -245,6 +245,68 @@ describe("foreground promotion", () => {
     expect(useOnlineKeepAlive.getState().notice).toBe(false);
     await act(async () => setRiderOnline("r1", true));
     expect(mockNative.start).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("start and stop order on the native side", () => {
+  /**
+   * The native contract: `stop` runs at once on the JS thread and records its
+   * request number; `start` runs later on the modules queue and is dropped
+   * when a stop numbered after it has been seen.
+   */
+  function nativeWithQueuedStart() {
+    const queue: (() => void)[] = [];
+    let stoppedThrough = 0;
+    let running = false;
+    mockNative.stop.mockImplementation((seq: number) => {
+      stoppedThrough = Math.max(stoppedThrough, seq);
+      running = false;
+    });
+    mockNative.start.mockImplementation(
+      (_t, _b, _c, _a, seq: number) =>
+        new Promise<boolean>((resolve) =>
+          queue.push(() => {
+            if (seq <= stoppedThrough) return resolve(false);
+            running = true;
+            resolve(true);
+          }),
+        ),
+    );
+    mockNative.isRunning.mockImplementation(() => running);
+    return {
+      running: () => running,
+      drain: () => act(async () => queue.splice(0).forEach((run) => run())),
+    };
+  }
+
+  it("numbers each request above the one before", async () => {
+    await mount();
+    await act(async () => setRiderOnline("r1", true));
+    await act(async () => setRiderOnline("r1", false));
+    const startSeq = mockNative.start.mock.calls[0][4];
+    const stopSeq = mockNative.stop.mock.calls[0][0];
+    expect(stopSeq).toBeGreaterThan(startSeq);
+  });
+
+  it("leaves nothing running when Offline comes before the queued start reaches the phone", async () => {
+    const native = nativeWithQueuedStart();
+    await mount();
+    await act(async () => setRiderOnline("r1", true));
+    await act(async () => setRiderOnline("r1", false));
+    await native.drain();
+    expect(native.running()).toBe(false);
+    expect(useOnlineKeepAlive.getState().notice).toBe(false);
+  });
+
+  it("still starts when the rider goes online again after that", async () => {
+    const native = nativeWithQueuedStart();
+    await mount();
+    await act(async () => setRiderOnline("r1", true));
+    await act(async () => setRiderOnline("r1", false));
+    await native.drain();
+    await act(async () => setRiderOnline("r1", true));
+    await native.drain();
+    expect(native.running()).toBe(true);
   });
 });
 

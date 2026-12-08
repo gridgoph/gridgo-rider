@@ -58,12 +58,19 @@ class OnlineKeepAliveService : Service() {
     private var notificationId = OWN_NOTIFICATION_ID
     @Volatile var content = OnlineNotice("", "", "Online status")
     @Volatile private var promotedNow = false
+    /** The newest stop's request number, recorded on the caller's thread. */
+    private val stoppedThrough = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun promoted(): Boolean = promotedNow
 
     /** Start, or update a running notice; answers once promotion is known. */
-    fun request(context: Context, adoptId: Int?, promise: Promise) {
+    fun request(context: Context, adoptId: Int?, seq: Long, promise: Promise) {
       main.post {
+        // Superseded by a stop the app asked for after this start.
+        if (seq <= stoppedThrough.get()) {
+          promise.resolve(false)
+          return@post
+        }
         stopWhenPromoted = false
         val running = instance
         if (running != null && promotedNow) {
@@ -88,7 +95,8 @@ class OnlineKeepAliveService : Service() {
     }
 
     /** Stop now, or right after a pending promotion. */
-    fun requestStop(context: Context) {
+    fun requestStop(context: Context, seq: Long) {
+      stoppedThrough.accumulateAndGet(seq) { a, b -> maxOf(a, b) }
       main.post {
         if (starting) {
           stopWhenPromoted = true

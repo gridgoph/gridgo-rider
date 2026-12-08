@@ -14,6 +14,17 @@ import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
 
 /**
+ * Orders every start and stop for the native side, which may run a start
+ * after a later stop (`modules/online-keepalive`). Seeded from the clock so a
+ * restarted JS context still numbers above anything the process has seen.
+ */
+let requestSeq = Date.now();
+function nextRequest(): number {
+  requestSeq += 1;
+  return requestSeq;
+}
+
+/**
  * Root-owned: runs the Android "You're online" service for exactly as long as
  * `wantsOnlineKeepAlive` says (`lib/onlineKeepAlive.ts`).
  *
@@ -60,7 +71,7 @@ export function useOnlineKeepAlive(): void {
       if (phase === "idle") return;
       phase = "idle";
       try {
-        native?.stop();
+        native?.stop(nextRequest());
       } catch {
         // Nothing to stop.
       }
@@ -79,7 +90,7 @@ export function useOnlineKeepAlive(): void {
       let answer: Promise<boolean>;
       try {
         answer = Promise.resolve(
-          native?.start(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel, TRIP_LOCATION_TASK) ?? false,
+          native?.start(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel, TRIP_LOCATION_TASK, nextRequest()) ?? false,
         );
       } catch {
         answer = Promise.resolve(false);
