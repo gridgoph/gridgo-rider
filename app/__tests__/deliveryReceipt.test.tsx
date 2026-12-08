@@ -88,9 +88,19 @@ jest.mock("@/components/SignaturePad", () => {
   const { Pressable } = jest.requireActual<typeof import("react-native")>("react-native");
   return {
     SignaturePad: React.forwardRef(function MockPad(
-      props: { onSignedChange?: (signed: boolean) => void; onStrokesChange?: (strokes: unknown[], width: number) => void },
+      props: {
+        onSignedChange?: (signed: boolean) => void;
+        onStrokesChange?: (strokes: unknown[], width: number) => void;
+        initialStrokes?: unknown[];
+      },
       ref: React.Ref<unknown>,
     ) {
+      // Like the real pad: strokes it starts with count as signed, without a new-ink change.
+      const restored = Boolean(props.initialStrokes?.length);
+      React.useEffect(() => {
+        if (restored) props.onSignedChange?.(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
       React.useImperativeHandle(ref, () => ({
         toPngFile: async () => "file:///cache/receipt-signature.png",
         clear: () => undefined,
@@ -99,7 +109,7 @@ jest.mock("@/components/SignaturePad", () => {
       return (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Sign here"
+          accessibilityLabel={restored ? "Signed, restored" : "Sign here"}
           onPress={() => {
             props.onStrokesChange?.([[{ x: 1, y: 1 }]], 300);
             props.onSignedChange?.(true);
@@ -807,6 +817,44 @@ describe("the acknowledgement receipt at the door", () => {
       });
     });
 
+    it("keeps the name and signature across the camera trip (gridgo-rider#261)", async () => {
+      await render(<DeliveryProofScreen />);
+      await screen.findByText("AR-0000000001");
+      await sign();
+      expect(held()).toBe(false);
+
+      // The system camera puts the app in the background; the receipt is checked again on return.
+      await appGoes("background");
+      await appGoes("active");
+      await screen.findByText("AR-0000000001");
+
+      expect(screen.getByLabelText("Name of the person receiving the package").props.value).toBe("José Muñoz");
+      expect(screen.getByRole("button", { name: "Signed, restored" })).toBeTruthy();
+      expect(held()).toBe(false);
+      await fireEvent.press(confirm());
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
+      expect(api.recordDelivery).toHaveBeenCalledWith("ord_1", expect.objectContaining(SIGNED));
+    });
+
+    it("starts the signature again when the job moved on while the app was away", async () => {
+      await render(<DeliveryProofScreen />);
+      await screen.findByText("AR-0000000001");
+      await sign();
+      await appGoes("background");
+
+      api.getOrder.mockResolvedValue({ ...atDoor, state: "cancelled" });
+      await appGoes("active");
+      await waitFor(() => expect(api.getOrder).toHaveBeenCalledTimes(2));
+
+      api.getOrder.mockResolvedValue(atDoor);
+      await act(async () => {
+        void mockLiveRefresh?.();
+      });
+      await screen.findByText("AR-0000000001");
+      expect(screen.getByLabelText("Name of the person receiving the package").props.value).toBe("");
+      expect(screen.getByRole("button", { name: "Sign here" })).toBeTruthy();
+    });
+
     it("does not come back when the job moved on while the app was away", async () => {
       await render(<DeliveryProofScreen />);
       await screen.findByText("AR-0000000001");
@@ -904,7 +952,7 @@ describe("the acknowledgement receipt at the door", () => {
 
     const nameField = () => screen.getByLabelText("Name of the person receiving the package");
 
-    it("clears the signing form and its held state together when the receipt closes and reopens", async () => {
+    it("keeps the signing form and its held state together when the receipt reopens after the app was away", async () => {
       await render(<DeliveryProofScreen />);
       await screen.findByText("AR-0000000001");
       await sign("Old Name");
@@ -914,16 +962,14 @@ describe("the acknowledgement receipt at the door", () => {
       await appGoes("active");
       await screen.findByText("AR-0000000001");
 
-      // What the rider sees and what Confirm would send agree: nothing yet.
-      expect(nameField().props.value).toBe("");
-      expect(held()).toBe(true);
-
-      await sign("New Name");
+      // What the rider sees and what Confirm would send agree: the same name (gridgo-rider#261).
+      expect(nameField().props.value).toBe("Old Name");
       expect(held()).toBe(false);
+
+      await fireEvent.changeText(nameField(), "New Name");
       await fireEvent.press(confirm());
       await waitFor(() => expect(api.recordDelivery).toHaveBeenCalledTimes(1));
       expect(api.recordDelivery.mock.calls[0][1].acknowledgementSignature.signerName).toBe("New Name");
-      // The new ink was rendered and stored again, not the earlier file reused.
       expect(mockUploadEvidence).toHaveBeenCalledTimes(1);
     });
 
