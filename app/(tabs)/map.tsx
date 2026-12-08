@@ -342,6 +342,7 @@ export default function MapHomeScreen() {
         ? liveOffers(withoutAnswered(offers, answered), userId, serverNow).map((live) => live.id)
         : null,
     shownOrderId: shownOfferId,
+    readSentAt: offersSentAt,
   });
   useEffect(() => {
     setMapFocused(focused);

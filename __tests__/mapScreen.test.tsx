@@ -109,10 +109,12 @@ jest.mock("@/hooks/useDispatchHours", () => ({ useDispatchHours: () => mockHours
   while the app was closed comes back with no data on Android, only its tag.
 */
 let mockPresented: unknown[] = [];
+// A tray lookup the test answers itself, to act while it is out.
+let mockTrayLookup: Promise<unknown[]> | null = null;
 const mockDismiss = jest.fn(async (_id: string) => undefined);
 jest.mock("@/lib/expoNotifications", () => ({
   loadExpoNotifications: () => ({
-    getPresentedNotificationsAsync: async () => mockPresented,
+    getPresentedNotificationsAsync: async () => mockTrayLookup ?? mockPresented,
     dismissNotificationAsync: (id: string) => mockDismiss(id),
   }),
 }));
@@ -229,6 +231,7 @@ beforeEach(async () => {
   useOfferOpening.getState().clear();
   mockTripMapProps = {};
   mockPresented = [];
+  mockTrayLookup = null;
   mockRouteResult.route = null;
   useTripLocation.setState({ ...emptyTripLocation, sharing: false, sharingError: null });
   resetRiderOnlineForTests();
@@ -805,10 +808,14 @@ describe("on a job", () => {
   });
 });
 
-/** An FCM row Android drew itself, as expo-notifications names it: tag and id only. */
-function shadeRow(tag: string | null) {
+/**
+ * An FCM row Android drew itself, as expo-notifications names it: tag and id
+ * only, with the phone's post time. By default it was posted before the test
+ * starts, so any read the map makes has seen it.
+ */
+function shadeRow(tag: string | null, postedAt = Date.parse(SERVER_NOW) - 5_000) {
   const identifier = `expo-notifications://foreign_notifications?${tag ? `tag=${encodeURIComponent(tag)}&` : ""}id=0`;
-  return { request: { identifier, content: { title: "New delivery job", data: {} }, trigger: { type: "push" } } };
+  return { date: postedAt, request: { identifier, content: { title: "New delivery job", data: {} }, trigger: { type: "push" } } };
 }
 
 describe("offer alerts left in the shade (gridgo-rider#260)", () => {
@@ -818,16 +825,17 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     Object.defineProperty(AppState, "currentState", { value: state, configurable: true });
     appStateListeners.forEach((listener) => listener(state));
   }
+  let appStateSpy: jest.SpyInstance | null = null;
   beforeEach(() => {
     appStateListeners = [];
-    jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
+    appStateSpy = jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
       appStateListeners.push(listener as (state: string) => void);
       return { remove: () => (appStateListeners = appStateListeners.filter((l) => l !== listener)) } as never;
     });
     Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
   });
   afterEach(() => {
-    jest.restoreAllMocks();
+    appStateSpy?.mockRestore();
     Object.defineProperty(AppState, "currentState", { value: realAppState, configurable: true });
   });
 
@@ -836,9 +844,9 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
       shadeRow("dispatch-offer-ord_offer"),
       shadeRow("dispatch-offer-ord_ended"),
       // iOS keeps the payload: an ended offer with no tag is still known by its data.
-      { request: { identifier: "ios-1", content: { data: {} }, trigger: { type: "push", payload: { type: "dispatch_available", orderId: "ord_gone" } } } },
+      { date: Date.parse(SERVER_NOW) - 5_000, request: { identifier: "ios-1", content: { data: {} }, trigger: { type: "push", payload: { type: "dispatch_available", orderId: "ord_gone" } } } },
       // A chat, and an untagged row from an older server: not provably an offer, so left alone.
-      { request: { identifier: "chat-1", content: { data: { type: "order_message", orderId: "ord_offer" } }, trigger: { type: "push" } } },
+      { date: Date.parse(SERVER_NOW) - 5_000, request: { identifier: "chat-1", content: { data: { type: "order_message", orderId: "ord_offer" } }, trigger: { type: "push" } } },
       shadeRow(null),
     ];
     setRiderOnline(rider.id, true);
@@ -902,11 +910,60 @@ describe("offer alerts left in the shade (gridgo-rider#260)", () => {
     const view = await renderMap(<MapScreen />);
     await screen.findByTestId("offer-sheet");
     mockFocused = false;
-    view.rerender(<MapScreen />);
+    await view.rerender(<MapScreen />);
     mockPresented = [shadeRow("dispatch-offer-ord_offer"), shadeRow("dispatch-offer-ord_ended")];
     mockDismiss.mockClear();
     await act(async () => {
       await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockDismiss).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new unseen offer's alert that the map's held read cannot have seen (review of #263)", async () => {
+    // Online, the map reads no offers; the rider leaves the app and the map.
+    api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+    setRiderOnline(rider.id, true);
+    const view = await renderMap(<MapScreen />);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1_000);
+    });
+    expect(mockDismiss).not.toHaveBeenCalled();
+    await act(async () => setAppState("background"));
+    mockFocused = false;
+    await view.rerender(<MapScreen />);
+    // A new offer's alert lands while they are away, past the 10 s a finished read is reused.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(12_000);
+    });
+    mockPresented = [shadeRow("dispatch-offer-ord_offer", Date.now())];
+    // They come back to the map. Its focus refresh is still on its way, so it holds the empty read.
+    let answer: (value: { offers: Order[]; serverTime: string }) => void = () => undefined;
+    api.listDispatchOffers.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => setAppState("active"));
+    mockFocused = true;
+    await view.rerender(<MapScreen />);
+    expect(api.listDispatchOffers).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1_000);
+    });
+    // Absence from a read asked for before the alert proves nothing.
+    expect(mockDismiss).not.toHaveBeenCalled();
+    // The refresh answers with the offer and its card is on screen: now its alert may go.
+    await act(async () => answer({ offers: [offered], serverTime: new Date().toISOString() }));
+    await screen.findByTestId("offer-sheet");
+    await waitFor(() => expect(mockDismiss).toHaveBeenCalledWith("expo-notifications://foreign_notifications?tag=dispatch-offer-ord_offer&id=0"));
+  });
+
+  it("dismisses nothing when the app leaves the front while the tray lookup is out (review of #263)", async () => {
+    let tray: (rows: unknown[]) => void = () => undefined;
+    mockTrayLookup = new Promise((resolve) => (tray = resolve));
+    setRiderOnline(rider.id, true);
+    await renderMap(<MapScreen />);
+    await screen.findByTestId("offer-sheet");
+    await act(async () => setAppState("background"));
+    await act(async () => tray([shadeRow("dispatch-offer-ord_offer")]));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1_000);
     });
     expect(mockDismiss).not.toHaveBeenCalled();
   });

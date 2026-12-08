@@ -18,12 +18,20 @@ import { offerAlertOrderId, parsePushData } from "@/lib/push";
  * `expo-notifications://foreign_notifications?tag=…&id=…`. The server tags an
  * offer's push `dispatch-offer-<orderId>`, which is also its APNs collapse id.
  * A row known by neither is left alone: it may be anything.
+ *
+ * Absence from a read proves an offer ended only if that read was asked for
+ * after the alert arrived: a read held from before (the map's last answer,
+ * kept while a new one is on its way) cannot have seen a newer offer, or a
+ * newer reservation of the same job under the same tag. So a row is cleared
+ * only when the read's request left after the row was posted; a row with no
+ * post time is kept.
  */
 export const OFFER_PUSH_TAG_PREFIX = "dispatch-offer-";
 
 const FOREIGN_PREFIX = "expo-notifications://foreign_notifications";
 
-export type ShadeRow = { identifier: string; data: unknown; payload: unknown };
+/** `postedAt`: when the phone posted the row (phone clock, ms), or null when unknown. */
+export type ShadeRow = { identifier: string; data: unknown; payload: unknown; postedAt: number | null };
 
 function decode(value: string): string | null {
   try {
@@ -53,14 +61,19 @@ export function shadeOfferOrderId(row: ShadeRow): string | null {
     : null;
 }
 
-/** Alerts to clear: the shown card's, and those whose offer is no longer live. */
+/**
+ * Alerts to clear: the shown card's, and those whose offer is no longer live,
+ * among the rows the read (asked for at `readSentAt`) can have seen.
+ */
 export function offerAlertsToDismiss(
   rows: readonly ShadeRow[],
   liveOrderIds: readonly string[],
   shownOrderId: string | null,
+  readSentAt: number,
 ): string[] {
   return rows
     .filter((row) => {
+      if (row.postedAt == null || row.postedAt > readSentAt) return false;
       const orderId = shadeOfferOrderId(row);
       return orderId != null && (orderId === shownOrderId || !liveOrderIds.includes(orderId));
     })
@@ -68,23 +81,37 @@ export function offerAlertsToDismiss(
 }
 
 type Presented = {
+  date?: unknown;
   request: { identifier: string; content: { data?: unknown }; trigger: unknown };
 };
 
 function toRow(notification: Presented): ShadeRow {
   const trigger = notification.request.trigger;
   const payload = trigger && typeof trigger === "object" ? (trigger as { payload?: unknown }).payload : undefined;
-  return { identifier: notification.request.identifier, data: notification.request.content.data, payload };
+  // Android's post time for the row (`StatusBarNotification.postTime`), in ms.
+  const postedAt = typeof notification.date === "number" && Number.isFinite(notification.date) ? notification.date : null;
+  return { identifier: notification.request.identifier, data: notification.request.content.data, payload, postedAt };
 }
 
-/** Clear redundant offer alerts. Never throws: without the native module the shade keeps its rows. */
-export async function dismissOfferAlerts(liveOrderIds: readonly string[], shownOrderId: string | null): Promise<void> {
+/**
+ * Clear redundant offer alerts. `stillValid` is asked again after the tray
+ * lookup, right before anything is dismissed: the app may have left the front,
+ * or a newer sweep replaced this one, while the lookup was out. Never throws:
+ * without the native module the shade keeps its rows.
+ */
+export async function dismissOfferAlerts(
+  liveOrderIds: readonly string[],
+  shownOrderId: string | null,
+  readSentAt: number,
+  stillValid: () => boolean,
+): Promise<void> {
   if (Platform.OS === "web") return;
   const Notifications = loadExpoNotifications();
   if (!Notifications) return;
   try {
     const presented = (await Notifications.getPresentedNotificationsAsync()) as Presented[];
-    const ids = offerAlertsToDismiss(presented.map(toRow), liveOrderIds, shownOrderId);
+    if (!stillValid()) return;
+    const ids = offerAlertsToDismiss(presented.map(toRow), liveOrderIds, shownOrderId, readSentAt);
     await Promise.all(ids.map((id) => Notifications.dismissNotificationAsync(id).catch(() => undefined)));
   } catch {
     // Expo Go, or a phone that cannot list its notifications.
