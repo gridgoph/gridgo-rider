@@ -35,7 +35,14 @@ let lastSentFixMs: number | null = null;
 let inFlight = false;
 let backgroundFixListener: ((nowMs: number) => void) | null = null;
 let endedOrderId: string | null = null;
-let trackingEndedListener: (() => void) | null = null;
+let trackingEndedListener: (() => Promise<unknown> | void) | null = null;
+
+/**
+ * How long GPS keeps running after the job ended, at most, while the online
+ * notice is promoted in its place. Promotion takes well under a second; the
+ * bound only matters if the phone never answers.
+ */
+export const HAND_BACK_WAIT_MS = 2_000;
 
 /** Which job the service posts for. Null ends posting at once. */
 export function setTripLocationTarget(next: Target | null): void {
@@ -72,9 +79,11 @@ export function trackingEndedFor(orderId: string): boolean {
  * Called just before the service stops itself for a job the server ended, so
  * the "You're online" service (`hooks/useOnlineKeepAlive.ts`) can start while
  * this foreground service still holds GRIDGO up: Android allows that start
- * from the background, and not after. One listener; null removes it.
+ * from the background, and not after. Its promise settles when that service is
+ * in the foreground with the notice handed over; GPS stops then, or after
+ * `HAND_BACK_WAIT_MS` at most. One listener; null removes it.
  */
-export function setTrackingEndedListener(listener: (() => void) | null): void {
+export function setTrackingEndedListener(listener: (() => Promise<unknown> | void) | null): void {
   trackingEndedListener = listener;
 }
 
@@ -106,16 +115,26 @@ export async function handleServiceFixes(
     if (pingEndsTracking(error) && target?.orderId === current.orderId) {
       target = null;
       endedOrderId = current.orderId;
-      try {
-        trackingEndedListener?.();
-      } catch {
-        // The hand-back is best effort; the service still stops.
-      }
+      await handBack();
       await stopTripLocationUpdates();
     }
   } finally {
     inFlight = false;
   }
+}
+
+/** The online notice's hand-back, bounded: GPS never waits on it for long. */
+async function handBack(): Promise<void> {
+  let handed: Promise<unknown>;
+  try {
+    handed = Promise.resolve(trackingEndedListener?.()).catch(() => undefined);
+  } catch {
+    // The hand-back is best effort; the service still stops.
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([handed, new Promise<void>((resolve) => (timer = setTimeout(resolve, HAND_BACK_WAIT_MS)))]);
+  clearTimeout(timer);
 }
 
 // The task has to be defined when the bundle loads, before the phone can

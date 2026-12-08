@@ -103,3 +103,40 @@ it("reports a phone that refuses to start the service, without throwing", async 
   location.startLocationUpdatesAsync.mockRejectedValueOnce(new Error("ForegroundServiceStartNotAllowed"));
   await expect(task.startTripLocationUpdates()).resolves.toBe(false);
 });
+
+describe("handing back to the online notice", () => {
+  afterEach(() => {
+    task.setTrackingEndedListener(null);
+    jest.useRealTimers();
+  });
+
+  it("waits for the hand-back before stopping GPS, but never longer than the bound", async () => {
+    jest.useFakeTimers();
+    task.setTripLocationTarget({ orderId: "ord_1" });
+    location.hasStartedLocationUpdatesAsync.mockResolvedValue(true);
+    (api.postLocation as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }));
+    const listener = jest.fn(() => new Promise<void>(() => {}));
+    task.setTrackingEndedListener(listener);
+
+    const done = task.handleServiceFixes(fix());
+    await jest.advanceTimersByTimeAsync(task.HAND_BACK_WAIT_MS - 100);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(location.stopLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(task.trackingEndedFor("ord_1")).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(200);
+    await done;
+    expect(location.stopLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("still stops GPS when the listener throws", async () => {
+    task.setTripLocationTarget({ orderId: "ord_1" });
+    location.hasStartedLocationUpdatesAsync.mockResolvedValue(true);
+    (api.postLocation as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }));
+    task.setTrackingEndedListener(() => {
+      throw new Error("boom");
+    });
+    await task.handleServiceFixes(fix());
+    expect(location.stopLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+  });
+});

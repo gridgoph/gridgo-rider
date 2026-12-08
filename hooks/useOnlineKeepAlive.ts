@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 
 import { currentApproval } from "@/hooks/useApproval";
 import { accountHold } from "@/lib/accountHold";
+import { TRIP_LOCATION_TASK } from "@/lib/backgroundLocation";
 import { ONLINE_NOTICE, wantsOnlineKeepAlive } from "@/lib/onlineKeepAlive";
 import { setTrackingEndedListener, trackingEndedFor } from "@/lib/tripLocationTask";
 import { OnlineKeepAliveModule } from "@/modules/online-keepalive";
@@ -29,7 +30,15 @@ export function useOnlineKeepAlive(): void {
   useEffect(() => {
     const native = OnlineKeepAliveModule;
     if (!native) return;
-    let started = false;
+    /*
+      idle → starting → running. `starting` waits for Android's answer to the
+      promotion, never only the request; a change of mind in the meantime
+      (Offline, sign-out, a job) bumps `generation`, so the late answer is
+      ignored, and the native side holds the stop until promotion is done.
+    */
+    let phase: "idle" | "starting" | "running" = "idle";
+    let generation = 0;
+    let settling: Promise<void> = Promise.resolve();
 
     function wanted(): boolean {
       const user = useSession.getState().user;
@@ -46,29 +55,44 @@ export function useOnlineKeepAlive(): void {
       });
     }
 
-    function sync(returning = false) {
-      if (!wanted()) {
-        if (started) {
-          try {
-            native?.stop();
-          } catch {
-            // Nothing to stop.
-          }
-        }
-        started = false;
-        return;
-      }
-      // Back at the front: check the phone has not stopped it meanwhile.
-      if (started && (!returning || runningNow())) return;
-      let ok = false;
+    function stop() {
+      generation += 1;
+      if (phase === "idle") return;
+      phase = "idle";
       try {
-        ok = native?.start(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel) ?? false;
+        native?.stop();
       } catch {
-        ok = false;
+        // Nothing to stop.
       }
-      started = ok;
-      if (ok) keepAliveRunning();
-      else if (AppState.currentState === "active") void keepAliveRefused();
+    }
+
+    function sync(returning = false): Promise<void> {
+      if (!wanted()) {
+        stop();
+        return settling;
+      }
+      if (phase === "starting") return settling;
+      // Back at the front: check the phone has not stopped it meanwhile.
+      if (phase === "running" && (!returning || runningNow())) return settling;
+      phase = "starting";
+      const mine = ++generation;
+      let answer: Promise<boolean>;
+      try {
+        answer = Promise.resolve(
+          native?.start(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel, TRIP_LOCATION_TASK) ?? false,
+        );
+      } catch {
+        answer = Promise.resolve(false);
+      }
+      settling = answer
+        .catch(() => false)
+        .then((ok) => {
+          if (mine !== generation) return;
+          phase = ok ? "running" : "idle";
+          if (ok) keepAliveRunning();
+          else if (AppState.currentState === "active") void keepAliveRefused();
+        });
+      return settling;
     }
 
     function runningNow(): boolean {
@@ -86,7 +110,7 @@ export function useOnlineKeepAlive(): void {
       useRiderOnline.subscribe(onChange),
       useActiveTrip.subscribe(onChange),
     ];
-    setTrackingEndedListener(onChange);
+    setTrackingEndedListener(() => sync());
     const appState = AppState.addEventListener("change", (next) => {
       if (next === "active") sync(true);
     });
@@ -97,13 +121,7 @@ export function useOnlineKeepAlive(): void {
       stores.forEach((unsubscribe) => unsubscribe());
       setTrackingEndedListener(null);
       appState.remove();
-      if (started) {
-        try {
-          native.stop();
-        } catch {
-          // Nothing to stop.
-        }
-      }
+      stop();
     };
   }, []);
 }

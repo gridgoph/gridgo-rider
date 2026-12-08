@@ -8,10 +8,16 @@ import { requireOptionalNativeModule } from "expo";
  * else. Rules: `lib/onlineKeepAlive.ts`.
  */
 type OnlineKeepAliveNative = {
-  /** Start the service, or update its notice. False when Android refused the start. */
-  start(title: string, body: string, channel: string): boolean;
+  /**
+   * Start the service, or update its notice. Resolves true only once Android
+   * has promoted it to the foreground; false when Android refused the start
+   * or the promotion. `adoptChannelSuffix` names the trip location task, whose
+   * notice this one replaces in place during a hand-back.
+   */
+  start(title: string, body: string, channel: string, adoptChannelSuffix: string): Promise<boolean>;
+  /** Stop it; held natively until a pending promotion has happened. */
   stop(): void;
-  /** In the foreground now: started and not since stopped, by GRIDGO or the phone. */
+  /** In the foreground now: promoted and not since stopped, by GRIDGO or the phone. */
   isRunning(): boolean;
 };
 

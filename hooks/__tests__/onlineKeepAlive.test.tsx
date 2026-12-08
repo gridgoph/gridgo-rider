@@ -5,6 +5,7 @@ import { AppState } from "react-native";
 
 import * as api from "@/lib/api";
 import { handleServiceFixes, setTripLocationTarget } from "@/lib/tripLocationTask";
+import { TRIP_LOCATION_TASK } from "@/lib/backgroundLocation";
 import { ONLINE_NOTICE } from "@/lib/onlineKeepAlive";
 import { useOnlineKeepAlive as useKeepAliveService } from "@/hooks/useOnlineKeepAlive";
 import { useActiveTrip } from "@/store/activeTrip";
@@ -13,7 +14,7 @@ import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
 
 const mockNative = {
-  start: jest.fn((_title: string, _body: string, _channel: string) => true),
+  start: jest.fn(async (_title: string, _body: string, _channel: string, _adopt: string) => true),
   stop: jest.fn(),
   isRunning: jest.fn(() => true),
 };
@@ -31,13 +32,20 @@ const rider = { id: "r1", role: "rider" as const, name: "R", email: "r@test", ve
 const trip = (state: string) => ({ id: "o1", riderId: "r1", state }) as api.Order;
 
 let appStateChange: (state: string) => void = () => {};
+/** A start whose foreground promotion the test answers. */
+function deferredStart() {
+  let answer: (ok: boolean) => void = () => {};
+  mockNative.start.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)));
+  return (ok: boolean) => act(async () => answer(ok));
+}
+
 function setAppState(value: string) {
   Object.defineProperty(AppState, "currentState", { value, configurable: true });
 }
 
 beforeEach(async () => {
   jest.clearAllMocks();
-  mockNative.start.mockReturnValue(true);
+  mockNative.start.mockResolvedValue(true);
   mockNative.isRunning.mockReturnValue(true);
   setAppState("active");
   jest.spyOn(AppState, "addEventListener").mockImplementation((_event, fn) => {
@@ -70,7 +78,7 @@ it("starts when the rider goes online, with the online notice", async () => {
   await mount();
   await act(async () => setRiderOnline("r1", true));
   expect(mockNative.start).toHaveBeenCalledTimes(1);
-  expect(mockNative.start).toHaveBeenCalledWith(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel);
+  expect(mockNative.start).toHaveBeenCalledWith(ONLINE_NOTICE.title, ONLINE_NOTICE.body, ONLINE_NOTICE.channel, TRIP_LOCATION_TASK);
 });
 
 it("starts at launch for a rider who was left online", async () => {
@@ -151,7 +159,8 @@ it("takes back before the trip's service stops itself in the background, though 
   await act(async () => handleServiceFixes([{ coords: { latitude: 7.07, longitude: 125.61, accuracy: 8 }, timestamp: Date.now() }]));
 
   expect(mockNative.start).toHaveBeenCalledTimes(1);
-  // Started while the trip's foreground service was still up: that is what Android allows.
+  // Started, and promoted, while the trip's foreground service was still up:
+  // that is what Android allows, and the notice is handed over in place.
   expect(mockNative.start.mock.invocationCallOrder[0]).toBeLessThan(
     (Location.stopLocationUpdatesAsync as jest.Mock).mock.invocationCallOrder[0],
   );
@@ -169,9 +178,79 @@ it("takes back before the trip's service stops itself in the background, though 
   setTripLocationTarget(null);
 });
 
+it("keeps the trip's GPS running only until the online notice has been promoted in its place", async () => {
+  useActiveTrip.setState({ order: trip("out_for_delivery") });
+  await mount();
+  await act(async () => setRiderOnline("r1", true));
+  setAppState("background");
+  setTripLocationTarget({ orderId: "o1" });
+  (Location.hasStartedLocationUpdatesAsync as jest.Mock).mockResolvedValueOnce(true);
+  (api.postLocation as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }));
+  const promote = deferredStart();
+
+  let ended = false;
+  await act(async () => {
+    void handleServiceFixes([{ coords: { latitude: 7.07, longitude: 125.61, accuracy: 8 }, timestamp: Date.now() }]).then(() => (ended = true));
+  });
+  expect(mockNative.start).toHaveBeenCalledTimes(1);
+  expect(Location.stopLocationUpdatesAsync).not.toHaveBeenCalled();
+
+  await promote(true);
+  await act(async () => {});
+  expect(ended).toBe(true);
+  expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+  setTripLocationTarget(null);
+});
+
+describe("foreground promotion", () => {
+  it("counts the service as running only once Android has promoted it", async () => {
+    useOnlineKeepAlive.setState({ notice: true });
+    await mount();
+    const promote = deferredStart();
+    await act(async () => setRiderOnline("r1", true));
+    expect(useOnlineKeepAlive.getState().notice).toBe(true);
+    await promote(true);
+    expect(useOnlineKeepAlive.getState().notice).toBe(false);
+  });
+
+  it("keeps the warning when Android accepts the start but refuses the promotion", async () => {
+    await mount();
+    const promote = deferredStart();
+    await act(async () => setRiderOnline("r1", true));
+    await promote(false);
+    expect(useOnlineKeepAlive.getState().notice).toBe(true);
+    // Not running: a return to the front tries again.
+    await act(async () => appStateChange("active"));
+    expect(mockNative.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not start twice while a promotion is pending", async () => {
+    await mount();
+    deferredStart();
+    await act(async () => setRiderOnline("r1", true));
+    await act(async () => appStateChange("active"));
+    await act(async () => useSession.setState({ user: { ...rider } }));
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes an immediate stop to the native side, which holds it until promotion, and ignores the late answer", async () => {
+    await mount();
+    const promote = deferredStart();
+    await act(async () => setRiderOnline("r1", true));
+    await act(async () => setRiderOnline("r1", false));
+    expect(mockNative.stop).toHaveBeenCalledTimes(1);
+
+    // The answer to the abandoned start changes nothing: no warning, not running.
+    await promote(false);
+    expect(useOnlineKeepAlive.getState().notice).toBe(false);
+    await act(async () => setRiderOnline("r1", true));
+    expect(mockNative.start).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("when the phone refuses the service", () => {
   it("says so once on screen, and the app carries on", async () => {
-    mockNative.start.mockReturnValue(false);
+    mockNative.start.mockResolvedValue(false);
     await mount();
     await act(async () => setRiderOnline("r1", true));
     expect(useOnlineKeepAlive.getState().notice).toBe(true);
@@ -180,20 +259,20 @@ describe("when the phone refuses the service", () => {
 
   it("does not say it again on a later launch", async () => {
     await AsyncStorage.setItem(KEEP_ALIVE_TOLD_KEY, "1");
-    mockNative.start.mockReturnValue(false);
+    mockNative.start.mockResolvedValue(false);
     await mount();
     await act(async () => setRiderOnline("r1", true));
     expect(useOnlineKeepAlive.getState().notice).toBe(false);
   });
 
   it("says nothing about a background refusal and retries on return", async () => {
-    mockNative.start.mockReturnValue(false);
+    mockNative.start.mockResolvedValue(false);
     setAppState("background");
     await mount();
     await act(async () => setRiderOnline("r1", true));
     expect(useOnlineKeepAlive.getState().notice).toBe(false);
 
-    mockNative.start.mockReturnValue(true);
+    mockNative.start.mockResolvedValue(true);
     setAppState("active");
     await act(async () => appStateChange("active"));
     expect(mockNative.start).toHaveBeenCalledTimes(2);
@@ -204,12 +283,12 @@ describe("when the phone refuses the service", () => {
     await mount();
     await act(async () => setRiderOnline("r1", true));
     mockNative.isRunning.mockReturnValue(false);
-    mockNative.start.mockReturnValue(false);
+    mockNative.start.mockResolvedValue(false);
     await act(async () => appStateChange("active"));
     expect(mockNative.start).toHaveBeenCalledTimes(2);
     expect(useOnlineKeepAlive.getState().notice).toBe(true);
 
-    mockNative.start.mockReturnValue(true);
+    mockNative.start.mockResolvedValue(true);
     mockNative.isRunning.mockReturnValue(false);
     await act(async () => appStateChange("active"));
     expect(useOnlineKeepAlive.getState().notice).toBe(false);

@@ -5,12 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import expo.modules.kotlin.Promise
 
 /** What the notice says. Copy comes from `lib/onlineKeepAlive.ts`. */
 data class OnlineNotice(val title: String, val body: String, val channelName: String)
@@ -24,32 +26,109 @@ data class OnlineNotice(val title: String, val body: String, val channelName: St
  * No location, no network, no timers — the app's own reads run only while it
  * is on screen, as before.
  *
+ * Start and stop go through one state, on the main thread:
+ * - a start request is answered (`Promise`) only after `startForeground`
+ *   succeeded or was refused;
+ * - a stop while promotion is pending is held and carried out right after it,
+ *   never before (Android 15 can crash an app whose service is torn down
+ *   while it still owes `startForeground`);
+ * - promotion that does not come within the deadline answers false.
+ *
+ * Hand-back from a job: when the trip location notice is up, this service
+ * posts under that notice's id. Android keeps a foreground notification while
+ * another foreground service of the same app still uses its id, so when the
+ * trip service then stops, the notice stays — one notice throughout, now
+ * saying "You're online".
+ *
  * Nothing restarts it: `START_NOT_STICKY`, and closing GRIDGO from recent apps
- * stops it, so it never outlives the app that decides when it is wanted. If
- * Android refuses to put it in the foreground, it stops rather than crash, and
- * `isRunning` reads false.
+ * stops it, so it never outlives the app that decides when it is wanted.
  */
 class OnlineKeepAliveService : Service() {
   companion object {
     private const val CHANNEL_ID = "gridgo_online"
-    private const val NOTIFICATION_ID = 0x0A11
+    private const val OWN_NOTIFICATION_ID = 0x0A11
+    private const val PROMOTION_DEADLINE_MS = 5_000L
 
-    @Volatile var instance: OnlineKeepAliveService? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val deadlineTask = Runnable { if (starting) settle(false) }
+    private var instance: OnlineKeepAliveService? = null
+    private var pending = mutableListOf<Promise>()
+    private var starting = false
+    private var stopWhenPromoted = false
+    private var notificationId = OWN_NOTIFICATION_ID
     @Volatile var content = OnlineNotice("", "", "Online status")
+    @Volatile private var promotedNow = false
+
+    fun promoted(): Boolean = promotedNow
+
+    /** Start, or update a running notice; answers once promotion is known. */
+    fun request(context: Context, adoptId: Int?, promise: Promise) {
+      main.post {
+        stopWhenPromoted = false
+        val running = instance
+        if (running != null && promotedNow) {
+          running.refreshNotice()
+          promise.resolve(true)
+          return@post
+        }
+        pending.add(promise)
+        if (starting) return@post
+        starting = true
+        notificationId = adoptId ?: OWN_NOTIFICATION_ID
+        try {
+          val intent = Intent(context, OnlineKeepAliveService::class.java)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+          main.postDelayed(deadlineTask, PROMOTION_DEADLINE_MS)
+        } catch (_: Exception) {
+          // Android refused the start itself (GRIDGO in the background with
+          // nothing of its in the foreground). Nothing is owed.
+          settle(false)
+        }
+      }
+    }
+
+    /** Stop now, or right after a pending promotion. */
+    fun requestStop(context: Context) {
+      main.post {
+        if (starting) {
+          stopWhenPromoted = true
+          return@post
+        }
+        context.stopService(Intent(context, OnlineKeepAliveService::class.java))
+      }
+    }
+
+    private fun settle(ok: Boolean) {
+      main.removeCallbacks(deadlineTask)
+      starting = false
+      val answer = ok && !stopWhenPromoted
+      val waiting = pending
+      pending = mutableListOf()
+      waiting.forEach { it.resolve(answer) }
+    }
   }
 
-  private val main = Handler(Looper.getMainLooper())
-
   override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    instance = this
+  }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     try {
       goForeground()
-      instance = this
+      promotedNow = true
+      // Owed nothing: the deadline already answered false. Stop rather than
+      // run unseen by the app.
+      val stopNow = stopWhenPromoted || !starting
+      settle(true)
+      if (stopNow) stopSelf()
     } catch (_: Exception) {
-      // Android 14+ refusing the type, or any other refusal: stay out of the
-      // way rather than crash GRIDGO.
-      instance = null
+      // Refused promotion (Android 14+ type rules, or any other refusal):
+      // say so and leave rather than crash GRIDGO.
+      promotedNow = false
+      settle(false)
       stopSelf()
     }
     return START_NOT_STICKY
@@ -60,25 +139,24 @@ class OnlineKeepAliveService : Service() {
   }
 
   override fun onDestroy() {
-    if (instance === this) instance = null
+    if (instance === this) {
+      instance = null
+      promotedNow = false
+    }
     super.onDestroy()
-  }
-
-  fun post(block: () -> Unit) {
-    main.post(block)
   }
 
   fun refreshNotice() {
     ensureChannel()
-    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification())
+    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(notificationId, notification())
   }
 
   private fun goForeground() {
     ensureChannel()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      startForeground(notificationId, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     } else {
-      startForeground(NOTIFICATION_ID, notification())
+      startForeground(notificationId, notification())
     }
   }
 
