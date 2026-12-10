@@ -214,6 +214,28 @@ describe("a job offer that arrives under the update sheet (gridgo-rider#248)", (
     expect(useAppUpdate.getState().memory.lastSeenVersionCode).toBe(89);
   });
 
+  it("a Done that lands while the sheet is stepping aside still settles it, so it never comes back", async () => {
+    // Production test, 10 December 2026: "Update completed" needed two taps
+    // on Done. A tap that reaches the sheet after an offer made it step aside
+    // used to answer nothing, so the notice was owed again and came back.
+    await launchWithCompletedSheet();
+    // The native sheet is still on its way out when the tap lands.
+    router.back.mockImplementationOnce(() => undefined);
+    api.listDispatchOffers.mockResolvedValue({ offers: [offerExpiringIn(400)], serverTime: new Date().toISOString() });
+    await act(async () => {
+      invalidate("dispatch");
+    });
+    await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(COMPLETED)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText("Done"));
+    });
+    expect(useAppUpdate.getState().completed).toBeNull();
+    expect(useAppUpdate.getState().open).toBeNull();
+    await waitFor(() => expect(useAppUpdate.getState().memory.lastSeenVersionCode).toBe(90));
+  });
+
   it("brings the notice back once the offer's clock has run out", async () => {
     await launchWithCompletedSheet();
     api.listDispatchOffers.mockResolvedValue({

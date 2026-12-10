@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { createRef } from "react";
+import { Keyboard } from "react-native";
 import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
 
@@ -64,6 +65,17 @@ describe("SignaturePad", () => {
       maxPointers: 1,
       shouldCancelWhenOutside: false,
     });
+  });
+
+  it("puts the keyboard away when a finger lands on the paper, so a swipe can never type into the name above", async () => {
+    const dismiss = jest.spyOn(Keyboard, "dismiss").mockImplementation(() => undefined);
+    const { onStrokesChange } = await renderPad();
+    await draw(line(20, 200));
+
+    expect(dismiss).toHaveBeenCalled();
+    // The stroke itself is still drawn.
+    expect(onStrokesChange).toHaveBeenCalledTimes(1);
+    dismiss.mockRestore();
   });
 
   it("records a whole finger run as one stroke, at the pad's width", async () => {

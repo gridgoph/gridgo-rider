@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 
 import { BlockingOverlay } from "@/components/BlockingOverlay";
 import { ExactCash } from "@/components/CashSlip";
@@ -27,6 +28,7 @@ import { UpdateRequiredPanel } from "@/components/UpdateRequired";
 import { tripDestination } from "@/lib/tripNav";
 import { useAcknowledgementReceipt } from "@/hooks/useAcknowledgementReceipt";
 import { useHandoverCode } from "@/hooks/useHandoverCode";
+import { useNextStepScroll } from "@/hooks/useNextStepScroll";
 import { useGroupBackup } from "@/hooks/useGroupBackup";
 import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
 import { useOrderCash } from "@/hooks/useOrderCash";
@@ -464,6 +466,23 @@ export default function DeliveryProofScreen() {
           ? receiptSignatureBlockReason({ nameProblem, signed, upload: signatureUpload })
           : null) ?? reminderBlock;
 
+  /*
+    What follows the door photo, brought into view as the photo comes back
+    from the camera, so the page never lands at the top. A cash job collects
+    the money next, in the receipt card; a receipt still unsigned keeps the
+    rider at the photo they just took, right under it; otherwise it is the
+    reminder card with "I reminded the client". The order of the steps is
+    unchanged — only where the page rests.
+  */
+  const signatureOwed = digitalReceipt && receiptSignatureBlockReason({ nameProblem, signed, upload: signatureUpload }) !== null;
+  const nextStep = cashDue ? "receipt" : signatureOwed || !reminderCard ? "evidence" : "reminder";
+  const reducedMotion = useReducedMotion();
+  const followStep = useNextStepScroll({
+    trigger: evidence.evidence?.uri ?? null,
+    step: nextStep,
+    reducedMotion,
+  });
+
   async function confirmDelivery() {
     if (!order || busy || escalating || blocked || !evidenceFileId) return;
     setBusy(true);
@@ -598,6 +617,7 @@ export default function DeliveryProofScreen() {
   );
 
   const evidenceCard = (
+    <View onLayout={followStep.layoutOf("evidence")}>
       <EvidenceCapture
         key={id}
         title={toOffice ? "Evidence at the office" : "Evidence at the door"}
@@ -623,6 +643,7 @@ export default function DeliveryProofScreen() {
         }
         disabled={busy || balanceHeld || codeHeld || noShowReported}
       />
+    </View>
   );
 
   // What to collect, inside the receipt card the Cash receipt then opens in.
@@ -686,6 +707,8 @@ export default function DeliveryProofScreen() {
           contentClassName="gg-page gap-8 pb-8 pt-6"
           stickyActionHeight={actionBarHeight}
           scrollEnabled={!drawing}
+          scrollRef={followStep.scrollRef}
+          onScrollBeginDrag={followStep.release}
         >
           {loading ? <ProofStepSkeleton /> : null}
 
@@ -738,44 +761,46 @@ export default function DeliveryProofScreen() {
               {cashJob && !noShowReported && receipt.stage === "at_door" ? evidenceCard : null}
 
               {receiptCard && !noShowReported ? (
-                <ReceiptReminder
-                  stage={receipt.stage}
-                  load={receipt.load}
-                  onRetry={() => void receipt.retry()}
-                  onArrive={() => void receipt.arrive()}
-                  arriving={receipt.arriving}
-                  arrivalError={receipt.arrivalError}
-                  handedOver={receiptHandedOver}
-                  onToggle={() => setReceiptHandedOver((v) => !v)}
-                  disabled={busy}
-                  cashCollection={cashCollection}
-                  receiver={who}
-                  signing={
-                    <ReceiptSignature
-                      key={id ?? ""}
-                      padRef={padRef}
-                      onSignerName={changeSignerName}
-                      restoreDraft={receiptDraft}
-                      onStrokes={keepReceiptInk}
-                      inked={inked}
-                      onSignedChange={setSigned}
-                      onInkChange={signatureChanged}
-                      onDrawingChange={setDrawing}
-                      upload={signatureUpload}
-                      onClear={() => {
-                        receiptInkRef.current = null;
-                        padRef.current?.clear();
-                        signatureChanged(false);
-                      }}
-                      onUndo={() => {
-                        padRef.current?.undo();
-                        setSignatureFileId(null);
-                        reportSignatureUpload(UPLOAD_IDLE);
-                      }}
-                      disabled={busy}
-                    />
-                  }
-                />
+                <View onLayout={followStep.layoutOf("receipt")}>
+                  <ReceiptReminder
+                    stage={receipt.stage}
+                    load={receipt.load}
+                    onRetry={() => void receipt.retry()}
+                    onArrive={() => void receipt.arrive()}
+                    arriving={receipt.arriving}
+                    arrivalError={receipt.arrivalError}
+                    handedOver={receiptHandedOver}
+                    onToggle={() => setReceiptHandedOver((v) => !v)}
+                    disabled={busy}
+                    cashCollection={cashCollection}
+                    receiver={who}
+                    signing={
+                      <ReceiptSignature
+                        key={id ?? ""}
+                        padRef={padRef}
+                        onSignerName={changeSignerName}
+                        restoreDraft={receiptDraft}
+                        onStrokes={keepReceiptInk}
+                        inked={inked}
+                        onSignedChange={setSigned}
+                        onInkChange={signatureChanged}
+                        onDrawingChange={setDrawing}
+                        upload={signatureUpload}
+                        onClear={() => {
+                          receiptInkRef.current = null;
+                          padRef.current?.clear();
+                          signatureChanged(false);
+                        }}
+                        onUndo={() => {
+                          padRef.current?.undo();
+                          setSignatureFileId(null);
+                          reportSignatureUpload(UPLOAD_IDLE);
+                        }}
+                        disabled={busy}
+                      />
+                    }
+                  />
+                </View>
               ) : null}
 
               {handover.load.status === "ready" ? (
@@ -811,14 +836,16 @@ export default function DeliveryProofScreen() {
               {cashJob && (noShowReported || receipt.stage === "at_door") ? null : evidenceCard}
 
               {reminderCard ? (
-                <HandoffReminderCard
-                  reminded={reminded}
-                  onReminded={setReminded}
-                  photoConsent={photoConsent}
-                  onPhotoConsent={changePhotoConsent}
-                  packagePhoto={packagePhoto}
-                  disabled={busy || balanceHeld || codeHeld}
-                />
+                <View onLayout={followStep.layoutOf("reminder")} testID="handoff-reminder-step">
+                  <HandoffReminderCard
+                    reminded={reminded}
+                    onReminded={setReminded}
+                    photoConsent={photoConsent}
+                    onPhotoConsent={changePhotoConsent}
+                    packagePhoto={packagePhoto}
+                    disabled={busy || balanceHeld || codeHeld}
+                  />
+                </View>
               ) : null}
 
               {submitError ? (

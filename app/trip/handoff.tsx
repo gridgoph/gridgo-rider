@@ -380,6 +380,7 @@ export default function HandoffSignatureScreen() {
                 placeholder={signer.placeholder}
                 accessibilityLabel={signer.accessibilityLabel}
                 kind="name"
+                returnKeyType="done"
                 editable={!busy}
               />
             </View>
