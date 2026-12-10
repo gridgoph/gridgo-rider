@@ -33,6 +33,7 @@ import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, groupListHeight, shopO
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
+  liveOffers,
   offerFractionLeft,
   offerIdOf,
   offerSecondsLeft,
@@ -41,6 +42,7 @@ import {
 import type { MapView } from "@/lib/mapHtml";
 import { acceptDispatchOffer, declineDispatchOffer, DECLINED_LINE, offerAnswerInFlight } from "@/lib/offerActions";
 import { readDispatchOffers } from "@/lib/offerRead";
+import { useOfferAlertCleanup } from "@/hooks/useOfferAlertCleanup";
 import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
@@ -63,6 +65,8 @@ import {
   type CoveredOffer,
 } from "@/store/liveOffer";
 import { hydrateRiderOnline, setRiderOnline, useIsRiderOnline } from "@/store/riderOnline";
+import { useOnlineKeepAlive } from "@/store/onlineKeepAlive";
+import { KEEP_ALIVE_REFUSED_LINE } from "@/lib/onlineKeepAlive";
 import { askConfirm } from "@/store/sheets";
 import { useRiderApply } from "@/store/riderApply";
 import { useSession } from "@/store/session";
@@ -106,6 +110,7 @@ export default function MapHomeScreen() {
   const standing = verificationStatusOf(user);
   const approval = useApproval();
   const online = useIsRiderOnline(userId);
+  const keepAliveNotice = useOnlineKeepAlive((s) => s.notice);
   // An offer alert tapped: its sheet opens even while offline (the tap is the ask).
   const params = useLocalSearchParams<{ offer?: string | string[] }>();
   const pushedOffer = typeof params.offer === "string" ? params.offer : null;
@@ -332,6 +337,16 @@ export default function MapHomeScreen() {
   useEffect(() => {
     setShownOffer(shownOfferId);
   }, [shownOfferId]);
+  // Alerts for this card, or for offers that have ended, leave the shade (gridgo-rider#260).
+  useOfferAlertCleanup({
+    focused,
+    liveOrderIds:
+      offers && approval.canWork
+        ? liveOffers(withoutAnswered(offers, answered), userId, serverNow).map((live) => live.id)
+        : null,
+    shownOrderId: shownOfferId,
+    readSentAt: offersSentAt,
+  });
   useEffect(() => {
     setMapFocused(focused);
   }, [focused]);
@@ -745,6 +760,7 @@ export default function MapHomeScreen() {
                 loadError={online ? offersError : null}
                 limitLine={starterOffersClosedLine(starter?.standing ?? null)}
                 blockedLine={approval.canWork ? null : approvalBlockedLine(standing)}
+                keepAliveLine={keepAliveNotice ? KEEP_ALIVE_REFUSED_LINE : null}
                 onToggle={() => void toggleOnline()}
               />
               </>
