@@ -476,10 +476,16 @@ export default function DeliveryProofScreen() {
   */
   const signatureOwed = digitalReceipt && receiptSignatureBlockReason({ nameProblem, signed, upload: signatureUpload }) !== null;
   const nextStep = cashDue ? "receipt" : signatureOwed || !reminderCard ? "evidence" : "reminder";
+  // The receipt above is read again after the camera: on a slow phone or
+  // mobile data it lands well after the photo, so the page keeps following
+  // until it is back (or has failed), not for a fixed time.
+  const receiptSettling =
+    receiptCard && !noShowReported && (receipt.load.status === "checking" || receipt.load.status === "loading");
   const reducedMotion = useReducedMotion();
   const followStep = useNextStepScroll({
     trigger: evidence.evidence?.uri ?? null,
     step: nextStep,
+    settling: receiptSettling,
     reducedMotion,
   });
 
@@ -617,7 +623,7 @@ export default function DeliveryProofScreen() {
   );
 
   const evidenceCard = (
-    <View onLayout={followStep.layoutOf("evidence")}>
+    <View {...followStep.stepProps("evidence")}>
       <EvidenceCapture
         key={id}
         title={toOffice ? "Evidence at the office" : "Evidence at the door"}
@@ -709,6 +715,8 @@ export default function DeliveryProofScreen() {
           scrollEnabled={!drawing}
           scrollRef={followStep.scrollRef}
           onScrollBeginDrag={followStep.release}
+          contentRef={followStep.contentRef}
+          onContentLayout={followStep.onContentLayout}
         >
           {loading ? <ProofStepSkeleton /> : null}
 
@@ -761,7 +769,7 @@ export default function DeliveryProofScreen() {
               {cashJob && !noShowReported && receipt.stage === "at_door" ? evidenceCard : null}
 
               {receiptCard && !noShowReported ? (
-                <View onLayout={followStep.layoutOf("receipt")}>
+                <View {...followStep.stepProps("receipt")}>
                   <ReceiptReminder
                     stage={receipt.stage}
                     load={receipt.load}
@@ -836,7 +844,7 @@ export default function DeliveryProofScreen() {
               {cashJob && (noShowReported || receipt.stage === "at_door") ? null : evidenceCard}
 
               {reminderCard ? (
-                <View onLayout={followStep.layoutOf("reminder")} testID="handoff-reminder-step">
+                <View {...followStep.stepProps("reminder")} testID="handoff-reminder-step">
                   <HandoffReminderCard
                     reminded={reminded}
                     onReminded={setReminded}
