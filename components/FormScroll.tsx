@@ -60,6 +60,10 @@ type Props = {
   scrollRef?: Ref<KeyboardAwareScrollViewRef>;
   /** The rider has started moving the page themselves. */
   onScrollBeginDrag?: () => void;
+  /** The page body, which a next step is measured against (`hooks/useNextStepScroll.ts`). */
+  contentRef?: Ref<View>;
+  /** The page body changed size: a card above the next step arrived or left. */
+  onContentLayout?: () => void;
   children: ReactNode;
 };
 
@@ -69,6 +73,8 @@ export function FormScroll({
   scrollEnabled = true,
   scrollRef,
   onScrollBeginDrag,
+  contentRef,
+  onContentLayout,
   children,
 }: Props) {
   return (
@@ -86,7 +92,9 @@ export function FormScroll({
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
     >
-      <View className={contentClassName}>{children}</View>
+      <View ref={contentRef} onLayout={onContentLayout} className={contentClassName}>
+        {children}
+      </View>
     </KeyboardAwareScrollView>
   );
 }
