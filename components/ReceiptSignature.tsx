@@ -144,6 +144,8 @@ function SignerNameField({
       placeholder="Who is receiving the package"
       accessibilityLabel="Name of the person receiving the package"
       kind="name"
+      // "Done" closes the keyboard before the pad below is reached.
+      returnKeyType="done"
       editable={editable}
     />
   );

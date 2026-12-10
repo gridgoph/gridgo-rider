@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { View } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
 
 import { spacing } from "@/constants/theme";
 
@@ -56,6 +56,10 @@ type Props = {
   stickyActionHeight?: number;
   /** Off while a finger is drawing on a signature pad inside this scroll. */
   scrollEnabled?: boolean;
+  /** For a screen that brings its next step into view (`hooks/useNextStepScroll.ts`). */
+  scrollRef?: Ref<KeyboardAwareScrollViewRef>;
+  /** The rider has started moving the page themselves. */
+  onScrollBeginDrag?: () => void;
   children: ReactNode;
 };
 
@@ -63,10 +67,14 @@ export function FormScroll({
   contentClassName,
   stickyActionHeight = 0,
   scrollEnabled = true,
+  scrollRef,
+  onScrollBeginDrag,
   children,
 }: Props) {
   return (
     <KeyboardAwareScrollView
+      ref={scrollRef}
+      onScrollBeginDrag={onScrollBeginDrag}
       style={FILL}
       scrollEnabled={scrollEnabled}
       contentContainerStyle={GROW}

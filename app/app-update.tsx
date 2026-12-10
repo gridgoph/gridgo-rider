@@ -71,8 +71,10 @@ export default function AppUpdateSheet() {
 
   const shown = sheet;
   function leave(outcome: UpdateOutcome) {
-    // An answer that lands after the sheet stepped aside answers nothing.
-    if (yielded.current) return;
+    // An answer that lands after the sheet stepped aside answers nothing —
+    // except Done on "Update completed": it only says the rider has read it,
+    // so the notice is never shown again for a tap that already closed it.
+    if (yielded.current && outcome !== "done") return;
     settleUpdateSheet(outcome, { sheet: shown });
     dismiss();
   }

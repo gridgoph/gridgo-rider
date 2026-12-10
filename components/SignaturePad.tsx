@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Text, View, type LayoutChangeEvent } from "react-native";
+import { Keyboard, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Svg, { Line, Path, Rect } from "react-native-svg";
 import { captureRef } from "react-native-view-shot";
@@ -125,6 +125,12 @@ export const SignaturePad = forwardRef<SignaturePadHandle, Props>(function Signa
         .shouldCancelWhenOutside(false)
         .runOnJS(true)
         .onBegin((event) => {
+          // A finger on the paper is done with the name above it. With the
+          // keyboard still up, the next swipe aimed at the pad can land on
+          // the keyboard instead and gesture-type words into that name
+          // (production test, 10 December 2026). Closing it leaves the text
+          // exactly as typed.
+          Keyboard.dismiss();
           currentRef.current = [{ x: event.x, y: event.y }];
           setCurrent(currentRef.current);
           onDrawingChangeRef.current?.(true);
