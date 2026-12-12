@@ -84,8 +84,13 @@ describe("app.config stamps app.json without disturbing it", () => {
     const resolved = appConfig(context(appJson.expo));
 
     expect(resolved.slug).toBe(appJson.expo.slug);
-    // Plus the iPhone store settings, first so their mods run last.
-    expect(resolved.plugins).toEqual(["./plugins/withIosStoreBuild", ...(appJson.expo.plugins ?? [])]);
+    // Plus the iPhone store settings, first so their mods run last, and the
+    // Android OkHttp ping.
+    expect(resolved.plugins).toEqual([
+      "./plugins/withIosStoreBuild",
+      "./plugins/withOkHttpKeepAlive",
+      ...(appJson.expo.plugins ?? []),
+    ]);
     expect(resolved.android?.package).toBe(appJson.expo.android?.package);
     expect(resolved.version).toBe(appJson.expo.version);
   });
