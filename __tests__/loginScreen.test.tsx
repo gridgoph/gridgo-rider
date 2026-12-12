@@ -27,30 +27,15 @@ jest.mock("@/store/session", () => ({
     selector(mockSessionState),
 }));
 
-/**
- * The production path leaves credentials folded away. Mock the guard to
- * `null` so this suite describes what a shipped build renders — the live
- * `__DEV__` prefill is covered by `lib/__tests__/devLogin.guard.test.ts` and
- * the production-export scan.
- */
-jest.mock("@/lib/devLogin", () => ({ DEV_LOGIN: null }));
-
 import LoginScreen from "@/app/(auth)/login";
 
-/**
- * Sign-in screen behaviour that is independent of the production-bundle proof.
- *
- * Credential *presence* in a shipped build is asserted by the export scan and
- * the source guard on `lib/devLogin.ts`. Here we prove the password reveal
- * control and the empty production path.
- */
 describe("Sign in", () => {
   beforeEach(() => {
     mockSessionState.error = null;
   });
 
   // @testing-library/react-native 14 made render async by default.
-  it("hands nobody a credential when the guard is folded away", async () => {
+  it("starts with empty email and password fields", async () => {
     await render(<LoginScreen />);
 
     expect(screen.getByLabelText("Email").props.value).toBe("");
