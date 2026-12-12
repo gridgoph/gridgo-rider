@@ -1,8 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
-import { DEV_LOGIN } from "@/lib/devLogin";
-
 /**
  * The sign-in screen is the first thing a hosted pilot build shows. An account
  * address rendered there — or merely present in the bundle behind a runtime
@@ -14,7 +12,6 @@ import { DEV_LOGIN } from "@/lib/devLogin";
  */
 
 const ROOT = resolve(__dirname, "../..");
-const GUARDED_MODULE = resolve(ROOT, "lib/devLogin.ts");
 /** No `g` flag — this is reused with `.test()`, which is stateful when global. */
 const ACCOUNT_ADDRESS =
   /[A-Za-z0-9._%+-]+@(?:gridgo\.(?:ph|local)|usep\.edu\.ph)\b/;
@@ -43,39 +40,19 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("dev login credential guard", () => {
-  it("keeps every account address in the one build-time guarded module", () => {
+  it("keeps account addresses out of app source", () => {
     const offenders = sourceFiles(ROOT)
-      .filter((file) => file !== GUARDED_MODULE)
       .filter((file) => ACCOUNT_ADDRESS.test(readFileSync(file, "utf8")))
       .map((file) => relative(ROOT, file));
 
     expect(offenders).toEqual([]);
   });
 
-  it("keeps the pilot password only in the guarded module (outside tests)", () => {
+  it("keeps the pilot password out of app source", () => {
     const offenders = sourceFiles(ROOT)
-      .filter((file) => file !== GUARDED_MODULE)
       .filter((file) => readFileSync(file, "utf8").includes(PILOT_PASSWORD))
       .map((file) => relative(ROOT, file));
 
     expect(offenders).toEqual([]);
-  });
-
-  it("guards credentials with __DEV__, not a runtime flag", () => {
-    const source = readFileSync(GUARDED_MODULE, "utf8");
-
-    // Metro substitutes __DEV__ at bundle time, folding the dead branch away.
-    // A runtime check (process.env.X, a settings toggle) still ships the
-    // literals inside the JS a phone downloads.
-    expect(source).toMatch(/__DEV__/);
-    expect(source).toMatch(/:\s*null/);
-    expect(source).not.toMatch(/process\.env\./);
-  });
-
-  it("prefills the official Clerk rider, not a @gridgo.ph fixture", () => {
-    // Jest runs with __DEV__ true, so the live branch is what we assert on.
-    expect(DEV_LOGIN).not.toBeNull();
-    expect(DEV_LOGIN?.email).toBe("mddprado00290@usep.edu.ph");
-    expect(DEV_LOGIN?.password).toBe(PILOT_PASSWORD);
   });
 });

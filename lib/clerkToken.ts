@@ -15,6 +15,23 @@ export const CLERK_TOKEN_STALL_MS = 5_000;
  */
 export const CLERK_REMINT_GIVE_UP_MS = 20_000;
 
+/**
+ * Re-mints this provider may leave unanswered at once. Clerk's token request
+ * carries no abort, so an unanswered one holds a slot in Android's per-host
+ * request queue (five) until its connection fails. One replacement survives a
+ * second lost request; past that, every Try again would add one more call that
+ * never ends, until the queue for Clerk's host is full and no token request
+ * reaches the wire at all. Ported from gridgo-client#624.
+ */
+export const CLERK_REMINT_MAX_UNANSWERED = 2;
+
+/**
+ * An unanswered re-mint older than this no longer counts against the cap. A
+ * request lost on a connection that still answers pings never settles, so
+ * without this two of them would hold the cap full for the life of the app.
+ */
+export const CLERK_REMINT_ABANDON_MS = 120_000;
+
 const STALLED = Symbol("stalled");
 
 /**
@@ -32,7 +49,9 @@ const STALLED = Symbol("stalled");
  * still unanswered is not replaced until it is older than a request's
  * deadline, so a slow but working token request is never churned into one
  * that never settles; once a re-mint has answered, the next stall may mint
- * again after `stallMs`.
+ * again after `stallMs`. At most `CLERK_REMINT_MAX_UNANSWERED` re-mints younger
+ * than `CLERK_REMINT_ABANDON_MS` are left unanswered: past that, stalled reads
+ * wait on the newest one instead of starting another.
  */
 export function clerkTokenProvider(
   getToken: ClerkGetToken,
@@ -40,12 +59,21 @@ export function clerkTokenProvider(
   giveUpMs: number = CLERK_REMINT_GIVE_UP_MS,
 ): (options?: { skipCache?: boolean }) => Promise<string | null> {
   let remint: { at: number; answered: boolean; token: Promise<string | null> } | null = null;
+  // Start times of re-mints that have not answered yet.
+  const unanswered = new Set<{ at: number }>();
   const unstick = () => {
-    const age = remint ? Date.now() - remint.at : Infinity;
-    if (!remint || age >= (remint.answered ? stallMs : giveUpMs)) {
-      const next = { at: Date.now(), answered: false, token: getToken({ skipCache: true }) };
+    const now = Date.now();
+    for (const pending of unanswered) {
+      if (now - pending.at >= CLERK_REMINT_ABANDON_MS) unanswered.delete(pending);
+    }
+    const age = remint ? now - remint.at : Infinity;
+    const due = !remint || age >= (remint.answered ? stallMs : giveUpMs);
+    if (!remint || (due && unanswered.size < CLERK_REMINT_MAX_UNANSWERED)) {
+      const next = { at: now, answered: false, token: getToken({ skipCache: true }) };
+      unanswered.add(next);
       const settle = () => {
         next.answered = true;
+        unanswered.delete(next);
       };
       void next.token.then(settle, settle);
       remint = next;

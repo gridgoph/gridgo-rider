@@ -1222,27 +1222,6 @@ export async function registerDeviceUnclaimed(
   }
 }
 
-/** The caller's own registrations, always — there is no route to anyone else's. */
-export async function listDevices(): Promise<Device[]> {
-  const result = await request<{ devices: Device[] }>("/devices");
-  return result.devices;
-}
-
-/**
- * Drop one registration.
- *
- * Prefer passing the token to {@link logout}. This exists for the case where
- * the session is still valid and only push is being turned off. A token
- * registered to a different account returns `404`, exactly as an unregistered
- * one does, so that asking cannot answer "is this token someone else's?".
- */
-export async function unregisterDevice(token: string): Promise<void> {
-  await request("/devices/unregister", {
-    method: "POST",
-    body: JSON.stringify({ token }),
-  });
-}
-
 export async function me(options: { ignoreUnauthorized?: boolean } = {}): Promise<User> {
   const startedAt = Date.now();
   traceStartup("auth_me_start");
@@ -1646,11 +1625,6 @@ export async function updateRiderProfile(
 export async function listOrders(): Promise<Order[]> {
   const result = await request<{ orders: Order[] }>("/orders");
   return result.orders;
-}
-
-export async function listJobs(): Promise<Order[]> {
-  const result = await request<{ jobs: Order[] }>("/jobs");
-  return result.jobs;
 }
 
 export async function listOffers(): Promise<Order[]> {

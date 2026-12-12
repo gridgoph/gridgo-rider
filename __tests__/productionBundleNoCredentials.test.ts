@@ -7,14 +7,7 @@ import { join } from "node:path";
  * Prove a production bundle ships neither the rider demo address nor its
  * password.
  *
- * `lib/devLogin.ts` argues that `__DEV__` folds the literals away. This test
- * builds a real production export and greps the output — the only proof that
- * matters, and the kind of guard that rots if it is only a one-off shell grep.
- *
- * Web is the cheapest platform that still runs Metro with `dev: false` and
- * minification. Android/iOS Hermes bytecode is covered by the same Metro
- * substitution of `__DEV__`; we assert against the readable JS export so a
- * failure names the string that leaked.
+ * Scan the readable, minified JavaScript from a production web export.
  */
 
 const ROOT = join(__dirname, "..");

@@ -42,9 +42,6 @@ jest.mock("expo-router", () => ({
   useRouter: () => ({ push: jest.fn() }),
 }));
 
-jest.mock("@/lib/devLogin", () => ({ DEV_LOGIN: null }));
-
-
 /**
  * Sign in with Apple on the login screen (iPhone; the Jest preset runs as
  * iOS, so `AppleButton.ios.tsx` is the one rendered). One press per test.
