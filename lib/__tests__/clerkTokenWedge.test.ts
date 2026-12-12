@@ -1,5 +1,11 @@
 import { listDispatchOffers, setToken, setTokenProvider } from "@/lib/api";
-import { CLERK_TOKEN_STALL_MS, clerkTokenProvider, type ClerkGetToken } from "@/lib/clerkToken";
+import {
+  CLERK_REMINT_ABANDON_MS,
+  CLERK_REMINT_MAX_UNANSWERED,
+  CLERK_TOKEN_STALL_MS,
+  clerkTokenProvider,
+  type ClerkGetToken,
+} from "@/lib/clerkToken";
 
 /**
  * Ported from gridgo-client#572. The shop app on production (8 Dec, about
@@ -135,4 +141,67 @@ it.each([
   expect(getToken.mints()).toBe(2);
   // Once the re-mint has answered, every read is instant.
   for (const read of results.filter((read) => read.startedAt >= settledAt)) expect(read.at).toBe(read.startedAt);
+});
+
+/** Every token request hangs until rejected: a dead connection to Clerk's host. */
+function deadClerk() {
+  const hung: ((reason: Error) => void)[] = [];
+  const state = { dead: true, hung };
+  const getToken = setUp(() =>
+    state.dead ? new Promise<string>((_, reject) => hung.push(reject)) : Promise.resolve("jwt"),
+  );
+  return { state, getToken };
+}
+
+// Ported from gridgo-client#624.
+it("many stalled reads leave at most one re-mint and one replacement unanswered, then recover once they settle", async () => {
+  // Clerk's request has no abort, so each one the provider starts holds a slot
+  // in Android's per-host queue (five) until that connection fails.
+  const { state, getToken } = deadClerk();
+
+  // Ten reads and Try agains, 5 s apart, every one stalled; all of it well
+  // inside CLERK_REMINT_ABANDON_MS, so only a settled re-mint frees the cap.
+  const reads = [];
+  for (let tap = 0; tap < 10; tap++) {
+    reads.push(outcome(listDispatchOffers()));
+    await jest.advanceTimersByTimeAsync(5_000);
+  }
+  await jest.advanceTimersByTimeAsync(20_000);
+  for (const read of reads) {
+    expect(await read).toEqual({ error: expect.objectContaining({ message: expect.stringMatching(/did not answer in time/) }) });
+  }
+  // The cached read's own mint, plus the provider's capped re-mints.
+  expect(CLERK_REMINT_MAX_UNANSWERED).toBe(2);
+  expect(getToken.mints()).toBe(1 + CLERK_REMINT_MAX_UNANSWERED);
+
+  // The connection fails (Android's ping) and the re-mints end. A cached
+  // token request is still pending, so the next read stalls again and must
+  // start a new re-mint, which only a released cap allows.
+  for (const reject of state.hung.slice(1)) reject(new Error("connection failed"));
+  await jest.advanceTimersByTimeAsync(0);
+  void getToken();
+  state.dead = false;
+  const before = getToken.mints();
+  const after = outcome(listDispatchOffers());
+  await jest.advanceTimersByTimeAsync(CLERK_TOKEN_STALL_MS);
+  expect(await after).toEqual({ value: OFFERS });
+  expect(getToken.mints()).toBe(before + 1);
+});
+
+it("a re-mint unanswered for two minutes no longer holds the cap", async () => {
+  const { getToken } = deadClerk();
+  // Re-mints at 5 s and 35 s fill the cap; the read at 60 s starts none.
+  for (let tap = 0; tap < 3; tap++) {
+    const read = outcome(listDispatchOffers());
+    await jest.advanceTimersByTimeAsync(30_000);
+    await read;
+  }
+  expect(getToken.mints()).toBe(1 + CLERK_REMINT_MAX_UNANSWERED);
+
+  // Past CLERK_REMINT_ABANDON_MS from the first re-mint, a stall may mint again.
+  await jest.advanceTimersByTimeAsync(CLERK_REMINT_ABANDON_MS - 90_000 + 5_000);
+  const read = outcome(listDispatchOffers());
+  await jest.advanceTimersByTimeAsync(20_000);
+  await read;
+  expect(getToken.mints()).toBe(2 + CLERK_REMINT_MAX_UNANSWERED);
 });

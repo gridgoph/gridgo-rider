@@ -242,7 +242,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     version: versionName,
     // First on purpose: a mod registered earlier runs later, so the iOS store
     // settings see what expo-audio and the rest have already written.
-    plugins: ["./plugins/withIosStoreBuild", ...(config.plugins ?? [])],
+    plugins: [
+      "./plugins/withIosStoreBuild",
+      "./plugins/withOkHttpKeepAlive",
+      ...(config.plugins ?? []),
+    ],
     extra: {
       ...config.extra,
       ...(clerkKey ? { clerkPublishableKey: clerkKey } : {}),
