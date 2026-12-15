@@ -5,9 +5,28 @@ import {
   checkSignupField,
   enrollmentIdempotencyKey,
   firstSignupProblem,
+  newPasswordProblem,
   toEnrollRequest,
   type SignupFields,
 } from "@/lib/signup";
+
+describe("new passwords", () => {
+  it("counts code points, accepts Unicode capitals and needs no digit or lowercase", () => {
+    expect(newPasswordProblem("ÉABCD😀!")).toBe("Use at least 8 characters.");
+    expect(newPasswordProblem("Éabcde😀!")).toBeNull();
+    expect(newPasswordProblem("ABCDEFG!")).toBeNull();
+    expect(newPasswordProblem("abcdefg!")).toBe("Add a capital letter.");
+  });
+
+  it("accepts only the 31 policy symbols", () => {
+    const symbols = "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~";
+    expect(symbols).toHaveLength(31);
+    for (const symbol of symbols) expect(newPasswordProblem("Abcdefg" + symbol)).toBeNull();
+    for (const other of ["h", " ", "\\", "₱", "😀"]) {
+      expect(newPasswordProblem("Abcdefg" + other)).toBe("Add a symbol, like ! or #.");
+    }
+  });
+});
 
 function filled(patch: Partial<SignupFields> = {}): SignupFields {
   return {
@@ -15,8 +34,8 @@ function filled(patch: Partial<SignupFields> = {}): SignupFields {
     name: "Carlo Rider",
     email: "carlo@example.com",
     phone: "09171234567",
-    password: "at-least-fifteen",
-    confirmation: "at-least-fifteen",
+    password: "Abcdefg!",
+    confirmation: "Abcdefg!",
     vehicleType: "motorcycle",
     vehiclePlate: "ABC 1234",
     licenseNumber: "N01-23-456789",

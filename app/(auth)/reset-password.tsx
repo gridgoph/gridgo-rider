@@ -11,8 +11,8 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
 import { fieldInputStyle } from "@/constants/theme";
 import { useThemeColors } from "@/hooks/useTheme";
-import { clerkErrorMessage } from "@/lib/clerkAuth";
-import { passwordLengthProblem } from "@/lib/signup";
+import { clerkErrorMessage, clerkPasswordError } from "@/lib/clerkAuth";
+import { newPasswordProblem } from "@/lib/signup";
 import { useSession } from "@/store/session";
 
 type Step = "email" | "code" | "password";
@@ -25,6 +25,7 @@ export default function ResetPasswordScreen() {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +33,11 @@ export default function ResetPasswordScreen() {
   // button, not on every keystroke while they are still typing.
   const [checkedPassword, setCheckedPassword] = useState(false);
   const confirmationField = useRef<TextInput>(null);
+
+  function clearErrors() {
+    setPasswordError(null);
+    setError(null);
+  }
 
   if (user) return <Redirect href="/(tabs)/map" />;
 
@@ -69,17 +75,14 @@ export default function ResetPasswordScreen() {
 
   async function savePassword() {
     if (fetchStatus === "fetching" || busy) return;
+    clearErrors();
     setCheckedPassword(true);
-    if (passwordLengthProblem(password)) {
-      setError(null);
-      return;
-    }
+    if (newPasswordProblem(password)) return;
     if (password !== confirmation) {
       setError("The passwords do not match.");
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const submitted = await signIn.resetPasswordEmailCode.submitPassword({ password });
       if (submitted.error) throw submitted.error;
@@ -87,7 +90,9 @@ export default function ResetPasswordScreen() {
       const completed = await signIn.finalize();
       if (completed.error) throw completed.error;
     } catch (caught) {
-      setError(clerkErrorMessage(caught, "Your password was not changed. Try again."));
+      const refusal = clerkPasswordError(caught);
+      if (refusal) setPasswordError(refusal);
+      else setError(clerkErrorMessage(caught, "Your password was not changed. Try again."));
       setBusy(false);
     }
   }
@@ -150,7 +155,11 @@ export default function ResetPasswordScreen() {
                 <Text className="text-overline text-text-muted">NEW PASSWORD</Text>
                 <PasswordField
                   value={password}
-                  onChangeText={setPassword}
+                  onChangeText={(value) => {
+                    clearErrors();
+                    setPassword(value);
+                  }}
+                  editable={!busy}
                   autoComplete="new-password"
                   placeholder="Choose a new password"
                   accessibilityLabel="New password"
@@ -158,14 +167,20 @@ export default function ResetPasswordScreen() {
                   onBlur={() => setCheckedPassword((checked) => checked || password.length > 0)}
                   onSubmitEditing={() => confirmationField.current?.focus()}
                 />
-                <PasswordRule problem={checkedPassword ? passwordLengthProblem(password) : null} />
+                <PasswordRule
+                  problem={passwordError ?? (checkedPassword ? newPasswordProblem(password) : null)}
+                />
               </View>
               <View className="gap-2">
                 <Text className="text-overline text-text-muted">CONFIRM PASSWORD</Text>
                 <PasswordField
                   ref={confirmationField}
                   value={confirmation}
-                  onChangeText={setConfirmation}
+                  onChangeText={(value) => {
+                    clearErrors();
+                    setConfirmation(value);
+                  }}
+                  editable={!busy}
                   autoComplete="new-password"
                   placeholder="Repeat your password"
                   accessibilityLabel="Confirm password"

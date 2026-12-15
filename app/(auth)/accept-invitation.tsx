@@ -10,8 +10,8 @@ import { PasswordField } from "@/components/PasswordField";
 import { PasswordRule } from "@/components/PasswordRule";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
-import { clerkErrorMessage } from "@/lib/clerkAuth";
-import { passwordLengthProblem } from "@/lib/signup";
+import { clerkErrorMessage, clerkPasswordError } from "@/lib/clerkAuth";
+import { newPasswordProblem } from "@/lib/signup";
 import { useSession } from "@/store/session";
 
 export default function AcceptInvitationScreen() {
@@ -21,6 +21,7 @@ export default function AcceptInvitationScreen() {
   const { fetchStatus, signUp } = useSignUp();
   const user = useSession((state) => state.user);
   const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,22 +30,24 @@ export default function AcceptInvitationScreen() {
   const [checkedPassword, setCheckedPassword] = useState(false);
   const confirmationField = useRef<TextInput>(null);
 
+  function clearErrors() {
+    setPasswordError(null);
+    setError(null);
+  }
+
   if (user) return <Redirect href="/(tabs)/map" />;
 
   async function acceptInvitation() {
     if (fetchStatus === "fetching" || !ticket || busy) return;
+    clearErrors();
     setCheckedPassword(true);
-    if (passwordLengthProblem(password)) {
-      setError(null);
-      return;
-    }
+    if (newPasswordProblem(password)) return;
     if (password !== confirmation) {
       setError("The passwords do not match.");
       return;
     }
 
     setBusy(true);
-    setError(null);
     try {
       const ticketAttempt = await signUp.ticket({ ticket });
       if (ticketAttempt.error) throw ticketAttempt.error;
@@ -60,12 +63,16 @@ export default function AcceptInvitationScreen() {
       const completed = await signUp.finalize();
       if (completed.error) throw completed.error;
     } catch (caught) {
-      setError(
-        clerkErrorMessage(
-          caught,
-          "This invitation could not be accepted. Ask Operations to send a fresh invite.",
-        ),
-      );
+      const refusal = clerkPasswordError(caught);
+      if (refusal) setPasswordError(refusal);
+      else {
+        setError(
+          clerkErrorMessage(
+            caught,
+            "This invitation could not be accepted. Ask Operations to send a fresh invite.",
+          ),
+        );
+      }
       setBusy(false);
     }
   }
@@ -96,7 +103,11 @@ export default function AcceptInvitationScreen() {
               <Text className="text-overline text-text-muted">PASSWORD</Text>
               <PasswordField
                 value={password}
-                onChangeText={setPassword}
+                onChangeText={(value) => {
+                  clearErrors();
+                  setPassword(value);
+                }}
+                editable={!busy}
                 autoComplete="new-password"
                 placeholder="Choose a password"
                 accessibilityLabel="Password"
@@ -104,7 +115,9 @@ export default function AcceptInvitationScreen() {
                 onBlur={() => setCheckedPassword((checked) => checked || password.length > 0)}
                 onSubmitEditing={() => confirmationField.current?.focus()}
               />
-              <PasswordRule problem={checkedPassword ? passwordLengthProblem(password) : null} />
+              <PasswordRule
+                problem={passwordError ?? (checkedPassword ? newPasswordProblem(password) : null)}
+              />
             </View>
 
             <View className="gap-2">
@@ -112,7 +125,11 @@ export default function AcceptInvitationScreen() {
               <PasswordField
                 ref={confirmationField}
                 value={confirmation}
-                onChangeText={setConfirmation}
+                onChangeText={(value) => {
+                  clearErrors();
+                  setConfirmation(value);
+                }}
+                editable={!busy}
                 autoComplete="new-password"
                 placeholder="Repeat your password"
                 accessibilityLabel="Confirm password"

@@ -80,6 +80,7 @@ type RiderApplyState = {
   claimDraft: (user: { id: string; email: string }) => void;
   /** Memory only. */
   password: string;
+  passwordError: string | null;
   application: RiderApplication | null;
   /** Whose application `application` is, so a sign-in never sees the last rider's. */
   applicationOwner: string | null;
@@ -134,9 +135,10 @@ export const useRiderApply = create<RiderApplyState>()(
         if (draftOwner === user.id) return;
         set(keepsDraft(draftOwner, draft.email, user)
           ? { draftOwner: user.id }
-          : { draftOwner: user.id, draft: EMPTY_APPLY_DRAFT, password: "", previews: {} });
+          : { draftOwner: user.id, draft: EMPTY_APPLY_DRAFT, password: "", passwordError: null, previews: {} });
       },
       password: "",
+      passwordError: null,
       application: null,
       applicationOwner: null,
       status: "idle",
@@ -146,7 +148,7 @@ export const useRiderApply = create<RiderApplyState>()(
       setPreview: (kind, preview) => set((state) => ({ previews: { ...state.previews, [kind]: preview } })),
       awaitingApproval: {},
       patchDraft: (next) => set((state) => ({ draft: { ...state.draft, ...next } })),
-      setPassword: (password) => set({ password }),
+      setPassword: (password) => set({ password, passwordError: null }),
       load: async (userId) => {
         const sameOwner = get().applicationOwner === userId;
         set({
@@ -197,6 +199,7 @@ export const useRiderApply = create<RiderApplyState>()(
           draft: EMPTY_APPLY_DRAFT,
           draftOwner: null,
           password: "",
+          passwordError: null,
           application: null,
           applicationOwner: null,
           status: "idle",
