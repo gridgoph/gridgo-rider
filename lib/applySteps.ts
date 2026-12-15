@@ -9,7 +9,7 @@
 
 import type { RiderEnrollment } from "@/lib/api";
 import { licenseExpiryProblem } from "@/lib/riderOnboarding";
-import { passwordLengthProblem } from "@/lib/signup";
+import { newPasswordProblem } from "@/lib/signup";
 import type { ApplyDraft } from "@/store/riderApply";
 
 /** `new`: no sign-in yet. `identity`: signed in, never applied. `enrolled`: applied. */
@@ -37,8 +37,8 @@ export function aboutProblems(
   if (!isPhoneish(draft.phone)) problems.phone = "Enter a mobile number like 0917 123 4567.";
   if (mode === "new") {
     if (!isEmailish(draft.email)) problems.email = "Enter your email, like you@gmail.com.";
-    const short = passwordLengthProblem(password);
-    if (short) problems.password = short;
+    const problem = newPasswordProblem(password);
+    if (problem) problems.password = problem;
   }
   return problems;
 }

@@ -1,5 +1,10 @@
-import { clerkErrorCode, clerkErrorMessage, splitPersonName } from "@/lib/clerkAuth";
-import { checkSignupField, EMPTY_SIGNUP, PASSWORD_RULE } from "@/lib/signup";
+import {
+  clerkErrorMessage,
+  clerkPasswordError,
+  clerkWrongCurrentPassword,
+  splitPersonName,
+} from "@/lib/clerkAuth";
+import { newPasswordProblem, PASSWORD_RULE } from "@/lib/signup";
 import { canPickOnWeb, pickFileOnWeb } from "@/lib/webFilePick";
 
 /**
@@ -184,11 +189,9 @@ export function passwordProblems(draft: PasswordDraft): Partial<Record<PasswordF
     problems.current = "Enter the password you sign in with now.";
   }
 
-  // Sign-up's own bar and sign-up's own sentence, so the rule a rider met
-  // when they opened the account is the rule they meet again here.
-  const next = checkSignupField("password", { ...EMPTY_SIGNUP, password: draft.next });
-  if (!next.ok && next.reason) {
-    problems.next = next.reason;
+  const problem = newPasswordProblem(draft.next);
+  if (problem) {
+    problems.next = problem;
   } else if (draft.next && draft.next === draft.current) {
     problems.next = "This is the password you already have. Choose a different one.";
   }
@@ -230,51 +233,11 @@ export async function changeSignInPassword(
     });
     return { status: "ok" };
   } catch (error) {
-    if (isWrongPassword(error)) return { status: "wrong_current" };
-    if (isNewPasswordRefusal(error)) {
-      return { status: "invalid_new", message: clerkErrorMessage(error, PASSWORD_FAILED) };
-    }
+    const message = clerkPasswordError(error);
+    if (message) return { status: "invalid_new", message };
+    if (clerkWrongCurrentPassword(error)) return { status: "wrong_current" };
     return { status: "failed", message: clerkErrorMessage(error, PASSWORD_FAILED) };
   }
-}
-
-/**
- * Clerk refusing the current password, rather than the new one.
- *
- * Worth telling apart because the two land on different fields: a rider
- * pointed at the new password when the old one was the typo retypes the wrong
- * thing until they give up.
- */
-function isWrongPassword(error: unknown): boolean {
-  const code = clerkErrorCode(error);
-  if (code === "form_password_incorrect" || code === "form_password_validation_failed") {
-    return true;
-  }
-  return /current password|incorrect password|password is incorrect/i.test(
-    clerkErrorMessage(error, ""),
-  );
-}
-
-/**
- * Clerk refusing the *new* password: too short, too weak, or found in a breach.
- *
- * These belong under the new-password field so the rider sees the rule they
- * still have to meet, not a generic "not changed" card.
- */
-function isNewPasswordRefusal(error: unknown): boolean {
-  const code = clerkErrorCode(error);
-  if (
-    code === "form_password_pwned" ||
-    code === "form_password_length_too_short" ||
-    code === "form_password_length_too_long" ||
-    code === "form_password_not_strong_enough" ||
-    code === "form_password_size_in_bytes_exceeded"
-  ) {
-    return true;
-  }
-  return /been found in a breach|data breach|not strong enough|too short|too long|compromised password/i.test(
-    clerkErrorMessage(error, ""),
-  );
 }
 
 /** Restated where the screen needs it, so the rule is written in one place. */

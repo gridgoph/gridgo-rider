@@ -33,6 +33,7 @@ export default function AboutYouStep() {
   const confirmedSignOut = useConfirmedSignOut();
   const draft = useRiderApply((s) => s.draft);
   const password = useRiderApply((s) => s.password);
+  const passwordError = useRiderApply((s) => s.passwordError);
   const patchDraft = useRiderApply((s) => s.patchDraft);
   const setPassword = useRiderApply((s) => s.setPassword);
   const [checked, setChecked] = useState(false);
@@ -71,6 +72,7 @@ export default function AboutYouStep() {
   }
 
   async function next() {
+    if (passwordError) useRiderApply.setState({ passwordError: null });
     setChecked(true);
     setError(null);
     if (Object.keys(problems).length > 0 || busy) return;
@@ -158,7 +160,7 @@ export default function AboutYouStep() {
               accessibilityLabel="Email"
             />
           </StepField>
-          <StepField label="Password" hint={PASSWORD_RULE} error={shown.password}>
+          <StepField label="Password" hint={PASSWORD_RULE} error={passwordError ?? shown.password}>
             <PasswordField
               value={password}
               onChangeText={setPassword}

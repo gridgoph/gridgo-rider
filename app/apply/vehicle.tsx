@@ -13,6 +13,7 @@ import { enrollProfile, vehicleProblems, API_VEHICLE_TYPE, type ApplicantMode } 
 import {
   awaitClerkSessionToken,
   clerkErrorMessage,
+  clerkPasswordError,
   isAlreadySignedInError,
   splitPersonName,
 } from "@/lib/clerkAuth";
@@ -242,6 +243,13 @@ export default function MotorcycleStep() {
       if (clerk !== "ready") return;
       await enroll();
     } catch (caught) {
+      // Clerk checks the password here, but the field lives on About you.
+      const passwordError = mode === "new" && clerkPasswordError(caught);
+      if (passwordError) {
+        useRiderApply.setState({ passwordError });
+        router.dismissTo("/apply/about");
+        return;
+      }
       if (isAlreadySignedInError(caught)) {
         try {
           await enroll();
