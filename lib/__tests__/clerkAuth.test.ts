@@ -2,6 +2,7 @@ import {
   awaitClerkSessionToken,
   clerkErrorCode,
   clerkErrorMessage,
+  clerkPasswordError,
   clerkPublishableKey,
   readGridgoRole,
   resolveClerkPublishableKey,
@@ -23,6 +24,29 @@ describe("clerkErrorMessage", () => {
     expect(
       clerkErrorMessage(new Error("Additional verification is required."), "Wrong email or password."),
     ).toBe("Additional verification is required.");
+  });
+});
+
+describe("clerkPasswordError", () => {
+  it("finds the password item and returns its own explanation", () => {
+    const longMessage = "This password has appeared in a data breach.";
+    expect(clerkPasswordError({ errors: [
+      { code: "form_identifier_exists", message: "Email already used." },
+      { code: "form_password_pwned", message: "Weak password", longMessage },
+    ] })).toBe(longMessage);
+  });
+
+  it.each(["password", "new_password"])("recognizes Clerk's %s field", (paramName) => {
+    expect(clerkPasswordError({ errors: [{ meta: { paramName }, message: "Pick another." }] }))
+      .toBe("Pick another.");
+  });
+
+  it("recognizes a policy message without routing unrelated errors to the field", () => {
+    expect(clerkPasswordError(new Error("Password must contain a symbol.")))
+      .toBe("Password must contain a symbol.");
+    expect(clerkPasswordError(new Error("Password reset is incomplete."))).toBeNull();
+    expect(clerkPasswordError({ errors: [{ message: "Wrong email or password." }] })).toBeNull();
+    expect(clerkPasswordError({ errors: [{ code: "form_password_incorrect" }] })).toBeNull();
   });
 });
 

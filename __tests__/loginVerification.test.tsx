@@ -87,6 +87,16 @@ describe("Sign in new-device verification", () => {
     mockSessionState.clearError.mockClear();
   });
 
+  it("sends an existing password unchanged even when it fails the new rule", async () => {
+    mockSignInStatus = "complete";
+    await render(<LoginScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Email"), "rider@example.test");
+    await fireEvent.changeText(screen.getByLabelText("Password"), "legacy");
+    await fireEvent.press(screen.getByText("Sign in"));
+    expect(mockPassword).toHaveBeenCalledWith({ emailAddress: "rider@example.test", password: "legacy" });
+    expect(mockFinalize).toHaveBeenCalled();
+  });
+
   async function typeCredentialsAndSubmit() {
     await render(<LoginScreen />);
     await act(async () => {

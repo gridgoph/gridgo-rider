@@ -96,8 +96,8 @@ describe("passwordProblems", () => {
   it("passes a real change", () => {
     const draft = {
       current: "old-rider-password-1",
-      next: "new-rider-password-2",
-      confirm: "new-rider-password-2",
+      next: "New-rider-password-2",
+      confirm: "New-rider-password-2",
     };
     expect(passwordProblems(draft)).toEqual({});
     expect(passwordReady(draft)).toBe(true);
@@ -105,7 +105,7 @@ describe("passwordProblems", () => {
 
   it("asks for the current password before anything else", () => {
     expect(
-      passwordProblems({ current: "", next: "new-rider-password-2", confirm: "new-rider-password-2" })
+      passwordProblems({ current: "", next: "New-rider-password-2", confirm: "New-rider-password-2" })
         .current,
     ).toMatch(/sign in with now/i);
   });
@@ -113,15 +113,15 @@ describe("passwordProblems", () => {
   it("holds the new one to sign-up's own bar, in sign-up's own words", () => {
     expect(
       passwordProblems({ current: "old-rider-password-1", next: "short", confirm: "short" }).next,
-    ).toMatch(/at least 15 characters/i);
+    ).toMatch(/at least 8 characters/i);
   });
 
   it("refuses the password the rider already has", () => {
     expect(
       passwordProblems({
-        current: "same-rider-password",
-        next: "same-rider-password",
-        confirm: "same-rider-password",
+        current: "Same-rider-password",
+        next: "Same-rider-password",
+        confirm: "Same-rider-password",
       }).next,
     ).toMatch(/already have/i);
   });
@@ -129,8 +129,8 @@ describe("passwordProblems", () => {
   it("catches a typo in the confirmation, on the confirmation", () => {
     const problems = passwordProblems({
       current: "old-rider-password-1",
-      next: "new-rider-password-2",
-      confirm: "new-rider-pasword-2",
+      next: "New-rider-password-2",
+      confirm: "New-rider-pasword-2",
     });
     expect(problems.confirm).toMatch(/do not match/i);
     expect(problems.next).toBeUndefined();
@@ -140,8 +140,8 @@ describe("passwordProblems", () => {
 describe("changeSignInPassword", () => {
   const draft = {
     current: "old-rider-password-1",
-    next: "new-rider-password-2",
-    confirm: "new-rider-password-2",
+    next: "New-rider-password-2",
+    confirm: "New-rider-password-2",
   };
 
   it("signs every other session out, and does not offer not to", async () => {
@@ -149,7 +149,7 @@ describe("changeSignInPassword", () => {
     expect(await changeSignInPassword(user, draft)).toEqual({ status: "ok" });
     expect(user.updatePassword).toHaveBeenCalledWith({
       currentPassword: "old-rider-password-1",
-      newPassword: "new-rider-password-2",
+      newPassword: "New-rider-password-2",
       signOutOfOtherSessions: true,
     });
   });
@@ -157,7 +157,7 @@ describe("changeSignInPassword", () => {
   it("points a wrong current password at the current-password field", async () => {
     const user = {
       updatePassword: jest.fn(async () => {
-        throw clerkError("form_password_incorrect");
+        throw { errors: [{ message: "Check the form." }, { code: "form_password_incorrect" }] };
       }),
     };
     expect(await changeSignInPassword(user, draft)).toEqual({ status: "wrong_current" });

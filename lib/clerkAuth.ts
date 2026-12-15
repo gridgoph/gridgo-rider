@@ -55,7 +55,12 @@ export function riderAccessError(role: Role | null): string | null {
 }
 
 type ClerkErrorLike = {
-  errors?: { code?: string; longMessage?: string; message?: string }[];
+  errors?: {
+    code?: string;
+    longMessage?: string;
+    message?: string;
+    meta?: { paramName?: string };
+  }[];
 };
 
 /** Clerk errors are structured; never leak codes or response internals. */
@@ -68,6 +73,44 @@ export function clerkErrorMessage(error: unknown, fallback: string): string {
   // "Wrong email or password" and hide the real reason.
   if (error instanceof Error && error.message.trim()) return error.message.trim();
   return fallback;
+}
+
+function clerkErrors(error: unknown) {
+  const errors = (error as ClerkErrorLike | null)?.errors;
+  return Array.isArray(errors) ? errors : [];
+}
+
+function wrongPasswordCode(code?: string): boolean {
+  return code === "form_password_incorrect" || code === "form_password_validation_failed";
+}
+
+/** Keep an incorrect current password on its own field during a password change. */
+export function clerkWrongCurrentPassword(error: unknown): boolean {
+  return clerkErrors(error).some((item) => wrongPasswordCode(item?.code)) ||
+    /current password|incorrect password|password is incorrect/i.test(clerkErrorMessage(error, ""));
+}
+
+// Some SDK errors have only a sentence. A failed reset or sign-in is not a rule.
+const PASSWORD_POLICY_MESSAGE =
+  /password.*(?:too short|too long|not strong enough|\d+ characters|uppercase|capital letter|symbol|special character|complexity|breach|compromised|leaked)|compromised password/i;
+
+/** A new-password refusal can follow an unrelated error. Show the matching item's own copy. */
+export function clerkPasswordError(error: unknown): string | null {
+  for (const item of clerkErrors(error)) {
+    const param = item?.meta?.paramName;
+    if (param === "current_password" || wrongPasswordCode(item?.code)) continue;
+
+    const message = clerkErrorMessage({ errors: [item] }, "");
+    if (
+      item?.code?.startsWith("form_password_") ||
+      param === "password" ||
+      param === "new_password" ||
+      PASSWORD_POLICY_MESSAGE.test(message)
+    ) {
+      return message || "Choose a different password.";
+    }
+  }
+  return error instanceof Error && PASSWORD_POLICY_MESSAGE.test(error.message) ? error.message : null;
 }
 
 /**

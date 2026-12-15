@@ -25,7 +25,7 @@ jest.mock("@clerk/expo", () => ({
 
 /** Fill a labelled box and let the value land before the next is typed. */
 async function type(label: string, value: string) {
-  fireEvent.changeText(screen.getByLabelText(label), value);
+  await fireEvent.changeText(screen.getByLabelText(label), value);
   await waitFor(() => expect(screen.getByLabelText(label).props.value).toBe(value));
 }
 
@@ -48,20 +48,36 @@ describe("changing the sign-in password", () => {
     const view = await render(<ChangePasswordScreen />);
 
     expect(screen.getByText("Change your password")).toBeTruthy();
-    expect(screen.getByText("At least 15 characters.")).toBeTruthy();
+    expect(screen.getByText("At least 8 characters, 1 capital, 1 symbol")).toBeTruthy();
     expect(screen.getByLabelText("Show current password")).toBeTruthy();
     expect(screen.getByLabelText("Show new password")).toBeTruthy();
     expect(screen.getByLabelText("Show confirm new password")).toBeTruthy();
 
     await type("New password", "short");
-    expect(screen.getByText("Use at least 15 characters.")).toBeTruthy();
+    expect(screen.getByText("Use at least 8 characters.")).toBeTruthy();
 
-    fireEvent.press(screen.getByText("Change password"));
+    await fireEvent.press(screen.getByText("Change password"));
 
     expect(await screen.findByText("Enter the password you sign in with now.")).toBeTruthy();
-    expect(screen.getByText("Use at least 15 characters.")).toBeTruthy();
+    expect(screen.getByText("Use at least 8 characters.")).toBeTruthy();
     expect(mockUpdatePassword).not.toHaveBeenCalled();
     await view.unmount();
+  });
+
+  it("shows Clerk's refusal under the new password until the rider edits it", async () => {
+    const message = "This password has appeared in a breach.";
+    mockUpdatePassword.mockRejectedValueOnce({
+      errors: [{ message: "Check the form." }, { code: "form_password_pwned", message }],
+    });
+    await render(<ChangePasswordScreen />);
+    await type("Current password", "legacy");
+    await type("New password", "Abcdefg!");
+    await type("Confirm new password", "Abcdefg!");
+    await fireEvent.press(screen.getByText("Change password"));
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText("Not changed")).toBeNull();
+    await type("New password", "Abcdefg#");
+    expect(screen.queryByText(message)).toBeNull();
   });
 
   it("sends both passwords to Clerk and signs every other session out", async () => {
@@ -72,15 +88,15 @@ describe("changing the sign-in password", () => {
     ).toBeTruthy();
 
     await type("Current password", "old-rider-password-1");
-    await type("New password", "new-rider-password-2");
-    await type("Confirm new password", "new-rider-password-2");
+    await type("New password", "New-rider-password-2");
+    await type("Confirm new password", "New-rider-password-2");
 
-    fireEvent.press(screen.getByText("Change password"));
+    await fireEvent.press(screen.getByText("Change password"));
 
     await waitFor(() =>
       expect(mockUpdatePassword).toHaveBeenCalledWith({
         currentPassword: "old-rider-password-1",
-        newPassword: "new-rider-password-2",
+        newPassword: "New-rider-password-2",
         signOutOfOtherSessions: true,
       }),
     );
