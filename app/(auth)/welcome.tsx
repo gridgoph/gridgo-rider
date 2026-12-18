@@ -55,7 +55,7 @@ export default function WelcomeScreen() {
   return (
     <Screen background="inverseSurface">
       <View className="flex-1">
-        <ScrollView className="flex-1" contentContainerClassName="gg-page gap-6 pb-4 pt-8">
+        <ScrollView className="grow-0 shrink" contentContainerClassName="gg-page gap-6 pb-4 pt-8">
           <GridgoLogo role="rider" inverse />
           <Text className="text-display text-inverse-ink" accessibilityRole="header">
             Ride with GRIDGO.
@@ -86,7 +86,7 @@ export default function WelcomeScreen() {
             accessibilityRole="button"
             className="min-h-11 items-center justify-center"
           >
-            <Text className="text-button text-inverse-ink underline">I already have an account</Text>
+            <Text className="text-center text-button text-inverse-ink underline">I already have an account</Text>
           </Pressable>
         </View>
       </View>
