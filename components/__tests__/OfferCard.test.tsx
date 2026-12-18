@@ -398,3 +398,17 @@ describe("a cash offer (gridgo-api#360)", () => {
     expect(accept.props.accessibilityState?.disabled ?? accept.props["aria-disabled"]).toBe(true);
   });
 });
+
+// QA on rider 71f6d09: an offer with no size or material read " ·  · 1 pcs".
+describe("OfferCard spec line", () => {
+  it.each([
+    ["no size or material, one print", { size: "", material: "", quantity: 1 }, "1 piece"],
+    ["no material", { size: "A5", material: "  ", quantity: 50 }, "A5 · 50 pieces"],
+    ["no size", { size: "", material: "matte", quantity: 2 }, "matte · 2 pieces"],
+    ["everything", { size: "A5", material: "matte", quantity: 1 }, "A5 · matte · 1 piece"],
+  ])("with %s", async (_name, fields, line) => {
+    await render(<OfferCard offer={{ ...offer, ...fields } as Order} onAccept={jest.fn()} />);
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.queryByText(/pcs|·\s*·|^\s*·/)).toBeNull();
+  });
+});
