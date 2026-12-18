@@ -28,6 +28,29 @@ export const PICKUP_CHECK_CODES: readonly PickupCheckCode[] = [
   "supplier_sign_off",
 ] as const;
 
+/**
+ * What may travel inside the package, in the same words the shop reads on its
+ * handover sheet (gridgo-supplier `lib/handoff.ts`, `PACKAGE_INVOICE_REMINDER`).
+ *
+ * The rule (decided on the 6 Dec "does paperwork go in the package?" question):
+ * no shop invoice or shop receipt ever goes in the parcel; the shop keeps it for
+ * GRIDGO. No GRIDGO app or dashboard prints a slip or parcel label to travel
+ * with the parcel — the client's receipt is in their app and the
+ * acknowledgement receipt is signed on the rider's phone — so nothing printed
+ * goes in, and the rider's `documentation` check is that rule. The server code
+ * stays `documentation`; only the words changed.
+ *
+ * `title` and `rule` are the same words in both apps; `keep` is the same
+ * instruction, said here about the shop ("Keep your invoice or receipt for
+ * GRIDGO" on the shop's sheet). `__tests__/packagePaperParity.test.ts` here and
+ * its twin in gridgo-supplier pin them; change both together.
+ */
+export const PACKAGE_PAPER_RULE = {
+  title: "No invoice or receipt in the package",
+  rule: "Nothing printed goes in the package.",
+  keep: "The shop keeps its invoice or receipt for GRIDGO.",
+} as const;
+
 export type PickupCheckDefinition = {
   code: PickupCheckCode;
   /** What the rider is confirming, as a thing rather than an instruction. */
@@ -71,9 +94,9 @@ export const PICKUP_CHECKS: readonly PickupCheckDefinition[] = [
   },
   {
     code: "documentation",
-    label: "Paperwork is in",
-    verify: "Delivery receipt, invoice or order slip is included, and its order number matches this job.",
-    failure: "the paperwork is missing or does not match",
+    label: PACKAGE_PAPER_RULE.title,
+    verify: `${PACKAGE_PAPER_RULE.rule} ${PACKAGE_PAPER_RULE.keep}`,
+    failure: "there is a shop invoice or receipt in the package",
   },
   {
     code: "supplier_sign_off",
@@ -157,7 +180,7 @@ export function pickupCheckGroups(flow: HandoverFlow | null | undefined): readon
     {
       key: "proof",
       title: "Print matches the approved proof",
-      detail: "Compare the pieces with the artwork and the order slip below.",
+      detail: "Compare the pieces with the artwork and the order details below.",
       codes: ["specification_match", "documentation"],
     },
     { key: "damage", title: "No damage", detail: "Look over every piece.", codes: ["visible_defects"] },
