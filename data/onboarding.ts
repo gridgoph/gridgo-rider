@@ -42,7 +42,7 @@ export const onboardingSlides: readonly (OnboardingSlide & { art: OnboardingArt 
     id: "carry",
     step: "02 / 03",
     title: "Check it before you carry it",
-    body: "Six checks at the supplier's counter — count, spec, defects, packaging, paperwork, sign-off. All six pass or the package stays put.",
+    body: "Six checks at the supplier's counter — count, spec, defects, packaging, no invoice or receipt in the package, sign-off. All six pass or the package stays put.",
     cta: "Next",
     art: "check",
   },

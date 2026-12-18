@@ -4,7 +4,7 @@ import { join } from "path";
 import { PACKAGE_PAPER_RULE, checkDefinition, pickupCheckGroups } from "@/lib/pickupChecklist";
 
 /*
- * One rule in both apps (6 Dec "does paperwork go in the package?"): no shop
+ * One rule in both apps (6 Dec, what paper goes in the package): no shop
  * invoice or shop receipt ever goes in the parcel, and the shop keeps it for
  * GRIDGO. No GRIDGO app or dashboard prints an order slip or label to travel
  * with the parcel, so nothing printed goes in, and the rider's documentation
@@ -53,10 +53,12 @@ function sources(dir: string): string[] {
   });
 }
 
-it("tells no rider to put or photograph an order slip or label with the parcel", () => {
+// Comments included: "paperwork" anywhere in rider source is how stale copy
+// (the onboarding slide's list of the six checks) slipped past a narrower scan.
+it("tells no rider about paperwork, or to put or photograph an order slip or label with the parcel", () => {
   const root = join(__dirname, "..");
   const offenders = ["app", "components", "lib", "data"]
     .flatMap((dir) => sources(join(root, dir)))
-    .filter((path) => /order slip|slip or label|paperwork is in/i.test(readFileSync(path, "utf8")));
+    .filter((path) => /order slip|slip or label|paperwork/i.test(readFileSync(path, "utf8")));
   expect(offenders).toEqual([]);
 });

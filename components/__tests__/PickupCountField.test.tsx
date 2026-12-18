@@ -5,43 +5,65 @@ import type { PickupCountItem } from "@/lib/api";
 
 const item = { lineItemId: "line_1", itemName: "Tarpaulin 3x6 ft, matte, with eyelets on every corner", expectedQuantity: 200 } as PickupCountItem;
 
+type Node = { parent: Node | null; children: unknown[]; props: Record<string, unknown> };
+
+/** Each ancestor's className and this node's index under it, root last. */
+function placement(node: Node) {
+  const out: string[] = [];
+  let child: Node = node;
+  let up = node.parent;
+  while (up) {
+    out.push(`${String(up.props.className ?? "")}#${up.children.indexOf(child)}`);
+    child = up;
+    up = up.parent;
+  }
+  return out;
+}
+
+const field = () => screen.getByLabelText(/Pieces counted of Tarpaulin/) as unknown as Node;
+
 /*
  * Astra full-order QA: a wrong count's verdict hung below a vertically centred
  * field, so with Gboard open (the controller scrolls only the focused field,
  * plus the caret gap, above the keys) it stayed hidden until the keyboard was
- * dismissed. The verdict and the field now share one wrapping row, verdict
- * first: side by side when there is room, and the field wraps under the
- * verdict when there is not. Never verdict below field.
+ * dismissed. Review of the first fix: the field must not move when the first
+ * digit makes the verdict appear, either. The verdict has a reserved line
+ * above the field, held by an invisible stand-in until there is a verdict.
  */
-function ancestors(node: { parent: unknown } | null) {
-  const chain: unknown[] = [];
-  let up = node?.parent as { parent: unknown } | null;
-  while (up) {
-    chain.push(up);
-    up = up.parent as { parent: unknown } | null;
-  }
-  return chain;
-}
-
-it("puts a wrong count's verdict beside or above the field, never below it", async () => {
+it("draws a wrong count's verdict on the line above the field", async () => {
   await render(<PickupCountField item={item} counted={180} onChange={() => {}} />);
-  const field = screen.getByLabelText(/Pieces counted of Tarpaulin/);
-  const verdict = screen.getByText(/20 short/i);
+  const slot = screen.getByTestId("count-verdict-slot") as unknown as Node;
+  expect(screen.getByText(/20 short/i)).toBeTruthy();
+  expect(screen.queryByTestId("count-verdict-placeholder")).toBeNull();
 
-  // The nearest row holding both is a wrapping row, so the field (not the
-  // verdict) is what moves to a new line.
-  const fieldChain = ancestors(field);
-  const shared = ancestors(verdict).find((node) => fieldChain.includes(node)) as {
-    props: { className?: string };
-    children: unknown[];
-  };
-  const rowClass = String(shared.props.className);
-  expect(rowClass).toContain("flex-row");
-  expect(rowClass).toContain("flex-wrap");
-  expect(rowClass).toContain("items-center");
+  // Same column, slot first.
+  const column = slot.parent!;
+  const fieldBranch = column.children.findIndex((child) => {
+    for (let n: Node | null = field(); n; n = n.parent) if (n === child) return true;
+    return false;
+  });
+  expect(column.children.indexOf(slot)).toBeLessThan(fieldBranch);
+  expect(String(column.props.className)).not.toContain("flex-row");
+});
 
-  // Verdict first in that row: on a wrap it lands above the field.
-  const branchOf = (chain: unknown[], self: unknown) =>
-    shared.children.findIndex((child) => child === self || chain.includes(child));
-  expect(branchOf(ancestors(verdict), verdict)).toBeLessThan(branchOf(fieldChain, field));
+it("keeps the field where it was when the first digit brings the verdict", async () => {
+  const view = await render(<PickupCountField item={item} counted={null} onChange={() => {}} />);
+  const before = placement(field());
+  // The verdict's line is already held, hidden from sight and from a screen reader.
+  const stand = screen.getByTestId("count-verdict-placeholder", { includeHiddenElements: true });
+  expect(stand.props.style).toEqual({ opacity: 0 });
+  expect(stand.props.importantForAccessibility).toBe("no-hide-descendants");
+
+  await view.rerender(<PickupCountField item={item} counted={180} onChange={() => {}} />);
+  expect(screen.getByText(/20 short/i)).toBeTruthy();
+  expect(placement(field())).toEqual(before);
+});
+
+it("gives the count the row's whole width, so four digits and the placeholder fit", async () => {
+  await render(<PickupCountField item={item} counted={2700} onChange={() => {}} />);
+  const classes = String(field().props.className).split(/\s+/);
+  expect(classes).toContain("w-full");
+  // No fixed box: a fixed width clipped "2700" and "Count" at 2x text.
+  expect(classes).not.toContain("w-28");
+  expect(classes).not.toContain("h-14");
 });
