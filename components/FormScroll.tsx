@@ -87,7 +87,12 @@ export function FormScroll({
       style={FILL}
       scrollEnabled={scrollEnabled}
       contentContainerStyle={GROW}
-      bottomOffset={bottomOffset}
+      // The bar rides on top of the keyboard, so the caret has to clear both:
+      // `bottomOffset` is measured from the keyboard's top edge, and
+      // `extraKeyboardSpace` only adds room to scroll into. With the bar left out
+      // of the offset, a focused pickup Count landed behind "Confirm all six
+      // checks", with its "1 over" (QA on rider 71f6d09).
+      bottomOffset={bottomOffset + stickyActionHeight}
       extraKeyboardSpace={stickyActionHeight}
       // Tapping the page outside a control puts the keyboard away; tapping a
       // control still works, so the submit button takes the first tap rather

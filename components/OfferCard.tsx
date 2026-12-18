@@ -18,7 +18,7 @@ import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import { cashAmountsOf, isCashOrder } from "@/lib/cash";
 import { offerPayLines } from "@/lib/commissionFree";
-import { offerDistanceLabel } from "@/lib/dispatchOffer";
+import { offerDistanceLabel, offerSpecLine } from "@/lib/dispatchOffer";
 import { homeOfferPickup } from "@/lib/homePrinter";
 import { routeNoteBesideSummary, routeSummaryLabel } from "@/lib/osrm";
 import { pickupReadyLabel } from "@/lib/pickupReady";
@@ -81,6 +81,7 @@ export function OfferCard({
   const payDetail = pay.detail;
   const routeNote = routeNoteBesideSummary(route);
   const readyLabel = pickupReadyLabel(offer);
+  const specLine = offerSpecLine(offer);
   // A home printer's pin is not on the offer, so there is no route to draw:
   // say the server's rounded distance, or that the pin comes after Accept.
   const homePickup = homeOfferPickup(offer);
@@ -100,9 +101,7 @@ export function OfferCard({
         <Text className="text-h3 text-text-primary">{offer.title}</Text>
         <OrderReference id={offer.id} />
         <DeliveryPart order={offer} />
-        <Text className="text-caption text-text-muted">
-          {offer.size} · {offer.material} · {offer.quantity} pcs
-        </Text>
+        {specLine ? <Text className="text-caption text-text-muted">{specLine}</Text> : null}
       </View>
 
       <HomePrinterTag order={offer} />

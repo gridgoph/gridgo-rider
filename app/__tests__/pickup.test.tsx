@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
+import { spacing } from "@/constants/theme";
 import type { Order, PickupCheckCode } from "@/lib/api";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useTripProof } from "@/store/tripProof";
@@ -489,5 +490,43 @@ describe("a rider_packs job: the items are checked unpacked", () => {
     await render(<PickupChecklistScreen />);
     await screen.findByText("Recorded: packed before your check");
     expect(screen.queryByRole("button", { name: "The shop packed it already" })).toBeNull();
+  });
+});
+
+// QA on rider 71f6d09 (Android 16, 360 dp): after focus and refocus the Count field sat under
+// the fixed "Confirm all six checks" bar, and "1 over" was readable only with the keyboard
+// dismissed. The bar rides the keyboard, so the focused field must clear the keyboard *and*
+// the bar: the scroll's caret clearance includes the bar's measured height.
+describe("the Count field stays above the bar while typing", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockEvidence.stored = {};
+    api.getOrder.mockResolvedValue(atShop);
+    useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });
+    useTripProof.setState({ hydrated: true, checklists: {} });
+  });
+
+  type Node = { props: Record<string, unknown>; parent: Node | null };
+  const up = (from: unknown, test: (node: Node) => boolean) => {
+    let node = from as Node | null;
+    while (node && !test(node)) node = node.parent;
+    return node;
+  };
+
+  it("clears the keyboard plus the measured bar, and keeps the verdict in view", async () => {
+    await render(<PickupChecklistScreen />);
+    await screen.findByText("Business cards");
+
+    const bar = up(actionButton(), (node) => typeof node.props.onLayout === "function" && String(node.props.className ?? "").includes("border-t"));
+    expect(bar).toBeTruthy();
+    await fireEvent(bar as never, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 132 } } });
+
+    const scroll = up(cardsField(), (node) => node.props.bottomOffset != null);
+    expect(scroll?.props.bottomOffset).toBe(spacing.xl + 132);
+    expect(scroll?.props.extraKeyboardSpace).toBe(132);
+
+    // Typed over the expected number, the verdict is drawn above the field it belongs to.
+    await fireEvent.changeText(cardsField(), "201");
+    expect(screen.getByText("1 over")).toBeTruthy();
   });
 });
