@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AppState } from "react-native";
+import { AppState, Dimensions } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { isTripRoute, OFFER_DURING_TRIP_LINE, OFFER_LEFT_LINES, ShellOffer } from "@/components/ShellOffer";
@@ -132,6 +132,13 @@ describe("an offer on every tab and screen", () => {
     });
     expect(api.listDispatchOffers).not.toHaveBeenCalled();
     expect(screen.queryByTestId("shell-offer")).toBeNull();
+  });
+
+  it("keeps the shared offer sheet inside both system insets off Map", async () => {
+    await render(<ShellOffer />);
+    expect(await screen.findByTestId("offer-sheet")).toHaveStyle({
+      maxHeight: Dimensions.get("window").height - 47 - 34,
+    });
   });
 
   it("takes its card down when the rider goes to the map", async () => {
