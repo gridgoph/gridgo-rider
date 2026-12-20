@@ -21,7 +21,7 @@ type Props = {
   party: TripChatParty;
   /** The hand-off to the rider's maps app; omit to leave Navigate off the bar. */
   directions?: NavigationHandoff | null;
-  /** Give the four pickup actions two rows at large text sizes. */
+  /** Give the trip actions two rows at large text sizes. */
   wrap?: boolean;
 };
 

@@ -654,7 +654,7 @@ export default function MapHomeScreen() {
               />
             </View>
           ) : null}
-          {attention ? <AttentionChip summary={attention} wrap={step === "to_shop"} /> : null}
+          {attention ? <AttentionChip summary={attention} wrap={inTrip && step !== "done"} /> : null}
         </View>
 
         <View
@@ -711,7 +711,7 @@ export default function MapHomeScreen() {
                 trip={trip}
                 phase={phase}
                 step={step}
-                pickupMaxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - bottomInset)}
+                maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - bottomInset)}
                 action={action}
                 stop={heading}
                 routeSummary={
