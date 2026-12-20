@@ -7,6 +7,8 @@ import { cashSlipRows, signedPesos, type CashSlipRow } from "@/lib/cash";
 
 type Props = {
   amounts: CashAmounts;
+  /** Narrow offer sheet at large text sizes: put each figure below its label. */
+  stackAmounts?: boolean;
   /** Leave a row out where the screen already says it in its own words. */
   only?: readonly CashSlipRow["key"][];
   testID?: string;
@@ -24,7 +26,8 @@ type Props = {
  * the rider's own money, the same mark it carries everywhere else. GRIDGO's
  * share is the server's figure; nothing here adds anything up.
  */
-export function CashSlip({ amounts, only, testID = "cash-slip", receiver = "client" }: Props) {
+export function CashSlip({ amounts, stackAmounts, only, testID = "cash-slip", receiver = "client" }: Props) {
+  const rowLayout = stackAmounts ? "gap-1" : "flex-row items-center justify-between gap-3";
   const rows = cashSlipRows(amounts, receiver).filter((row) => !only || only.includes(row.key));
   return (
     <View className="rounded-field border border-outline bg-surface-variant px-3 py-1" testID={testID}>
@@ -32,25 +35,25 @@ export function CashSlip({ amounts, only, testID = "cash-slip", receiver = "clie
         row.sign === "keep" ? (
           <View
             key={row.key}
-            className="mt-1 flex-row items-center justify-between gap-3 border-t border-outline py-3"
+            className={`mt-1 border-t border-outline py-3 ${rowLayout}`}
             accessibilityRole="text"
             accessibilityLabel={`${row.label}, ${formatPhp(row.minor)}`}
           >
             <Text className="text-body-lg font-bold text-text-primary">{row.label}</Text>
-            <EarningAmount minor={row.minor} size="h3" />
+            <EarningAmount minor={row.minor} size="h3" className={stackAmounts ? "self-end" : undefined} />
           </View>
         ) : (
           <View
             key={row.key}
-            className="min-h-11 flex-row items-center justify-between gap-3 py-2"
+            className={`min-h-11 py-2 ${rowLayout}`}
             accessibilityRole="text"
             accessibilityLabel={`${row.label}, ${row.sign === "out" ? "minus" : "plus"} ${formatPhp(row.minor)}${row.note ? `, ${row.note}` : ""}`}
           >
-            <View className="min-w-0 flex-1">
+            <View className={stackAmounts ? undefined : "min-w-0 flex-1"}>
               <Text className="text-body-lg text-text-primary">{row.label}</Text>
               {row.note ? <Text className="text-caption text-text-secondary">{row.note}</Text> : null}
             </View>
-            <Text className="text-body-lg font-bold text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
+            <Text className={`text-body-lg font-bold text-text-primary${stackAmounts ? " self-end" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
               {signedPesos(row.minor, row.sign === "out" ? "out" : "in")}
             </Text>
           </View>

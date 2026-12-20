@@ -1,6 +1,6 @@
 import { CircleX, Package, Route, Timer, TriangleAlert } from "lucide-react-native";
-import { useState } from "react";
-import { Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 import { CashOfferTerms } from "@/components/CashOfferTerms";
 
@@ -31,6 +31,8 @@ import { tripDestination } from "@/lib/tripNav";
 
 type Props = {
   offer: Order;
+  /** Space above the tabs on Map, or between system insets in the app shell. */
+  maxHeight?: number;
   /** Whole seconds left on the server's clock; null for an untimed offer. */
   secondsLeft: number | null;
   /** 0–1 of the countdown remaining, for the draining bar. */
@@ -68,8 +70,12 @@ const HURRY_SECONDS = 10;
  * travel time, so a time appears only when the map router returns one, and is
  * labelled as its estimate.
  */
-export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAccept, onDecline }: Props) {
+export function OfferSheet({ offer, maxHeight, secondsLeft, fractionLeft, busy, error, onAccept, onDecline }: Props) {
   const colors = useThemeColors();
+  const details = useRef<ScrollView>(null);
+  const { width, fontScale } = useWindowDimensions();
+  // At large type let the buttons wrap at their natural label widths.
+  const largeType = width / fontScale < 300;
   const destination = tripDestination(offer);
   const { route } = useRoute({ from: stopLatLng(offer.pickup), to: destination.point });
   const distance = offerDistanceLabel(offer);
@@ -92,7 +98,8 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
 
   return (
     <View
-      className="gap-4 rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-3"
+      style={{ maxHeight }}
+      className="gap-4 overflow-hidden rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-3"
       accessibilityLabel="Delivery offer"
       testID="offer-sheet"
     >
@@ -109,13 +116,13 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
             />
           </View>
           <View
-            className="flex-row items-center justify-between"
+            className="flex-row flex-wrap items-center justify-between"
             accessibilityRole="timer"
             accessibilityLabel={expired ? "This offer has timed out" : countdownSpoken(secondsLeft)}
             accessibilityLiveRegion={hurry ? "polite" : "none"}
           >
             <Text className="text-overline text-text-secondary">NEW DELIVERY OFFER</Text>
-            <View className="flex-row items-center gap-1.5">
+            <View className="max-w-full flex-row items-center gap-1.5">
               {/*
                 Urgency is said in words and an icon, never by the digits'
                 colour alone: warning orange is 2.6:1 on a Light surface, so
@@ -126,7 +133,7 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
               ) : (
                 <Timer size={16} color={colors.textSecondary} strokeWidth={2} />
               )}
-              <Text className="text-body-lg font-bold text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
+              <Text className="shrink text-body-lg font-bold text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
                 {expired ? "Timed out" : hurry ? `Only ${countdownLabel(secondsLeft)} left` : `${countdownLabel(secondsLeft)} left`}
               </Text>
             </View>
@@ -136,85 +143,100 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
         <Text className="text-overline text-text-secondary">NEW DELIVERY OFFER</Text>
       )}
 
-      {/* A group job says so first: one person receives for everyone. */}
-      <GroupOrderTag order={offer} variant="compact" />
+      {/* Keep time and both decisions in view. A different offer starts at the top. */}
+      <ScrollView
+        key={offer.dispatchOffer?.id ?? offer.id}
+        ref={details}
+        testID="offer-details"
+        className="-mx-1 shrink"
+      >
+        <View className="gap-4 px-1">
+          {/* A group job says so first: one person receives for everyone. */}
+          <GroupOrderTag order={offer} variant="compact" />
 
-      {/* A home printer says so before anything else about the pickup. */}
-      <HomePrinterTag order={offer} />
+          {/* A home printer says so before anything else about the pickup. */}
+          <HomePrinterTag order={offer} />
 
-      {cash ? (
-        amounts ? (
-          <CashOfferTerms
-            amounts={amounts}
-            haveCash={haveCash.id === offer.id && haveCash.value}
-            onHaveCash={(value) => setHaveCash({ id: offer.id, value })}
-            disabled={busy !== null || expired}
-            receiver={receiverWord(offer)}
-          />
-        ) : (
-          <Text className="text-body text-text-secondary">
-            {"This cash job's amounts did not load. Wait for the offer to refresh before you accept."}
-          </Text>
-        )
-      ) : (
-        <View className="gap-1">
-          <Text className="text-caption text-text-secondary">{pay.label}</Text>
-          <EarningAmount minor={pay.earnedMinor} size="display" className="self-start" />
-          {pay.detail ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
-        </View>
-      )}
-
-      {distance || roadTime ? (
-        <View className="flex-row items-start gap-2">
-          <View className="pt-0.5">
-            <Route size={16} color={colors.textMuted} strokeWidth={2} />
-          </View>
-          <View className="min-w-0 flex-1">
-            {distance ? <Text className="text-body-lg text-text-primary">{distance}</Text> : null}
-            {roadTime ? <Text className="text-caption text-text-secondary">{roadTime}</Text> : null}
-          </View>
-        </View>
-      ) : null}
-
-      <StopList
-        pickup={homePickup?.label ?? pickupLabel(offer)}
-        pickupNote={homePickup?.note}
-        dropoff={destination.label}
-      />
-
-      {cargo.length ? (
-        <View className="gap-2 rounded-field bg-surface-variant p-3" accessibilityRole="text">
-          <View className="flex-row items-center gap-2">
-            <Package size={16} color={colors.textSecondary} strokeWidth={2} />
-            <Text className="text-body font-bold text-text-primary">
-              {cargoTotal ? `Cargo, ${cargoTotal}` : "Cargo"}
-            </Text>
-          </View>
-          {cargo.slice(0, 3).map((line) => (
-            <View key={line.key} className="flex-row justify-between gap-3">
-              <Text className="min-w-0 flex-1 text-body text-text-secondary" numberOfLines={1}>
-                {line.description}
+          {cash ? (
+            amounts ? (
+              <CashOfferTerms
+                amounts={amounts}
+                stackAmounts={largeType}
+                haveCash={haveCash.id === offer.id && haveCash.value}
+                onHaveCash={(value) => setHaveCash({ id: offer.id, value })}
+                disabled={busy !== null || expired}
+                receiver={receiverWord(offer)}
+              />
+            ) : (
+              <Text className="text-body text-text-secondary">
+                {"This cash job's amounts did not load. Wait for the offer to refresh before you accept."}
               </Text>
-              <Text className="text-body text-text-primary">{`× ${line.quantity}`}</Text>
+            )
+          ) : (
+            <View className="gap-1">
+              <Text className="text-caption text-text-secondary">{pay.label}</Text>
+              <EarningAmount minor={pay.earnedMinor} size="display" className="self-start" />
+              {pay.detail ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
             </View>
-          ))}
-          {cargo.length > 3 ? (
-            <Text className="text-caption text-text-secondary">{`and ${cargo.length - 3} more`}</Text>
+          )}
+
+          {distance || roadTime ? (
+            <View className="flex-row items-start gap-2">
+              <View className="pt-0.5">
+                <Route size={16} color={colors.textMuted} strokeWidth={2} />
+              </View>
+              <View className="min-w-0 flex-1">
+                {distance ? <Text className="text-body-lg text-text-primary">{distance}</Text> : null}
+                {roadTime ? <Text className="text-caption text-text-secondary">{roadTime}</Text> : null}
+              </View>
+            </View>
+          ) : null}
+
+          <StopList
+            pickup={homePickup?.label ?? pickupLabel(offer)}
+            pickupNote={homePickup?.note}
+            dropoff={destination.label}
+          />
+
+          {cargo.length ? (
+            <View className="gap-2 rounded-field bg-surface-variant p-3" accessibilityRole="text">
+              <View className="flex-row items-center gap-2">
+                <Package size={16} color={colors.textSecondary} strokeWidth={2} />
+                <Text className="shrink text-body font-bold text-text-primary">
+                  {cargoTotal ? `Cargo, ${cargoTotal}` : "Cargo"}
+                </Text>
+              </View>
+              {cargo.slice(0, 3).map((line) => (
+                <View key={line.key} className="flex-row justify-between gap-3">
+                  <Text className="min-w-0 flex-1 text-body text-text-secondary" numberOfLines={1}>
+                    {line.description}
+                  </Text>
+                  <Text className="text-body text-text-primary">{`× ${line.quantity}`}</Text>
+                </View>
+              ))}
+              {cargo.length > 3 ? (
+                <Text className="text-caption text-text-secondary">{`and ${cargo.length - 3} more`}</Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          {error ? (
+            <View
+              className="flex-row items-start gap-2"
+              accessibilityRole="alert"
+              onLayout={() => details.current?.scrollToEnd({ animated: false })}
+            >
+              <View className="pt-0.5">
+                <CircleX size={16} color={colors.error} strokeWidth={2} />
+              </View>
+              <Text className="min-w-0 flex-1 text-body text-error">{error}</Text>
+            </View>
           ) : null}
         </View>
-      ) : null}
+      </ScrollView>
 
-      {error ? (
-        <View className="flex-row items-start gap-2" accessibilityRole="alert">
-          <View className="pt-0.5">
-            <CircleX size={16} color={colors.error} strokeWidth={2} />
-          </View>
-          <Text className="min-w-0 flex-1 text-body text-error">{error}</Text>
-        </View>
-      ) : null}
-
-      <View className="flex-row gap-3">
-        <View className="flex-1">
+      <View className="flex-row flex-wrap gap-3">
+        <View className={largeType ? "grow" : "flex-1"}>
           <SecondaryButton
             label={busy === "decline" ? "Declining…" : "Decline"}
             onPress={onDecline}
@@ -222,7 +244,7 @@ export function OfferSheet({ offer, secondsLeft, fractionLeft, busy, error, onAc
             size="large"
           />
         </View>
-        <View className="flex-[2]">
+        <View className={largeType ? "grow" : "flex-[2]"}>
           <PrimaryButton
             label={busy === "accept" ? "Accepting…" : "Accept"}
             onPress={onAccept}

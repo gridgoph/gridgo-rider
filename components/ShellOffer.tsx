@@ -1,7 +1,7 @@
 import { router, useSegments } from "expo-router";
 import { BellRing } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InlineNotice } from "@/components/InlineNotice";
@@ -64,6 +64,7 @@ export function ShellOffer() {
   const feed = useShellOfferFeed({ onTripRoute });
   const { offer, watching, inTrip, serverNowMs, sentAt, drop, reload } = feed;
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const colors = useThemeColors();
   // A native sheet is drawn above anything here: it closes for the offer instead.
   const sheetOpen = useYieldingSheetOpen();
@@ -196,6 +197,7 @@ export function ShellOffer() {
         <View className="bg-surface" style={{ paddingBottom: insets.bottom }}>
           <OfferSheet
             offer={visible}
+            maxHeight={Math.max(0, height - insets.top - insets.bottom)}
             secondsLeft={offerSecondsLeft(visible, serverNowMs)}
             fractionLeft={offerFractionLeft(visible, serverNowMs)}
             busy={busy}

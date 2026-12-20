@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ReactElement } from "react";
@@ -374,6 +374,51 @@ describe("the map home", () => {
     await waitFor(() => expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1"));
     // The offer's pickup marker stands for that shop: the map keeps it out of every group.
     expect(screen.getByTestId("map-pickup-shop").props.children).toBe("user_lovis_printshop");
+  });
+
+  it("bounds a cash offer above the tabs and scrolls only its details below the countdown", async () => {
+    setRiderOnline(rider.id, true);
+    api.listDispatchOffers.mockResolvedValue({
+      offers: [{
+        ...offered,
+        cash: { method: "cash", version: 1, status: "reserved", noShowWaitSeconds: 600 },
+        cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 },
+      }],
+      serverTime: SERVER_NOW,
+    });
+    await render(
+      <SafeAreaProvider initialMetrics={{
+        frame: { x: 0, y: 0, width: 360, height: 800 },
+        insets: { top: 32, left: 0, right: 0, bottom: 24 },
+      }}>
+        <MapScreen />
+      </SafeAreaProvider>,
+    );
+    const sheet = await screen.findByTestId("offer-sheet");
+    // Map's own layout already excludes the 104 dp Android tab bar.
+    const resize = (height: number) => fireEvent(screen.getByTestId("browse-map"), "layout", {
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height } },
+    });
+    await resize(696);
+    expect(sheet).toHaveStyle({ maxHeight: 696 - 32 - 60 });
+    // The strip measures its own top padding, so don't subtract the inset twice.
+    await fireEvent(screen.getByTestId("map-status"), "layout", {
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 84 } },
+    });
+    await resize(600);
+    expect(sheet).toHaveStyle({ maxHeight: 600 - 84 - 60 });
+
+    const details = within(screen.getByTestId("offer-details"));
+    expect(details.getByText("−₱10.00")).toBeTruthy();
+    expect(details.getByText("Tarpaulin 3×6 ft")).toBeTruthy();
+    expect(details.queryByText("0:20 left")).toBeNull();
+    expect(screen.getByText("0:20 left")).toBeTruthy();
+    expect(details.queryByText("Decline")).toBeNull();
+    expect(details.queryByText("Accept")).toBeNull();
+    expect(screen.getByText("Decline")).toBeEnabled();
+    expect(screen.getByText("Accept")).toBeDisabled();
+    await fireEvent.press(details.getByTestId("cash-offer-have-cash"));
+    expect(screen.getByText("Accept")).toBeEnabled();
   });
 
   it("opens an offer tapped from a push even while offline", async () => {

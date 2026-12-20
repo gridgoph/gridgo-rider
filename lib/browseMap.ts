@@ -96,7 +96,7 @@ export function stopSizes(
 }
 
 /** The locate button's row over the panel: 48pt and 12pt under it. */
-const LOCATE_ROW = 60;
+export const LOCATE_ROW = 60;
 
 /**
  * The tallest a building's list may be: what the map screen leaves between
