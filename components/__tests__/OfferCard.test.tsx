@@ -306,7 +306,7 @@ describe("OfferCard unanswered pin", () => {
           ...offer,
           dropoff: point,
           deliveryPin: {
-            version: 1, status: "pending", requestedAt: "2026-10-15T05:00:00Z", confirmedAt: null,
+            version: 1, status: "pending", canConfirm: true, requestedAt: "2026-10-15T05:00:00Z", confirmedAt: null,
             point, notes: "", receiverName: "", changeUsed: false,
           },
         }}

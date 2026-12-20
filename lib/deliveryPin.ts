@@ -12,13 +12,14 @@
  * Three honest states:
  *  - `confirmed`: the client said they (or their receiver) will be there.
  *  - `pending`:   they were asked and have not answered. The pin stands as
- *                 given, and they can still confirm while the rider rides.
+ *                 given, even when confirmation is closed.
  *  - `none`:      an order from before pin confirmation. Nobody was asked,
  *                 so the app says that rather than implying a "no".
  *
  * A job going to GRIDGO Office has no client door and so no pin: `null`.
  */
 import type { Order } from "@/lib/api";
+import { isCashOrder } from "@/lib/cash";
 import { isValidLatLng } from "@/lib/geo";
 import { isGridgoOfficePoint } from "@/lib/tripNav";
 import { stopLatLng } from "@/lib/riderOrder";
@@ -41,7 +42,10 @@ export type DeliveryPinView = {
   moved: boolean;
 };
 
-type PinFields = Pick<Order, "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff">;
+export type PinFields = Pick<
+  Order,
+  "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff" | "deliveryMilestones" | "cash"
+>;
 
 function trimmed(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -79,15 +83,21 @@ export function deliveryPinView(order: PinFields, now: Date | number = Date.now(
 
   if (pin) {
     const confirmed = pin.status === "confirmed";
+    // The API blocks delivery-pin writes on cash jobs even when the pin itself
+    // says canConfirm. At the door the rider no longer needs en-route guidance.
+    const arrived = order.deliveryMilestones?.some((step) => step.code === "arrived" && step.status === "completed");
+    const canStillConfirm = pin.canConfirm === true && !isCashOrder(order) && !arrived;
     const at = confirmed && pin.confirmedAt ? pinConfirmedAtLabel(pin.confirmedAt, now) : null;
     return {
       status: confirmed ? "confirmed" : "pending",
-      title: confirmed ? "Client confirmed this pin" : "Client has not confirmed this pin yet",
+      title: confirmed ? "Client confirmed this pin" : `Client has not confirmed this pin${canStillConfirm ? " yet" : ""}`,
       detail: confirmed
         ? at
           ? `Confirmed ${at}`
           : null
-        : "They can still confirm while you ride. Deliver to the pin as shown.",
+        : canStillConfirm
+          ? "They can still confirm while you ride. Deliver to the pin as shown."
+          : "Deliver to the pin as shown.",
       confirmedAt: at,
       receiverName: trimmed(pin.receiverName),
       notes: trimmed(pin.notes),
@@ -112,7 +122,7 @@ export function deliveryPinView(order: PinFields, now: Date | number = Date.now(
   if (legacy) {
     return {
       status: "pending",
-      title: "Client has not confirmed this pin yet",
+      title: "Client has not confirmed this pin",
       detail: "Deliver to the pin as shown.",
       confirmedAt: null,
       receiverName: null,
