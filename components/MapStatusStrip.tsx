@@ -1,5 +1,5 @@
 import { Circle, CircleDot, Clock } from "lucide-react-native";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
 
 import { AlertsButton } from "@/components/AlertsButton";
@@ -43,7 +43,25 @@ export function MapStatusStrip({ status, reviewLabel, todayMinor, online, onTogg
   const Icon = status === "online" ? CircleDot : status === "review" ? Clock : Circle;
   const tint = status === "online" ? colors.success : colors.textMuted;
 
-  return (
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = todayMinor != null && width / fontScale < 300;
+  const earnings = todayMinor != null ? (
+    <View
+      className={
+        stacked
+          ? "min-h-11 max-w-full flex-row flex-wrap items-center gap-2 self-start rounded-pill border border-outline bg-surface px-3"
+          : "h-11 min-w-0 shrink flex-row items-center gap-2 rounded-pill border border-outline bg-surface px-3"
+      }
+      accessibilityRole="text"
+      accessibilityLabel={`Earned today: ${(todayMinor / 100).toFixed(2)} pesos`}
+      testID="map-today"
+    >
+      <Text className="text-caption text-text-secondary">Today</Text>
+      <EarningAmount minor={todayMinor} size="body" />
+    </View>
+  ) : null;
+
+  const controls = (
     <View className="flex-row items-center gap-2">
       <Pressable
         onPress={onToggleOnline}
@@ -61,21 +79,17 @@ export function MapStatusStrip({ status, reviewLabel, todayMinor, online, onTogg
         <Text className="text-body font-bold text-text-primary">{label}</Text>
       </Pressable>
 
-      {todayMinor != null ? (
-        <View
-          className="h-11 min-w-0 shrink flex-row items-center gap-2 rounded-pill border border-outline bg-surface px-3"
-          accessibilityRole="text"
-          accessibilityLabel={`Earned today: ${(todayMinor / 100).toFixed(2)} pesos`}
-          testID="map-today"
-        >
-          <Text className="text-caption text-text-secondary">Today</Text>
-          <EarningAmount minor={todayMinor} size="body" />
-        </View>
-      ) : null}
-
+      {!stacked ? earnings : null}
       <View className="flex-1" />
       <ChatButton />
       <AlertsButton />
     </View>
   );
+
+  return stacked ? (
+    <View className="gap-2">
+      {controls}
+      {earnings}
+    </View>
+  ) : controls;
 }

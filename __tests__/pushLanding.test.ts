@@ -25,7 +25,7 @@ describe("the notifications recovery on the landing screen", () => {
   it("puts the card one tap away there, whatever state the trip is in", () => {
     const screen = read(`app/${landing}.tsx`);
     expect(screen).toContain("useAttention(");
-    expect(screen).toMatch(/\{attention \? <AttentionChip summary=\{attention\} \/> : null\}/);
+    expect(screen).toContain('{attention ? <AttentionChip summary={attention} wrap={step === "to_shop"} /> : null}');
     expect(read("hooks/useAttention.ts")).toMatch(/pushOffer\(/);
     // Unconditional on the chip's screen: not inside any approval or trip branch.
     expect(read("app/attention.tsx")).toMatch(/\n {8}<PushEnableCard \/>\n/);

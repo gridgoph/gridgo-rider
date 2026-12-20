@@ -21,6 +21,8 @@ type Props = {
   party: TripChatParty;
   /** The hand-off to the rider's maps app; omit to leave Navigate off the bar. */
   directions?: NavigationHandoff | null;
+  /** Give the four pickup actions two rows at large text sizes. */
+  wrap?: boolean;
 };
 
 /**
@@ -31,7 +33,7 @@ type Props = {
  *
  * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
-export const ContactBar = memo(function ContactBar({ trip, party, directions }: Props) {
+export const ContactBar = memo(function ContactBar({ trip, party, directions, wrap }: Props) {
   const router = useRouter();
   // A group order is handed to its host, the only member calls and chat reach.
   const who = party === "shop" ? (isHomePrinter(trip) ? "the home printer" : "the shop") : `the ${receiverWord(trip)}`;
@@ -46,9 +48,10 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions }: 
   }
 
   return (
-    <View className="flex-row gap-2">
+    <View className={wrap ? "flex-row flex-wrap gap-2" : "flex-row gap-2"}>
       {directions !== undefined ? (
         <QuickAction
+          wrap={wrap}
           icon={Navigation}
           label="Navigate"
           spoken={`Navigate to ${who} in your maps app`}
@@ -56,8 +59,9 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions }: 
           onPress={() => directions && void openNavigation(directions).catch(() => undefined)}
         />
       ) : null}
-      <QuickAction icon={Phone} label="Call" spoken={`Call ${who}`} disabled={!callOpen} onPress={call} />
+      <QuickAction wrap={wrap} icon={Phone} label="Call" spoken={`Call ${who}`} disabled={!callOpen} onPress={call} />
       <QuickAction
+        wrap={wrap}
         icon={MessageSquare}
         label="Message"
         spoken={`Message ${who}`}
@@ -65,6 +69,7 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions }: 
         onPress={() => router.push(party === "shop" ? pickupChatRoute(trip.id) : deliveryChatRoute(trip.id))}
       />
       <QuickAction
+        wrap={wrap}
         icon={CircleAlert}
         label="Problem"
         spoken="Report a problem to GRIDGO Operations"
@@ -75,12 +80,14 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions }: 
 });
 
 function QuickAction({
+  wrap,
   icon: Icon,
   label,
   spoken,
   disabled = false,
   onPress,
 }: {
+  wrap?: boolean;
   icon: LucideIcon;
   label: string;
   spoken: string;
@@ -88,6 +95,8 @@ function QuickAction({
   onPress: () => void;
 }) {
   const colors = useThemeColors();
+  // Leave room for the gap, then share the remaining width equally.
+  const layout = wrap ? "grow basis-[45%]" : "flex-1";
   return (
     <Pressable
       onPress={onPress}
@@ -97,8 +106,8 @@ function QuickAction({
       accessibilityState={{ disabled }}
       className={
         disabled
-          ? "min-h-14 flex-1 items-center justify-center gap-1 rounded-field border border-outline-subtle bg-surface-variant"
-          : "min-h-14 flex-1 items-center justify-center gap-1 rounded-field border border-outline bg-surface"
+          ? `min-h-14 ${layout} items-center justify-center gap-1 rounded-field border border-outline-subtle bg-surface-variant`
+          : `min-h-14 ${layout} items-center justify-center gap-1 rounded-field border border-outline bg-surface`
       }
       style={({ pressed }) => (pressed ? { opacity: 0.7 } : undefined)}
     >

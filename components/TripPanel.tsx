@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { ChevronRight, CircleAlert, CircleCheck, CircleX, Clock, TriangleAlert } from "lucide-react-native";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 import { ContactBar } from "@/components/ContactBar";
 import { BackupReceiverRow } from "@/components/BackupReceiverRow";
@@ -31,6 +31,8 @@ type Props = {
   phase: TripPhase;
   step: TripStepKey | "done";
   action: TripStepAction;
+  /** Map space below the measured rail and above the home indicator. */
+  pickupMaxHeight?: number;
   /** Where the rider rides next, or null once nothing is left to ride to. */
   stop: NextStop | null;
   /** "2.4 km · 9 min", or a state such as "Waiting for GPS". */
@@ -61,6 +63,7 @@ export function TripPanel({
   phase,
   step,
   action,
+  pickupMaxHeight,
   stop,
   routeSummary,
   position = null,
@@ -72,6 +75,7 @@ export function TripPanel({
   routeSeconds = null,
 }: Props) {
   const router = useRouter();
+  const { width, fontScale } = useWindowDimensions();
   const colors = useThemeColors();
   const note = tripStepNote(trip, phase, step, cash);
   const signOff = owesSignOff(trip) ? signOffPrompt(trip) : null;
@@ -103,7 +107,7 @@ export function TripPanel({
   const party: TripChatParty = stop?.kind === "shop" ? "shop" : "client";
   const directions = stop?.point ? navigationHandoff(stop.point) : null;
 
-  return (
+  const panel = (
     <View className="gap-4 rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-4" testID="trip-panel">
       <View className="gap-1">
         {stop ? (
@@ -148,7 +152,12 @@ export function TripPanel({
         </View>
       ) : null}
 
-      <ContactBar trip={trip} party={party} directions={phase === "pickup_blocked" ? undefined : directions} />
+      <ContactBar
+        trip={trip}
+        party={party}
+        directions={phase === "pickup_blocked" ? undefined : directions}
+        wrap={step === "to_shop" && width / fontScale < 300}
+      />
 
       {phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" onRetry={onAction} /> : null}
 
@@ -180,6 +189,12 @@ export function TripPanel({
       </Pressable>
     </View>
   );
+
+  return step === "to_shop" ? (
+    <ScrollView testID="pickup-scroll" style={{ maxHeight: pickupMaxHeight }}>
+      {panel}
+    </ScrollView>
+  ) : panel;
 }
 
 const POSITION_ICONS = {
