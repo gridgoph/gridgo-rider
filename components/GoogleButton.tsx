@@ -51,7 +51,9 @@ export function GoogleButton({ onPress, disabled }: Props) {
           <View className="mr-3">
             <GoogleMark />
           </View>
-          <Text className="text-body-lg font-bold text-text-primary">Continue with Google</Text>
+          <Text className="min-w-0 shrink text-center text-body-lg font-bold text-text-primary">
+            Continue with Google
+          </Text>
           {pressed ? (
             <View pointerEvents="none" className="gg-pressed absolute inset-0 rounded-field" />
           ) : null}

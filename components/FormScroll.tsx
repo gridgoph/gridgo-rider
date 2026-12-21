@@ -48,6 +48,8 @@ type Props = {
    * `contentContainerClassName` used to carry.
    */
   contentClassName?: string;
+  /** Clearance below the focused field, including any inline submit action. */
+  bottomOffset?: number;
   /**
    * Height of a bar pinned below this scroll (`StickyActionBar`), which rides
    * above the keyboard with it. Without this the focused field clears the
@@ -69,6 +71,7 @@ type Props = {
 
 export function FormScroll({
   contentClassName,
+  bottomOffset = CARET_GAP,
   stickyActionHeight = 0,
   scrollEnabled = true,
   scrollRef,
@@ -84,7 +87,12 @@ export function FormScroll({
       style={FILL}
       scrollEnabled={scrollEnabled}
       contentContainerStyle={GROW}
-      bottomOffset={CARET_GAP}
+      // The bar rides on top of the keyboard, so the caret has to clear both:
+      // `bottomOffset` is measured from the keyboard's top edge, and
+      // `extraKeyboardSpace` only adds room to scroll into. With the bar left out
+      // of the offset, a focused pickup Count landed behind "Confirm all six
+      // checks", with its "1 over" (QA on rider 71f6d09).
+      bottomOffset={bottomOffset + stickyActionHeight}
       extraKeyboardSpace={stickyActionHeight}
       // Tapping the page outside a control puts the keyboard away; tapping a
       // control still works, so the submit button takes the first tap rather

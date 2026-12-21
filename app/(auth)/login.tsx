@@ -2,7 +2,7 @@ import { useAuth, useClerk, useSignIn } from "@clerk/expo";
 import { useSSO } from "@clerk/expo/experimental";
 import { Redirect, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Keyboard, Pressable, Text, TextInput, View } from "react-native";
 
 import { AppleButton } from "@/components/AppleButton";
 import { AuthDivider } from "@/components/AuthDivider";
@@ -15,7 +15,7 @@ import { PasswordField } from "@/components/PasswordField";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
 import { SessionWait } from "@/components/SessionWait";
-import { fieldInputStyle } from "@/constants/theme";
+import { fieldInputStyle, spacing } from "@/constants/theme";
 import { useRiderAuthHold } from "@/hooks/useRiderAuthHold";
 import { useThemeColors } from "@/hooks/useTheme";
 import { appleSignInOutcome, isAppleCancel, type AppleFlowResult } from "@/lib/appleSignIn";
@@ -31,6 +31,10 @@ import { useSession } from "@/store/session";
 
 /** Clerk's emailed / SMS / authenticator codes are six digits. */
 const CODE_LENGTH = 6;
+
+// Scroll past the gap-4 and large (min-h-14) button below Password, keeping
+// the usual caret clearance without adding padding to the page.
+const SIGN_IN_OFFSET = spacing.lg + 56 + spacing.xl;
 
 /**
  * Seconds before another code can be asked for. Long enough that the first
@@ -126,6 +130,7 @@ export default function LoginScreen() {
 
   async function submitPassword(retriedExistingSession = false) {
     if (busy || adopting) return;
+    Keyboard.dismiss();
     const normalizedEmail = email.trim().toLowerCase();
     setClerkError(null);
     clearError();
@@ -392,8 +397,8 @@ export default function LoginScreen() {
 
   return (
     <Screen edges={["bottom"]}>
-      <FormScroll contentClassName="gg-page grow gap-8 py-6">
-        <View className="gap-6">
+      <FormScroll contentClassName="gg-page grow gap-5 py-6" bottomOffset={SIGN_IN_OFFSET}>
+        <View className="gap-5">
           <GridgoLogo role="rider" />
           <View className="gap-1">
             <Text className="text-h1 text-text-primary">Welcome Back.</Text>
@@ -433,18 +438,7 @@ export default function LoginScreen() {
               textContentType="password"
               onSubmitEditing={() => void submitPassword()}
             />
-            <Pressable
-              onPress={() => router.push("/(auth)/reset-password")}
-              accessibilityRole="button"
-              className="min-h-11 self-end justify-center"
-            >
-              <Text className="text-button text-text-primary">Recover password</Text>
-            </Pressable>
           </View>
-
-          {error ? (
-            <InlineNotice tone="error" icon="circle-x" title="Not signed in" body={error} />
-          ) : null}
 
           <PrimaryButton
             label={loading ? "Signing in…" : "Sign in"}
@@ -453,17 +447,30 @@ export default function LoginScreen() {
             size="large"
           />
 
+          {error ? (
+            <InlineNotice tone="error" icon="circle-x" title="Not signed in" body={error} />
+          ) : null}
+
+          <View className="gap-1">
+            <Pressable
+              onPress={() => router.push("/apply/about")}
+              accessibilityRole="button"
+              className="min-h-11 items-center justify-center"
+            >
+              <Text className="text-center text-button text-text-primary">Need an account? Sign up</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push("/(auth)/reset-password")}
+              accessibilityRole="button"
+              className="min-h-11 items-center justify-center"
+            >
+              <Text className="text-center text-button text-text-primary">Recover password</Text>
+            </Pressable>
+          </View>
+
           <AuthDivider />
           <AppleButton onPress={(start) => void continueWithApple(start)} disabled={loading} />
           <GoogleButton onPress={() => void continueWithGoogle()} disabled={loading} />
-
-          <Pressable
-            onPress={() => router.push("/apply/about")}
-            accessibilityRole="button"
-            className="min-h-11 items-center justify-center"
-          >
-            <Text className="text-button text-text-primary">Need an account? Sign up</Text>
-          </Pressable>
         </View>
       </FormScroll>
     </Screen>

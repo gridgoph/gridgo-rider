@@ -175,7 +175,7 @@ describe("what a recorded checklist reads as on the trip screen", () => {
       },
     });
     expect(summary).toBe(
-      "There are visible defects and the paperwork is missing or does not match.",
+      "There are visible defects and there is a shop invoice or receipt in the package.",
     );
   });
 

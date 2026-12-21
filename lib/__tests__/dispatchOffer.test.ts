@@ -8,6 +8,8 @@ import {
   offerDistanceLabel,
   offerFractionLeft,
   offerIdOf,
+  offerSpecLine,
+  piecesLabel,
   offerSecondsLeft,
   serverClockOffsetMs,
 } from "@/lib/dispatchOffer";
@@ -140,5 +142,21 @@ describe("distance and cargo", () => {
     expect(offerIdOf(timed("o", "2026-11-18T03:00:18.000Z"))).toBe("dof_o");
     expect(offerIdOf(timed("o", "2026-11-18T03:00:18.000Z", { status: "expired" }))).toBeNull();
     expect(offerIdOf(job({ id: "plain" }))).toBeNull();
+  });
+});
+
+// QA on rider 71f6d09: " · · 1 pcs" on an offer with no size or material.
+describe("offerSpecLine", () => {
+  it("joins only the parts the order has, and counts pieces in words", () => {
+    expect(offerSpecLine({ size: "", material: "", quantity: 1 })).toBe("1 piece");
+    expect(offerSpecLine({ size: "A5", material: "matte", quantity: 1200 })).toBe("A5 · matte · 1,200 pieces");
+    expect(offerSpecLine({ size: null as never, material: "matte", quantity: 0 })).toBe("matte");
+    expect(offerSpecLine({ size: "", material: "", quantity: 0 })).toBeNull();
+  });
+
+  it("says one piece, and pieces for more", () => {
+    expect(piecesLabel(1)).toBe("1 piece");
+    expect(piecesLabel(2)).toBe("2 pieces");
+    expect(piecesLabel(null)).toBeNull();
   });
 });

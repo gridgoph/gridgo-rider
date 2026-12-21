@@ -152,6 +152,22 @@ export function cargoTotalLabel(order: Order): string | null {
   return total === 1 ? "1 piece" : `${total} pieces`;
 }
 
+/** "1 piece", "12 pieces", or null for no usable count. */
+export function piecesLabel(quantity: number | null | undefined): string | null {
+  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0) return null;
+  return quantity === 1 ? "1 piece" : `${quantity.toLocaleString("en-PH")} pieces`;
+}
+
+/**
+ * The offer card's spec line: size, material and how many, with only the
+ * parts the order has. An empty size or material left orphan separators,
+ * and one print read "1 pcs" (" · · 1 pcs", QA on rider 71f6d09).
+ */
+export function offerSpecLine(order: Pick<Order, "size" | "material" | "quantity">): string | null {
+  const parts = [order.size?.trim(), order.material?.trim(), piecesLabel(order.quantity)].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** The id to send with Accept or Decline, when the server issued one. */
 export function offerIdOf(order: Order): string | null {
   return order.dispatchOffer?.status === "offered" && order.dispatchOffer.id ? order.dispatchOffer.id : null;

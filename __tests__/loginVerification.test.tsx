@@ -1,4 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { Keyboard } from "react-native";
+
+import { spacing } from "@/constants/theme";
 
 const mockPassword = jest.fn();
 const mockFinalize = jest.fn();
@@ -68,6 +71,12 @@ jest.mock("expo-router", () => ({
 
 import LoginScreen from "@/app/(auth)/login";
 
+function scrollAround(field: ReturnType<typeof screen.getByLabelText>) {
+  let scroll = field.parent;
+  while (scroll && scroll.props.bottomOffset == null) scroll = scroll.parent;
+  return scroll?.props;
+}
+
 describe("Sign in new-device verification", () => {
   beforeEach(() => {
     mockSignInStatus = "needs_client_trust";
@@ -85,6 +94,32 @@ describe("Sign in new-device verification", () => {
     mockSessionState.loading = false;
     mockSessionState.error = null;
     mockSessionState.clearError.mockClear();
+  });
+
+  it("clears the large Sign in button above the keyboard even on retry", async () => {
+    mockPassword.mockResolvedValueOnce({ error: { errors: [{ message: "Check your password." }] } });
+    const dismiss = jest.spyOn(Keyboard, "dismiss");
+    try {
+      await render(<LoginScreen />);
+      const password = screen.getByLabelText("Password");
+      expect(scrollAround(password)).toMatchObject({
+        bottomOffset: spacing.lg + 56 + spacing.xl,
+        keyboardShouldPersistTaps: "handled",
+      });
+      await fireEvent.changeText(screen.getByLabelText("Email"), "rider@example.test");
+      await fireEvent.changeText(password, "incorrect");
+      await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
+      expect(dismiss).toHaveBeenCalled();
+      expect(await screen.findByText("Check your password.")).toBeTruthy();
+      const labels = screen.getAllByText(/^(PASSWORD|Sign in|Not signed in|Recover password)$/);
+      expect(labels.map((label) => label.props.children)).toEqual([
+        "PASSWORD", "Sign in", "Not signed in", "Recover password",
+      ]);
+      expect(screen.getByLabelText("Email").props.value).toBe("rider@example.test");
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    } finally {
+      dismiss.mockRestore();
+    }
   });
 
   it("sends an existing password unchanged even when it fails the new rule", async () => {
@@ -119,6 +154,7 @@ describe("Sign in new-device verification", () => {
     });
     expect(screen.queryByText("Wrong email or password.")).toBeNull();
     expect(screen.getByText("Confirm it’s you.")).toBeTruthy();
+    expect(scrollAround(screen.getByTestId("login-code"))).toMatchObject({ bottomOffset: spacing.xl });
     expect(
       screen.getByText(/GRIDGO sent a 6-digit code to mddprado00290@usep.edu.ph/),
     ).toBeTruthy();

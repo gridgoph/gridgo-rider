@@ -29,7 +29,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, firstOpenView, groupListHeight, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, LOCATE_ROW, firstOpenView, groupListHeight, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
@@ -736,15 +736,16 @@ export default function MapHomeScreen() {
               />
             ) : showOffer && offer ? (
               <View onLayout={() => traceStartup("offer_visible")}>
-              <OfferSheet
-                offer={offer}
-                secondsLeft={offerSecondsLeft(offer, serverNow)}
-                fractionLeft={offerFractionLeft(offer, serverNow)}
-                busy={offerBusy}
-                error={offerError}
-                onAccept={() => void accept()}
-                onDecline={() => void decline()}
-              />
+                <OfferSheet
+                  offer={offer}
+                  maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - LOCATE_ROW)}
+                  secondsLeft={offerSecondsLeft(offer, serverNow)}
+                  fractionLeft={offerFractionLeft(offer, serverNow)}
+                  busy={offerBusy}
+                  error={offerError}
+                  onAccept={() => void accept()}
+                  onDecline={() => void decline()}
+                />
               </View>
             ) : opening ? (
               <OfferOpeningPanel failed={openingStatus === "failed"} />
