@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
-import { ChevronRight, CircleAlert, CircleCheck, CircleX, Clock, TriangleAlert } from "lucide-react-native";
-import { Pressable, Text, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, Clock, TriangleAlert } from "lucide-react-native";
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 import { ContactBar } from "@/components/ContactBar";
 import { BackupReceiverRow } from "@/components/BackupReceiverRow";
@@ -31,6 +32,8 @@ type Props = {
   phase: TripPhase;
   step: TripStepKey | "done";
   action: TripStepAction;
+  /** Map space below the measured rail and above the home indicator. */
+  maxHeight?: number;
   /** Where the rider rides next, or null once nothing is left to ride to. */
   stop: NextStop | null;
   /** "2.4 km · 9 min", or a state such as "Waiting for GPS". */
@@ -61,6 +64,7 @@ export function TripPanel({
   phase,
   step,
   action,
+  maxHeight,
   stop,
   routeSummary,
   position = null,
@@ -72,6 +76,8 @@ export function TripPanel({
   routeSeconds = null,
 }: Props) {
   const router = useRouter();
+  const { width, fontScale } = useWindowDimensions();
+  const [actionBottom, setActionBottom] = useState(0);
   const colors = useThemeColors();
   const note = tripStepNote(trip, phase, step, cash);
   const signOff = owesSignOff(trip) ? signOffPrompt(trip) : null;
@@ -103,7 +109,9 @@ export function TripPanel({
   const party: TripChatParty = stop?.kind === "shop" ? "shop" : "client";
   const directions = stop?.point ? navigationHandoff(stop.point) : null;
 
-  return (
+  // Four columns share the panel width after borders, padding and three gaps.
+  const columnWidth = (width - 34 - 3 * 8) / 4;
+  const panel = (
     <View className="gap-4 rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-4" testID="trip-panel">
       <View className="gap-1">
         {stop ? (
@@ -148,7 +156,12 @@ export function TripPanel({
         </View>
       ) : null}
 
-      <ContactBar trip={trip} party={party} directions={phase === "pickup_blocked" ? undefined : directions} />
+      <ContactBar
+        trip={trip}
+        party={party}
+        directions={phase === "pickup_blocked" ? undefined : directions}
+        wrap={columnWidth < 56 * fontScale}
+      />
 
       {phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" onRetry={onAction} /> : null}
 
@@ -161,11 +174,16 @@ export function TripPanel({
         </View>
       ) : null}
 
-      {action.kind === "none" ? (
-        <SecondaryButton label="Open my alerts" onPress={() => router.push("/alerts")} size="large" />
-      ) : (
-        <PrimaryButton label={saving ? "Saving…" : action.label} onPress={onAction} disabled={saving} size="large" />
-      )}
+      <View
+        testID="trip-action"
+        onLayout={({ nativeEvent: { layout } }) => setActionBottom(layout.y + layout.height)}
+      >
+        {action.kind === "none" ? (
+          <SecondaryButton label="Open my alerts" onPress={() => router.push("/alerts")} size="large" />
+        ) : (
+          <PrimaryButton label={saving ? "Saving…" : action.label} onPress={onAction} disabled={saving} size="large" />
+        )}
+      </View>
 
       <Pressable
         onPress={() => router.push({ pathname: "/trip/details", params: { orderId: trip.id } })}
@@ -178,6 +196,44 @@ export function TripPanel({
         <Text className="text-body font-bold text-text-primary">Trip details</Text>
         <ChevronRight size={20} color={colors.textSecondary} strokeWidth={2} />
       </Pressable>
+    </View>
+  );
+
+  return (
+    <TripScroll key={`${trip.id}:${step}`} maxHeight={maxHeight} actionBottom={actionBottom}>
+      {panel}
+    </TripScroll>
+  );
+}
+
+/** Keep scrolling local to the panel. A new stop opens at the top. */
+function TripScroll({ children, maxHeight, actionBottom }: {
+  children: ReactNode;
+  maxHeight?: number;
+  actionBottom: number;
+}) {
+  const colors = useThemeColors();
+  const [offset, setOffset] = useState(0);
+  const more = maxHeight != null && maxHeight > 0 && actionBottom > maxHeight + offset;
+  return (
+    <View>
+      <ScrollView
+        testID="trip-scroll"
+        style={{ maxHeight }}
+        onScroll={(event) => setOffset(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={64}
+      >
+        {children}
+      </ScrollView>
+      {more ? (
+        <View
+          pointerEvents="none"
+          className="absolute inset-x-0 bottom-0 flex-row items-center justify-center gap-2 border-t border-outline bg-surface py-2"
+        >
+          <Text className="text-caption font-bold text-text-primary">Scroll for more</Text>
+          <ChevronDown size={18} color={colors.textPrimary} />
+        </View>
+      ) : null}
     </View>
   );
 }

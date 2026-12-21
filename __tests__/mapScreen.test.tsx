@@ -4,6 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { MapStatusStrip } from "@/components/MapStatusStrip";
 import MapScreen from "@/app/(tabs)/map";
 import ApprovedScreen from "@/app/apply/approved";
 import type { Order } from "@/lib/api";
@@ -16,6 +17,7 @@ import { useTripArrivals } from "@/store/tripArrivals";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
 import { forgetOfferRead, readDispatchOffers } from "@/lib/offerRead";
+import { attentionSummary } from "@/lib/attention";
 import { invalidate } from "@/lib/live";
 import { declineDispatchOffer } from "@/lib/offerActions";
 import { COVERED_OFFER_COPY, resetLiveOfferForTests, useLiveOffer } from "@/store/liveOffer";
@@ -46,6 +48,7 @@ jest.mock("@/lib/api", () => ({
   recordArrival: jest.fn(),
   getOperatingStatus: jest.fn(),
   getActiveOrder: jest.fn(),
+  getOrderCash: jest.fn(),
   getRiderApplication: jest.fn(),
   getRiderCommissionFree: jest.fn(),
 }));
@@ -98,7 +101,7 @@ const mockHere = { coords: { lat: 7.07, lng: 125.61 }, accuracy: 12, fixAtMs: 1,
 jest.mock("@/hooks/useRiderLocation", () => ({ useRiderLocation: () => mockHere }));
 const mockHealth = { issues: [] };
 jest.mock("@/hooks/useLocationHealth", () => ({ useLocationHealth: () => mockHealth }));
-const mockUseAttention = jest.fn((_locationIssues?: number) => null);
+const mockUseAttention = jest.fn((locationIssues = 0) => attentionSummary({ location: locationIssues > 0 }));
 jest.mock("@/hooks/useAttention", () => ({ useAttention: (n?: number) => mockUseAttention(n) }));
 // Stable, like the real hook's callbacks: a fresh function each render would re-fire the focus effect forever.
 const mockHours = { opensLine: null, refresh: async () => undefined, adopt: () => undefined };
@@ -259,6 +262,46 @@ beforeEach(async () => {
 afterEach(() => jest.useRealTimers());
 
 describe("the map home", () => {
+  it.each([
+    { width: 320, fontScale: 1, minor: 0, inline: true },
+    { width: 360, fontScale: 1, minor: 1234567, inline: false },
+    { width: 360, fontScale: 1.1, minor: 1234567, inline: false },
+    { width: 360, fontScale: 1.15, minor: 1234567, inline: false },
+    { width: 480, fontScale: 1, minor: 1234567, inline: true },
+  ])("fits $minor centavos at $width dp and $fontScale×", async ({ width, fontScale, minor, inline }) => {
+    const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
+      .mockReturnValue({ width, height: 800, scale: 2, fontScale });
+    try {
+      await render(<MapStatusStrip online status="online" todayMinor={minor} />);
+      const earnings = screen.getByTestId("map-today");
+      expect(earnings.parent === screen.getByTestId("map-status").parent).toBe(inline);
+      if (minor) expect(within(earnings).getByText("₱12,345.67")).toBeTruthy();
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it.each([
+    { fontScale: 1, hasOffer: true },
+    { fontScale: 2, hasOffer: true },
+    { fontScale: 2, hasOffer: false },
+  ])("lays out online earnings at $fontScale× (offer present: $hasOffer)", async ({ fontScale, hasOffer }) => {
+    const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
+      .mockReturnValue({ width: 360, height: 800, scale: 2, fontScale });
+    try {
+      setRiderOnline(rider.id, true);
+      if (!hasOffer) api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+      await renderMap(<MapScreen />);
+      const earnings = await screen.findByTestId("map-today");
+      if (hasOffer) await screen.findByTestId("offer-sheet");
+      else expect(screen.queryByTestId("offer-sheet")).toBeNull();
+      expect(earnings.props.accessibilityLabel).toBe("Earned today: 0.00 pesos");
+      expect(earnings.parent === screen.getByTestId("map-status").parent).toBe(fontScale === 1);
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
   it("starts offline, with the switch in the bottom panel and the map behind it", async () => {
     await renderMap(<MapScreen />);
     await waitFor(() => expect(screen.getByText("You're offline")).toBeTruthy());
@@ -767,6 +810,90 @@ describe("on a job", () => {
     setRiderOnline(rider.id, true);
   });
 
+  it.each([320, 360])("keeps the rail above a scrollable cash pickup at %i dp and 2×", async (width) => {
+    const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
+      .mockReturnValue({ width, height: 800, scale: 2, fontScale: 2 });
+    useTripLocation.setState({ permission: "denied" });
+    api.getOrderCash.mockResolvedValue({ shopPaidAt: null, collectedAt: null, noShowApprovedAt: null });
+    useActiveTrip.setState({
+      order: {
+        ...assigned,
+        cash: { method: "cash", version: 1, status: "due", noShowWaitSeconds: 600 },
+        cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 },
+      },
+    });
+    try {
+      await renderMap(<MapScreen />);
+      // The top measurement includes the status inset, rail and full location warning.
+      expect(screen.getByTestId("attention-chip").props.className).toContain("min-h-11");
+      const layout = (height: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height } } });
+      await fireEvent(screen.getByTestId("map-foot").parent!, "layout", layout(800));
+      await fireEvent(screen.getByTestId("trip-rail"), "layout", layout(304));
+      const scroll = screen.getByTestId("trip-scroll");
+      expect(scroll).toHaveStyle({ maxHeight: 800 - 304 - 34 });
+      expect(within(scroll).queryByTestId("trip-rail")).toBeNull();
+      expect(within(scroll).getByText("Location is off")).toBeTruthy();
+      expect(within(scroll).getByText("I'm at the shop")).toBeTruthy();
+      expect(within(scroll).getByTestId("trip-details-link")).toBeTruthy();
+      const navigate = within(scroll).getByLabelText(/Navigate to the shop/);
+      expect(navigate.parent?.props.className).toContain("flex-wrap");
+      for (const label of ["Navigate", "Call", "Message", "Problem"]) {
+        expect(within(scroll).getByText(label).parent?.props.className).toContain("basis-[45%]");
+      }
+      await fireEvent(screen.getByTestId("trip-rail"), "layout", layout(260));
+      expect(scroll).toHaveStyle({ maxHeight: 800 - 260 - 34 });
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it("hints only while the pickup action is below the visible area", async () => {
+    await renderMap(<MapScreen />);
+    const layout = (height: number, y = 0) => ({ nativeEvent: { layout: { x: 0, y, width: 320, height } } });
+    await fireEvent(screen.getByTestId("map-foot").parent!, "layout", layout(800));
+    await fireEvent(screen.getByTestId("trip-rail"), "layout", layout(306));
+    const action = screen.getByTestId("trip-action");
+    await fireEvent(action, "layout", layout(56, 400));
+    expect(screen.queryByText("Scroll for more")).toBeNull();
+    await fireEvent(action, "layout", layout(56, 600));
+    expect(screen.getByText("Scroll for more")).toBeTruthy();
+    const scroll = screen.getByTestId("trip-scroll");
+    const move = (y: number) => fireEvent.scroll(scroll, { nativeEvent: { contentOffset: { x: 0, y } } });
+    await move(220);
+    expect(screen.queryByText("Scroll for more")).toBeNull();
+    await move(0);
+    expect(screen.getByText("Scroll for more")).toBeTruthy();
+    await fireEvent(screen.getByTestId("map-foot").parent!, "layout", layout(1000));
+    expect(screen.queryByText("Scroll for more")).toBeNull();
+  });
+
+  it.each([320, 360])("keeps the later steps scrollable with two columns at %i dp and 2×", async (width) => {
+    const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
+      .mockReturnValue({ width, height: 800, scale: 2, fontScale: 2 });
+    try {
+      useTripArrivals.getState().mark(assigned.id, "shop");
+      await renderMap(<MapScreen />);
+      const layout = (height: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height } } });
+      await fireEvent(screen.getByTestId("map-foot").parent!, "layout", layout(800));
+      await fireEvent(screen.getByTestId("trip-rail"), "layout", layout(300));
+      function checkStep(label: string) {
+        expect(screen.getByLabelText(new RegExp("Trip step .*" + label))).toBeTruthy();
+        const scroll = screen.getByTestId("trip-scroll");
+        expect(scroll).toHaveStyle({ maxHeight: 800 - 300 - 34 });
+        for (const word of ["Navigate", "Call", "Message", "Problem"]) {
+          expect(within(scroll).getByText(word).parent?.props.className).toContain("basis-[45%]");
+        }
+      }
+      checkStep("Check");
+      await act(async () => useActiveTrip.setState({ order: { ...assigned, state: "out_for_delivery" } }));
+      checkStep("To client");
+      await act(async () => useTripArrivals.getState().mark(assigned.id, "destination"));
+      checkStep("Hand over");
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
   it("swaps the offer for the four-step trip, starting on the way to the shop", async () => {
     await renderMap(<MapScreen />);
     await screen.findByTestId("trip-panel");
@@ -783,6 +910,7 @@ describe("on a job", () => {
     await act(async () => fireEvent.press(screen.getByRole("button", { name: "I'm at the shop" })));
     expect(api.recordShopMilestone).toHaveBeenCalledWith("ord_trip", "at_shop");
     expect(screen.getByLabelText(/Trip step 2 of 4: Check/)).toBeTruthy();
+    expect(screen.getByTestId("trip-scroll")).toBeTruthy();
     await act(async () => fireEvent.press(screen.getByRole("button", { name: "Start the shop check" })));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/pickup", params: { orderId: "ord_trip" } });
   });
