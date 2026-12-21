@@ -249,6 +249,8 @@ export type DropoffConfirmation =
  */
 export type DeliveryPin = {
   version: number;
+  /** Presence confirmation window. Cash orders separately disallow pin writes. */
+  canConfirm?: boolean;
   /** `pending` is an unanswered prompt; the pin still stands as given. */
   status: "pending" | "confirmed";
   requestedAt: string;

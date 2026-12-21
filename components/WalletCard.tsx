@@ -8,7 +8,7 @@ import {
   Undo2,
   type LucideIcon,
 } from "lucide-react-native";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
 
 import { InlineNotice } from "@/components/InlineNotice";
@@ -61,6 +61,8 @@ const ROW_ICONS: Record<WalletRow["icon"], LucideIcon> = {
  */
 export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
   const colors = useThemeColors();
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width / fontScale < 300;
 
   if (!wallet) {
     return error ? (
@@ -85,7 +87,13 @@ export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
       <View className="gg-card gap-4">
         <View className="gap-1" accessibilityRole="text" accessibilityLabel={`Wallet balance, ${api.formatPhp(balanceMinor)}`}>
           <Text className="text-body text-text-secondary">Wallet balance</Text>
-          <Text className="text-display text-text-primary" style={{ fontVariant: ["tabular-nums"] }} testID="wallet-balance">
+          <Text
+            className={stacked ? "text-h2 text-text-primary" : "text-display text-text-primary"}
+            style={{ fontVariant: ["tabular-nums"] }}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            testID="wallet-balance"
+          >
             {api.formatPhp(balanceMinor)}
           </Text>
         </View>
@@ -109,18 +117,20 @@ export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
         {cashOn ? (
           <View className="gap-2 border-t border-outline-subtle pt-3">
             <Text className="text-body font-bold text-text-primary">Top up</Text>
-            <View className="flex-row gap-2">
+            <View className={stacked ? "gap-2" : "flex-row gap-2"}>
               {topupAmounts(wallet.wallet).map((minor) => (
                 <Pressable
                   key={minor}
                   onPress={() => onTopup(minor)}
                   accessibilityRole="button"
                   accessibilityLabel={`Top up ${chipPesos(minor)}`}
-                  className="min-h-11 flex-1 items-center justify-center rounded-full border border-accent bg-surface px-3"
+                  className={`min-h-11 items-center justify-center rounded-full border border-accent bg-surface ${stacked ? "px-3 py-1" : "flex-1 px-2"}`}
                   style={({ pressed }) => (pressed ? { opacity: 0.7 } : undefined)}
                   testID={`wallet-topup-${minor}`}
                 >
-                  <Text className="text-body-lg font-bold text-text-primary">{chipPesos(minor)}</Text>
+                  <Text className="text-body-lg font-bold text-text-primary" numberOfLines={1} adjustsFontSizeToFit>
+                    {chipPesos(minor)}
+                  </Text>
                 </Pressable>
               ))}
             </View>
@@ -154,25 +164,28 @@ export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
               return (
                 <View
                   key={row.id}
-                  className={
-                    index === rows.length - 1
-                      ? "min-h-14 flex-row items-start gap-3 p-4"
-                      : "min-h-14 flex-row items-start gap-3 border-b border-outline-subtle p-4"
-                  }
+                  className={`min-h-14 gap-3 p-4 ${stacked ? "" : "flex-row items-start"} ${index === rows.length - 1 ? "" : "border-b border-outline-subtle"}`}
                   accessibilityRole="text"
                   accessibilityLabel={`${row.title}${chip ? `, ${chip.label}` : ""}, ${amount}${row.cashMinor != null && !row.topup ? `, ${outside.toLowerCase()}` : ""}, ${earningsDayLabel(row.at)}${row.detail ? `, ${row.detail}` : ""}`}
                   testID="wallet-activity-row"
                 >
-                  <View className="pt-0.5">
-                    <Icon size={18} color={colors.textSecondary} strokeWidth={2} />
+                  <View className="min-w-0 flex-row items-start gap-3" style={stacked ? undefined : { flex: 1 }}>
+                    <View className="pt-0.5">
+                      <Icon size={18} color={colors.textSecondary} strokeWidth={2} />
+                    </View>
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <Text className="text-body-lg text-text-primary">{row.title}</Text>
+                      {row.detail ? <Text className="text-body text-text-secondary">{row.detail}</Text> : null}
+                      <Text className="text-caption text-text-muted">{earningsDayLabel(row.at)}</Text>
+                    </View>
                   </View>
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-body-lg text-text-primary">{row.title}</Text>
-                    {row.detail ? <Text className="text-body text-text-secondary">{row.detail}</Text> : null}
-                    <Text className="text-caption text-text-muted">{earningsDayLabel(row.at)}</Text>
-                  </View>
-                  <View className="items-end gap-1">
-                    <Text className="text-body-lg font-bold text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
+                  <View className="max-w-full items-end gap-1">
+                    <Text
+                      className="text-body-lg font-bold text-text-primary"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
                       {amount}
                     </Text>
                     {chip ? (
@@ -198,12 +211,17 @@ export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
 function AmountRow({ label, minor }: { label: string; minor: number }) {
   return (
     <View
-      className="flex-row items-center justify-between gap-3"
+      className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1"
       accessibilityRole="text"
       accessibilityLabel={`${label}, ${api.formatPhp(minor)}`}
     >
-      <Text className="text-body-lg text-text-secondary">{label}</Text>
-      <Text className="text-body-lg font-bold text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
+      <Text className="max-w-full text-body-lg text-text-secondary">{label}</Text>
+      <Text
+        className="max-w-full text-body-lg font-bold text-text-primary"
+        style={{ fontVariant: ["tabular-nums"] }}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
         {api.formatPhp(minor)}
       </Text>
     </View>

@@ -2,11 +2,10 @@ import { CircleCheck, Clock, Info, MapPinned, type LucideIcon } from "lucide-rea
 import { Text, View } from "react-native";
 
 import { useThemeColors } from "@/hooks/useTheme";
-import type { Order } from "@/lib/api";
-import { deliveryPinView, type DeliveryPinStatus } from "@/lib/deliveryPin";
+import { deliveryPinView, type DeliveryPinStatus, type PinFields } from "@/lib/deliveryPin";
 
 type Props = {
-  order: Pick<Order, "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff">;
+  order: PinFields;
 };
 
 const STATUS: Record<DeliveryPinStatus, { icon: LucideIcon; token: "success" | "textMuted" }> = {

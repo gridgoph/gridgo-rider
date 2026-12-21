@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import { WalletCard } from "@/components/WalletCard";
 
@@ -29,6 +29,30 @@ describe("WalletCard", () => {
     expect(screen.getByText("Low balance")).toBeTruthy();
     for (const amount of ["₱200", "₱500", "₱1,000"]) expect(screen.getByRole("button", { name: `Top up ${amount}` })).toBeTruthy();
     expect(screen.getByText("Checking")).toBeTruthy();
+  });
+
+  it.each([320, 360])("keeps top-ups and balances intact at %i dp with doubled text", async (width) => {
+    const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
+      .mockReturnValue({ width, height: 800, scale: 2, fontScale: 2 });
+    const onTopup = jest.fn();
+    try {
+      await render(<WalletCard wallet={read} error={null} cashOn onRetry={jest.fn()} onTopup={onTopup} />);
+      for (const label of ["Available for cash jobs", "Held for jobs in hand"]) {
+        expect(screen.getByText(label).parent?.props.className).toContain("flex-wrap");
+      }
+      for (const value of ["₱85.50", "₱63.20", "₱22.30", "₱200", "₱500", "₱1,000"]) {
+        expect(screen.getByText(value).props.numberOfLines).toBe(1);
+        expect(screen.getByText(value).props.adjustsFontSizeToFit).toBe(true);
+      }
+      for (const amount of ["₱200", "₱500", "₱1,000"]) {
+        const button = screen.getByRole("button", { name: `Top up ${amount}` });
+        expect(button.parent?.props.className).not.toContain("flex-row");
+        await fireEvent.press(button);
+      }
+      expect(onTopup.mock.calls).toEqual([[20_000], [50_000], [100_000]]);
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
   it("with cash off: the balance and history stay, top-up and cash wording go", async () => {

@@ -19,7 +19,7 @@ function pin(partial: Partial<DeliveryPin> = {}): DeliveryPin {
   };
 }
 
-type PinOrder = Pick<Order, "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff">;
+type PinOrder = Pick<Order, "cash" | "deliveryMilestones" | "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff">;
 const order = (partial: Partial<PinOrder> = {}): PinOrder => ({
   fulfillmentMode: "delivery",
   dropoff: door,
@@ -41,7 +41,7 @@ describe("the client's drop-off pin, as the rider reads it", () => {
 
   it("leaves an unanswered prompt quiet and tells the rider the pin stands", () => {
     const view = deliveryPinView(
-      order({ deliveryPin: pin({ status: "pending", confirmedAt: null, notes: "", receiverName: "" }) }),
+      order({ deliveryPin: pin({ status: "pending", canConfirm: true, confirmedAt: null, notes: "", receiverName: "" }) }),
       NOW,
     );
     expect(view).toMatchObject({
@@ -51,7 +51,27 @@ describe("the client's drop-off pin, as the rider reads it", () => {
       receiverName: null,
       notes: null,
     });
-    expect(view?.detail).toContain("Deliver to the pin as shown");
+    expect(view?.detail).toBe("They can still confirm while you ride. Deliver to the pin as shown.");
+  });
+
+  const pending = pin({ status: "pending", confirmedAt: null, canConfirm: true });
+  const cash: Order["cash"] = { method: "cash", status: "due", version: 1, noShowWaitSeconds: 300 };
+  const arrived: Order["deliveryMilestones"] = [
+    { code: "arrived", label: "Arrived", status: "completed", at: NOW.toISOString() },
+  ];
+
+  it.each([
+    ["cash collection at the door", { deliveryPin: pending, cash, deliveryMilestones: arrived }],
+    ["cash before arrival despite canConfirm", { deliveryPin: pending, cash }],
+    ["a prepaid order after arrival", { deliveryPin: pending, deliveryMilestones: arrived }],
+    ["a closed confirmation window", { deliveryPin: { ...pending, canConfirm: false } }],
+    ["an older response without canConfirm", { deliveryPin: pin({ status: "pending", confirmedAt: null }) }],
+  ] as const)("keeps the pin without promising confirmation for %s", (_, fields) => {
+    expect(deliveryPinView(order(fields), NOW)).toMatchObject({
+      status: "pending",
+      title: "Client has not confirmed this pin",
+      detail: "Deliver to the pin as shown.",
+    });
   });
 
   it("says when the client moved the pin before dispatch", () => {
