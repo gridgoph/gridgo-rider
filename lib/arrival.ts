@@ -74,10 +74,6 @@ export function claimArrivalSheet(key: string): boolean {
   return true;
 }
 
-export function hasArrivalSheet(key: string): boolean {
-  return sheetedKeys.has(key);
-}
-
 /**
  * Whether this GPS sample is inside the current stop's radius.
  *
