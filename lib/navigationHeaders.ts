@@ -9,13 +9,9 @@ import { radius } from "@/constants/theme";
  * single origin label would also be a lie.
  *
  * `minimal` draws the chevron and no words, which solves both at once: there is
- * no label, so there is no origin title to leak. This build briefly set
- * `headerBackTitle: "Back"` after riders reported missing the bare chevron; the
- * captain has since overruled that and asked for the chevron alone, which is
- * also what iOS itself does inside a flow. The protection is unchanged — with
- * no label, `(tabs)` cannot appear — and `(tabs)` still carries a real `title`
- * in `app/_layout.tsx` as a second line of defence for any option object that
- * ever forgets this one.
+ * no label, so there is no origin title to leak. `(tabs)` also carries a real
+ * `title` in `app/_layout.tsx` as a second line of defence for any option object
+ * that forgets this one.
  *
  * `headerBackButtonDisplayMode` is iOS-only by design. Android's own convention
  * is the unlabelled arrow, which the platform draws for us.

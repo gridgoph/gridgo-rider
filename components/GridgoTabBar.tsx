@@ -30,9 +30,7 @@ const ICONS: Record<TabName, LucideIcon> = {
    Bar geometry
 
    Two platforms publish two different content-row heights, and one rule governs
-   what sits underneath both. Both halves have been reported wrong by the
-   captain once each, so both are cited rather than remembered. This file must
-   stay in step with gridgo-client and gridgo-supplier.
+   what sits underneath both. This file matches gridgo-client and gridgo-supplier.
 
    **iOS.** The UIKit tab bar is a 49pt content row — 83pt overall on a
    home-indicator iPhone, 49 of content plus the 34pt bottom safe-area inset.
@@ -78,9 +76,7 @@ const ICONS: Record<TabName, LucideIcon> = {
    than re-deriving them. Only the iOS row moved since, for the report above;
    the Android totals are settled.
 
-   **The gap above the icon is measured from the painted edge.** The captain
-   reported the items sitting too close to the top of the bar against
-   gridgo-supplier, and the cause was structural rather than a padding typo.
+   **The gap above the icon is measured from the painted edge.**
 
    This bar used to paint its surface from `actionRise` down (`inset-x-0
    bottom-0` with `top: actionRise`), leaving a transparent strip at the top of
@@ -182,7 +178,6 @@ export function tabBarMetrics(platformOS: string): TabBarMetrics {
 /**
  * The gap above the icon, measured from the **painted** top edge of the bar.
  *
- * This is the number the captain reads as "how close the items sit to the top",
  * 12pt on iOS (gridgo-client's), 20dp on Android (gridgo-supplier's).
  *
  * Every column bottom-aligns, so `itemPaddingTop` is slack the layout absorbs

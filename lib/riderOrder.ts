@@ -289,8 +289,7 @@ export function signOffPrompt(order: Pick<Order, "pickupChecklist">): string | n
 /**
  * Whether the rider hands the client an acknowledgement receipt at the drop.
  *
- * The captain's pilot rule (25 Sep 2026, gridgo-client#83): every delivery to
- * a client ends with an acknowledgement receipt in their hand. A collected job
+ * Deliveries to a client include an acknowledgement receipt. A collected job
  * ends at GRIDGO's own counter, where there is no client to give one to.
  * Confirming it is a local reminder only — `POST /dispatch/:id/delivery` takes
  * evidence and nothing else, so it never gates or rides on the request.

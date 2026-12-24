@@ -32,13 +32,11 @@ export const PICKUP_CHECK_CODES: readonly PickupCheckCode[] = [
  * What may travel inside the package, in the same words the shop reads on its
  * handover sheet (gridgo-supplier `lib/handoff.ts`, `PACKAGE_INVOICE_REMINDER`).
  *
- * The rule (decided on the 6 Dec question of what paper goes in the package):
- * no shop invoice or shop receipt ever goes in the parcel; the shop keeps it for
+ * No shop invoice or shop receipt goes in the parcel; the shop keeps it for
  * GRIDGO. No GRIDGO app or dashboard prints a slip or parcel label to travel
  * with the parcel — the client's receipt is in their app and the
- * acknowledgement receipt is signed on the rider's phone — so nothing printed
- * goes in, and the rider's `documentation` check is that rule. The server code
- * stays `documentation`; only the words changed.
+ * acknowledgement receipt is signed on the rider's phone — so the rider's
+ * `documentation` check covers that. The server code is `documentation`.
  *
  * `title` and `rule` are the same words in both apps; `keep` is the same
  * instruction, said here about the shop ("Keep your invoice or receipt for

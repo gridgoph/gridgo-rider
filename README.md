@@ -127,9 +127,7 @@ unchanged.
 
 - The build runs in GitHub Actions with the upload key, and the upload goes from the same
   runner. Nothing goes through Expo: no EAS Submit queue, no `EXPO_TOKEN`, and no keystore
-  leaves GitHub. (It used to go through EAS Submit, whose free queue held bundles for up
-  to an hour at US peak hours, long enough for the job timeout to kill runs before their
-  notes were set.)
+  leaves GitHub.
 - The run never uploads to production and never promotes a release. To move a build to
   another track, promote it by hand in Play Console. Google reviews closed releases before
   testers can get them.

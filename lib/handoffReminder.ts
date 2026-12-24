@@ -7,7 +7,7 @@ import type { ProofEvidence } from "@/lib/proofEvidence";
  * photo the rider reads three short lines: thanks, a rating in the app, and a
  * share with a friend. "I reminded the client" has to be ticked to close a
  * door delivery; "Client agreed to a photo" is optional and opens a photo of
- * the package alone. Rider pay never depends on either (decided 27 Oct 2026).
+ * the package alone. Rider pay does not depend on either.
  *
  * The server keeps the record (gridgo-api `docs/SHARING_AND_REMINDERS_API.md`
  * → *Rider delivery completion*). This build always sends
