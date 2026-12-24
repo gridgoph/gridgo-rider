@@ -33,7 +33,7 @@ import { useBubblePermission } from "@/store/bubblePermission";
 /**
  * Rider onboarding.
  *
- * Three pages: offer, check, proof. Each beat is a PNG the captain picked,
+ * Three pages: offer, check, proof. Each beat is a PNG
  * loaded through `images.onboarding` — not a scene SVG. Those drawings
  * froze the first open and hitching Next on the phone.
  *

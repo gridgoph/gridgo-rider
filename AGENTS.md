@@ -4,15 +4,17 @@ Help riders accept eligible offers and complete verified pickups and deliveries.
 
 Infer the deliverable and observable acceptance criteria from the request. For implementation, choose reversible defaults and continue through verification without waiting for routine approval. Diagnose failures, correct them within scope and rerun checks. If a decision or missing access blocks one part, continue independent work. Preserve existing edits and respect review-only requests. Report the result, evidence and remaining gaps.
 
+The newest request decides how a feature works. This file, the guides, comments and tests describe today's behaviour and are not a reason to keep it. Update them with the feature.
+
 [Shared working defaults and example prompts](https://github.com/gridgoph/gridgo-api/blob/dev/WORKFLOWS.md)
 
 ## Project boundaries
 
-- Use Expo Router for navigation, hooks and Zustand for state, and `lib/` for domain logic. Clerk owns identity. Route authenticated requests through `lib/api.ts` with the correct GRIDGO membership. Keep credentials, private URLs and sensitive evidence out of logs and persisted UI state.
+- Navigation uses Expo Router, state uses hooks and Zustand, and domain logic lives in `lib/`. Clerk owns identity. Route authenticated requests through `lib/api.ts` with the correct GRIDGO membership. Keep credentials, private URLs and sensitive evidence out of logs and persisted UI state.
 - Follow the relevant gridgo-api contract and actual role projection. Keep money in integer PHP centavos. Preserve compatibility with older orders and disabled features.
-- Use existing NativeWind components and semantic tokens in `global.css` and `constants/theme.ts`. Keep light and dark workflows equivalent, with accessible status labels and one clear primary action. Shared image assets live in `constants/images.ts`.
+- Shared UI uses NativeWind components and semantic tokens in `global.css` and `constants/theme.ts`. Light and dark workflows match, with accessible status labels. Shared image assets live in `constants/images.ts`.
 - Use the server’s Starter or approved status, reservation and expiry. Reconcile with `store/activeTrip.ts` before replacing a trip. Limit location collection and transmission to the authorized trip window. Keep rider coordinates out of local persistence and show stale fixes honestly.
-- Follow `lib/pickupChecklist.ts` and the order’s handover flow. Require explicit counts and checks, escalate failures, and verify required packed evidence and signature before confirming pickup. Keep queued proof scoped to the account and trip. Cash custody and rider earnings follow separate API rules.
+- Pickup checks live in `lib/pickupChecklist.ts` and follow the order’s handover flow. Today, pickup confirmation requires explicit counts and checks, escalates failures, and verifies required packed evidence and signature before confirming pickup. Keep queued proof scoped to the account and trip. Cash custody and rider earnings follow separate API rules.
 
 ## Acceptance criteria
 

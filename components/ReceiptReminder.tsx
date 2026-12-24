@@ -43,11 +43,9 @@ const PROBLEM_LOOK: Record<ReceiptProblem["kind"], { tone: NoticeTone; icon: Not
 /**
  * The acknowledgement receipt, at the client's door.
  *
- * The pilot's only receipt: the captain decided (25 Sep 2026) that riders hand
- * the client an acknowledgement receipt with the package, and (21 Oct 2026,
- * gridgo-rider#152) that GRIDGO issues it from the order, so the rider copies
- * GRIDGO's AR number and figures onto the paper form rather than working them
- * out. The signed paper copy stays the proof at the door.
+ * GRIDGO issues the acknowledgement receipt from the order, so the rider
+ * copies GRIDGO's AR number and figures onto the paper form rather than
+ * working them out. The signed paper copy is the proof at the door.
  *
  * The rider sees those figures only here, only after recording arrival, and
  * only while this handover is on screen (`useAcknowledgementReceipt`, which

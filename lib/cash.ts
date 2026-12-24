@@ -10,7 +10,7 @@ import { formatPhp, notificationImageUrl } from "@/lib/api";
 
 /**
  * Cash on delivery, as a rider meets it (gridgo-api
- * `docs/CASH_ON_DELIVERY_API.md`, decided 8 Nov 2026, gridgo-api#360).
+ * `docs/CASH_ON_DELIVERY_API.md`, gridgo-api#360).
  *
  * The rider carries cash both ways: they pay the shop its exact price at the
  * counter, and collect the client's exact total at the door. GRIDGO's share is

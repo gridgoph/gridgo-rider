@@ -4,10 +4,8 @@ import { riderPay, riderPayDetail } from "@/lib/riderPay";
 /**
  * What a shift is worth.
  *
- * Until v2 there were two numbers here and the whole file existed to keep them
- * apart: the rider's fees, and the customer cash they were carrying. Cash on
- * delivery is gone — the captain removed it precisely so that a rider never
- * holds the client's money — so there is one number left, and it is theirs.
+ * This file tracks the rider's own fees. (Cash-on-delivery figures live in
+ * `lib/cash.ts`.)
  *
  * Everything is derived from the orders the API already returns for this rider,
  * because the demo backend has no payouts endpoint. The screen says so. That

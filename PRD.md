@@ -31,7 +31,7 @@ Payout details (`app/wallet/payout.tsx`) are needed with or without cash on deli
 
 ## Design system
 
-Identical tokens/logo/typography rules as client and supplier.
+Shares tokens, logo, and typography with client and supplier.
 
 ## Out of scope
 
