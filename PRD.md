@@ -27,6 +27,8 @@ Apply as a rider, accept dispatch offers after Operations approval, complete the
 | Jobs, approvals, and alerts refresh while the app is open | required |
 | Order IDs on offers, trip headers, and past-job details for dispatch matching | required |
 
+Payout details (`app/wallet/payout.tsx`) are needed with or without cash on delivery. Cash on delivery ships off until a Super Admin enables `cash.enabled`. While it is off, new cash checkouts and new top-ups are refused; existing cash orders can still finish. Amounts always come from the server.
+
 ## Design system
 
 Identical tokens/logo/typography rules as client and supplier.
@@ -34,5 +36,3 @@ Identical tokens/logo/typography rules as client and supplier.
 ## Out of scope
 
 Client ordering, supplier production UI, and Ops map dispatch console.
-
-Cash on delivery (`gridgo-api` `docs/CASH_ON_DELIVERY_API.md`) ships off by default until a Super Admin enables `cash.enabled`. When enabled, approved riders manage payout details (`app/wallet/payout.tsx`) and manual wallet top-ups (`app/wallet/topup.tsx`) using server-supplied amounts (`balanceMinor`, `reservedMinor`, `availableMinor`, `topupAmountsMinor`). Cash jobs use server-provided `cashAmounts` (`shopMinor`, `collectMinor`, `gridgoMinor`, `riderMinor`), and rider earnings stay separate from cash custody.
