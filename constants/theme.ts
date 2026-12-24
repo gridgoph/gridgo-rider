@@ -167,9 +167,6 @@ export const spacing = {
   xxl: 32,
 } as const;
 
-/** 16px page padding on mobile. */
-export const pagePadding = 16;
-
 /**
  * Android TextInput content inset. NativeWind class padding can miss the
  * EditText or win the merge, so field call sites apply this native style.
@@ -191,9 +188,6 @@ export const radius = {
   card: 16,
   pill: 9999,
 } as const;
-
-/** Minimum size of every tappable control, in dp. */
-export const touchTarget = 44;
 
 /** Emphasis levels for non-default control states. */
 export const emphasis = {

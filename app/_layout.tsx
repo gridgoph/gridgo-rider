@@ -464,13 +464,15 @@ function RootStack() {
           ...multiOriginPushedScreenOptions,
         }}
       />
-      <Stack.Screen
-        name="design-system"
-        options={{
-          title: "Design system",
-          ...multiOriginPushedScreenOptions,
-        }}
-      />
+      <Stack.Protected guard={__DEV__}>
+        <Stack.Screen
+          name="design-system"
+          options={{
+            title: "Design system",
+            ...multiOriginPushedScreenOptions,
+          }}
+        />
+      </Stack.Protected>
       {/*
         Each proof step is its own screen so it can carry one action.
         The titles name the step, which lets the screens themselves stay

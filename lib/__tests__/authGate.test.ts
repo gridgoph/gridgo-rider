@@ -1,3 +1,6 @@
+import { readFileSync } from "fs";
+import { join } from "path";
+
 import {
   resolveAuthRedirect,
   riderAuthHold,
@@ -206,6 +209,13 @@ describe("resolveAuthRedirect", () => {
   it("does not redirect a signed-in rider on public routes", () => {
     expect(resolveAuthRedirect(true, ["onboarding"])).toBeNull();
     expect(resolveAuthRedirect(true, ["design-system"])).toBeNull();
+  });
+
+  it("guards the design-system route behind __DEV__ in the root stack", () => {
+    const layout = readFileSync(join(__dirname, "../../app/_layout.tsx"), "utf8");
+    expect(layout).toMatch(
+      /<Stack\.Protected\s+guard=\{__DEV__\}>\s*<Stack\.Screen\s+name="design-system"[\s\S]*?\/>\s*<\/Stack\.Protected>/,
+    );
   });
 });
 

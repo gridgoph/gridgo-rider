@@ -63,6 +63,7 @@ jest.mock("expo-router", () => {
     return null;
   };
   Stack.Screen = function MockStackScreen() { return null; };
+  Stack.Protected = function MockStackProtected() { return null; };
   return {
     Stack,
     useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),

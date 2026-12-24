@@ -10,7 +10,7 @@ Riders apply, accept dispatch offers after Operations approval, complete pickup 
 
 ## Shared backend
 
-The app uses Clerk identity and the local **gridgo-api** domain server. Authentication modes and rider membership are defined in [AGENTS.md — Authentication](AGENTS.md#authentication).
+The app uses Clerk identity and the local **gridgo-api** domain server. Authentication modes and rider membership are defined in [ENGINEERING.md — Authentication](ENGINEERING.md#authentication).
 
 ```bash
 # terminal 1
@@ -21,7 +21,7 @@ npm ci
 npm start
 ```
 
-The API host normally follows the Metro host, including on a physical device. For an explicit backend, set `EXPO_PUBLIC_API_URL` when starting Metro or building the bundle. See [API base configuration](AGENTS.md#mvp-stack-current-phase) for precedence and build-time configuration.
+The API host normally follows the Metro host, including on a physical device. For an explicit backend, set `EXPO_PUBLIC_API_URL` when starting Metro or building the bundle. See [API base configuration](ENGINEERING.md#session-and-api-integration) for precedence and build-time configuration.
 
 On session restore or return from Google, the app checks the rider account. If that check times out, login shows a connection error and the API address. Check the phone's connection and, during development, that the API is running and reachable at that address before trying again.
 
@@ -32,7 +32,7 @@ On session restore or return from Google, the app checks the rider account. If t
 | `npm start` | Metro for Expo Go (`expo start --go --port 8083`) |
 | `npm run start:usb` | Set up USB forwarding and start Metro for the development client |
 | `npm run android` | Prebuild and install the development client (`expo run:android`) |
-| `npm run ios` | iOS (not in current use) |
+| `npm run ios` | Prebuild and install the iOS development client (`expo run:ios`; TestFlight builds run in CI) |
 | `npm run lint` | ESLint |
 | `npm test` | Jest |
 
@@ -168,11 +168,7 @@ What the iPhone build has that Android does not:
   `lib/appleSignIn.ts`). The session it creates is adopted by the session bridge exactly
   like a Google one, so an Apple ID with no rider account goes to the application form.
   Android and the web draw nothing.
-- **Push through Firebase.** The API sends through FCM, which cannot address the APNs token
-  expo-notifications returns on iOS, so the iPhone registers Firebase's FCM token instead
-  (`lib/firebaseMessaging.ios.ts`). `@react-native-firebase` is linked on iOS only
-  (`react-native.config.js`); Android push is unchanged. A build without
-  `GoogleService-Info.plist` leaves Firebase out.
+- **Push through Firebase.** `gridgo-api` supports both FCM and direct APNs, while this app currently registers FCM tokens on iOS (`lib/firebaseMessaging.ios.ts`) because `expo-notifications` returns a raw APNs token on iOS and the app uses FCM for both platforms. `@react-native-firebase` is linked on iOS only (`react-native.config.js`); Android push is unchanged. A build without `GoogleService-Info.plist` leaves Firebase out.
 - **App Store settings** in `app.json` and `plugins/withIosStoreBuild.js`: iPhone only (no
   iPad), a GRIDGO sentence for every permission (including the Always location strings
   that the trip's background location mode brings), no background audio mode while the
@@ -183,7 +179,7 @@ The workflow needs, once:
 
 | Where | Name | What |
 |---|---|---|
-| GitHub secret | `EXPO_TOKEN` | An Expo access token for the `felyciaaa` account. |
+| GitHub secret | `EXPO_TOKEN` | An Expo access token for the project's Expo account. |
 | GitHub secret | `ASC_API_KEY_P8` | App Store Connect API key (Users and Access → Integrations → Team Keys, role App Manager): the `.p8` file's text. |
 | GitHub secret | `ASC_KEY_ID` | That key's Key ID. |
 | GitHub secret | `ASC_ISSUER_ID` | The Issuer ID shown above the key list. |

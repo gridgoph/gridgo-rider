@@ -6,7 +6,7 @@
  * without a usable lat/lng are dropped rather than guessed.
  */
 import type { RiderPickupShop } from "@/lib/api";
-import { isValidLatLng, type LatLng } from "@/lib/geo";
+import { isValidLatLng } from "@/lib/geo";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 
 export type DirectoryPlaceKind = "shop" | "office";
@@ -78,8 +78,4 @@ export function filterDirectoryShops(
   return shops.filter((shop) =>
     [shop.name, shop.address].some((value) => value.toLowerCase().includes(needle)),
   );
-}
-
-export function asMapPoint(shop: DirectoryShop): LatLng {
-  return { lat: shop.lat, lng: shop.lng };
 }

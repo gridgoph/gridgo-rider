@@ -122,10 +122,6 @@ export function noteOfferAnswered(order: Order): void {
   if (!answered.has(key)) useLiveOffer.setState({ answered: new Set(answered).add(key) });
 }
 
-export function offerAnswered(answered: ReadonlySet<string>, order: Order): boolean {
-  return answered.has(offerKey(order));
-}
-
 /** The offers no surface may draw again. */
 export function withoutAnswered(offers: readonly Order[], answered: ReadonlySet<string>): Order[] {
   return answered.size ? offers.filter((order) => !answered.has(offerKey(order))) : [...offers];

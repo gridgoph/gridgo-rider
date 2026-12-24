@@ -33,5 +33,3 @@ export const illustrations = {
   /** Proof — handoff complete; the job is delivered. */
   postman: { Component: PostmanIllustration, aspect: 772.36 / 1073.16 },
 } satisfies Record<string, Illustration>;
-
-export type IllustrationName = keyof typeof illustrations;

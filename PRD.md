@@ -6,7 +6,7 @@
 
 - `gridgo-api` `docs/OPERATIONAL_MODEL_V2_API.md` owns API routes, states, transitions, and role projections; `docs/STORAGE_API.md` owns file storage.
 - `gridgo-tinker` owns the fleet blueprint.
-- [Authentication](AGENTS.md#authentication) owns this app’s identity and membership guidance.
+- [Authentication](ENGINEERING.md#authentication) owns this app’s identity and membership guidance.
 
 ## Job to be done
 
@@ -27,10 +27,12 @@ Apply as a rider, accept dispatch offers after Operations approval, complete the
 | Jobs, approvals, and alerts refresh while the app is open | required |
 | Order IDs on offers, trip headers, and past-job details for dispatch matching | required |
 
+Payout details (`app/wallet/payout.tsx`) are needed with or without cash on delivery. Cash on delivery ships off until a Super Admin enables `cash.enabled`. While it is off, new cash checkouts and new top-ups are refused; existing cash orders can still finish. Amounts always come from the server.
+
 ## Design system
 
 Identical tokens/logo/typography rules as client and supplier.
 
 ## Out of scope
 
-Client ordering, supplier production UI, Ops map dispatch console, and cash collection. Operational model v2 has no COD path. The only money shown is the rider’s own delivery fee.
+Client ordering, supplier production UI, and Ops map dispatch console.

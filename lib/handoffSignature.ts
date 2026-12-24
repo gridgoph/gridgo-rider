@@ -1,7 +1,7 @@
 import { isHomePrinter } from "@/lib/homePrinter";
 import type { Order } from "@/lib/api";
 import type { EvidenceUpload } from "@/lib/proofEvidence";
-import { PICKUP_CHECKS, allPassed, type ChecklistAnswers } from "@/lib/pickupChecklist";
+import { allPassed, type ChecklistAnswers } from "@/lib/pickupChecklist";
 import { countedPiecesPhrase, type RecordedCountLine } from "@/lib/pickupCount";
 import type { SignatureStroke } from "@/lib/signature";
 
@@ -154,9 +154,4 @@ export function formatCheckedAt(iso: string | null, nowMs: number = Date.now()):
   if (sameDay) return time;
   const date = at.toLocaleDateString("en-PH", { day: "numeric", month: "short" });
   return `${date}, ${time}`;
-}
-
-/** The six, in the short form the signer reads above the pad. */
-export function passedCheckLabels(): string[] {
-  return PICKUP_CHECKS.map((check) => check.label);
 }

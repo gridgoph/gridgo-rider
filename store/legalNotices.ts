@@ -65,9 +65,3 @@ export function hydrateLegalNotices(): Promise<void> {
     .finally(() => useLegalNotices.setState({ hydrated: true }));
   return hydration;
 }
-
-/** Tests only. */
-export function resetLegalNoticesForTests(): void {
-  hydration = null;
-  useLegalNotices.setState({ seen: {}, hydrated: false });
-}

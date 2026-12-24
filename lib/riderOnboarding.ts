@@ -27,15 +27,6 @@ export type RiderDocumentKind =
   | "motorcycle_photo"
   | "resume";
 
-/** The five slots a full review has always required (`riderVerification.requiredDocuments`). */
-export const REQUIRED_DOCUMENT_KINDS: readonly RiderDocumentKind[] = [
-  "drivers_license",
-  "drivers_license_back",
-  "or_cr",
-  "motorcycle_photo",
-  "resume",
-];
-
 /** Every slot, in the order the screens show them. */
 export const ALL_DOCUMENT_KINDS: readonly RiderDocumentKind[] = [
   "drivers_license",
@@ -326,18 +317,6 @@ export function reuploadRequests(documents: readonly RiderDocument[]): RiderDocu
 export function reuploadTitle(count: number): string {
   if (count <= 1) return "One document needs a new photo";
   return `${count} documents need a new photo`;
-}
-
-/**
- * Kinds replaced since Operations asked. The asked-for row keeps its reason
- * only until the replacement lands, so a kind asked for (remembered on the
- * phone) that now has a clean current document has been done.
- */
-export function replacedKinds(
-  requested: readonly string[],
-  documents: readonly RiderDocument[],
-): RiderDocumentKind[] {
-  return requested.filter(isRiderDocumentKind).filter((kind) => currentDocument(documents, kind) !== null);
 }
 
 /** The "OK" list under the re-upload card: every card nothing was asked of. */
