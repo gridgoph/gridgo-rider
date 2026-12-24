@@ -1,7 +1,8 @@
 /**
  * Firebase Cloud Messaging on iPhone.
  *
- * gridgo-api sends every push through FCM HTTP v1. On Android that already
+ * gridgo-api supports both FCM HTTP v1 and direct APNs, while gridgo-rider
+ * currently registers FCM tokens on both platforms. On Android that already
  * reaches the phone, because expo-notifications returns an FCM token. On iOS
  * expo-notifications returns the raw APNs token, which FCM cannot address, so
  * the iPhone build asks Firebase for an FCM token instead and the same sender,

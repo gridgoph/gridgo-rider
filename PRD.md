@@ -6,7 +6,7 @@
 
 - `gridgo-api` `docs/OPERATIONAL_MODEL_V2_API.md` owns API routes, states, transitions, and role projections; `docs/STORAGE_API.md` owns file storage.
 - `gridgo-tinker` owns the fleet blueprint.
-- [Authentication](AGENTS.md#authentication) owns this app’s identity and membership guidance.
+- [Authentication](ENGINEERING.md#authentication) owns this app’s identity and membership guidance.
 
 ## Job to be done
 
@@ -33,4 +33,6 @@ Identical tokens/logo/typography rules as client and supplier.
 
 ## Out of scope
 
-Client ordering, supplier production UI, Ops map dispatch console, and cash collection. Operational model v2 has no COD path. The only money shown is the rider’s own delivery fee.
+Client ordering, supplier production UI, and Ops map dispatch console.
+
+Cash on delivery (`gridgo-api` `docs/CASH_ON_DELIVERY_API.md`) ships off by default until a Super Admin enables `cash.enabled`. When enabled, approved riders manage payout details (`app/wallet/payout.tsx`) and manual wallet top-ups (`app/wallet/topup.tsx`) using server-supplied amounts (`balanceMinor`, `reservedMinor`, `availableMinor`, `topupAmountsMinor`). Cash jobs use server-provided `cashAmounts` (`shopMinor`, `collectMinor`, `gridgoMinor`, `riderMinor`), and rider earnings stay separate from cash custody.
