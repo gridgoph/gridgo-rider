@@ -92,7 +92,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Unit tests
-        run: npm test -- --ci
+        run: npm test -- --ci --maxWorkers=3
 
   apk:
     name: ${{ github.event.inputs.play_bundle == 'true' && 'Signed Play bundle (AAB)' || 'Signed release APK' }}
