@@ -81,6 +81,8 @@
   "private": true,
   "jest": {
     "preset": "jest-expo",
+    "maxWorkers": 2,
+    "workerIdleMemoryLimit": "768MB",
     "setupFilesAfterEnv": [
       "<rootDir>/jest.setup.js"
     ],
