@@ -10,13 +10,13 @@
 
 ## Job to be done
 
-Apply as a rider, accept dispatch offers after Operations approval, complete the six-point pickup check and spoken sign-off, deliver to the client or designated office, submit evidence, and share live trip location.
+Apply as a rider, accept dispatch offers as a Starter rider once the required evidence is in, within the Starter limits, and without those limits after Operations approval, complete the six-point pickup check and spoken sign-off, deliver to the client or designated office, submit evidence, and share live trip location.
 
 ## MVP features
 
 | Feature | Status target |
 |---|---|
-| Rider application, sign-in, and an explicit wait for Operations approval | required |
+| Rider application, sign-in, Starter trips, and a clear approval status | required |
 | Offers list with map, distance, ETA | required |
 | Accept job | required |
 | Active trip map-first: pickup → delivery proof | required |
