@@ -8,12 +8,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Screen } from "@/components/Screen";
 import { TripMap } from "@/components/TripMap";
 import { useRiderAction } from "@/hooks/useRiderAction";
-import { useTripLocation } from "@/store/tripLocation";
-import { useRoute } from "@/hooks/useRoute";
-import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
+import { useTripMapGuidance } from "@/hooks/useTripMapGuidance";
 import { useThemeColors } from "@/hooks/useTheme";
 import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
-import { routeSummaryLabel } from "@/lib/osrm";
 import { useActiveTrip } from "@/store/activeTrip";
 
 /**
@@ -48,13 +45,7 @@ export default function TripMapScreen() {
   const destination = trip ? tripDestination(trip) : null;
   const heading = trip ? nextStop(trip, phase) : null;
 
-  const riderLocation = useTripLocation();
-  const routeFrom = useSnappedOrigin(riderLocation.coords);
-  const { route } = useRoute({
-    from: routeFrom,
-    to: heading?.point ?? null,
-    enabled: Boolean(trip) && Boolean(heading?.point) && Boolean(routeFrom),
-  });
+  const { map } = useTripMapGuidance(trip, heading?.point ?? null);
 
   return (
     <Screen edges={preview ? ["left", "right"] : []}>
@@ -67,22 +58,11 @@ export default function TripMapScreen() {
           pickupKind={shop?.kind ?? "shop"}
           dropoffKind={destination?.kind === "office" ? "office" : "client"}
           focus={heading?.cardKind ?? null}
-          routeCoordinates={route?.coordinates ?? []}
-          routeUnavailable={Boolean(route && !route.routed)}
-          rider={riderLocation.coords}
-          riderAccuracy={riderLocation.accuracy}
-          riderHeading={riderLocation.heading}
+          {...map}
           navTitle={heading?.navTitle ?? null}
           safeTop={insets.top}
           safeBottom={preview ? insets.bottom : 0}
           chromeLeft={MAP_CHROME_LEFT}
-          navSummary={
-            !routeFrom
-              ? "Waiting for GPS"
-              : route
-                ? routeSummaryLabel(route)
-                : "Measuring the road…"
-          }
         />
 
         {/*

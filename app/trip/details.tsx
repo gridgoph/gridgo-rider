@@ -3,7 +3,7 @@ import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { ArtworkPanel } from "@/components/ArtworkPanel";
 import { ProductionSpecifications } from "@/components/ProductionSpecifications";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Dimensions, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { MissedCallCard } from "@/components/MissedCallCard";
@@ -30,16 +30,12 @@ import { TripContacts } from "@/components/TripContacts";
 import { TripTimeline } from "@/components/TripTimeline";
 import { useOrderCalls } from "@/hooks/useOrderCalls";
 import { useRiderAction } from "@/hooks/useRiderAction";
-import { useTripLocation } from "@/store/tripLocation";
-import { useRoute } from "@/hooks/useRoute";
-import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
+import { useTripMapGuidance } from "@/hooks/useTripMapGuidance";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import { callWindow, latestMissedCall, pairOfParty, partyOfPair } from "@/lib/orderCalls";
 import type { TripChatParty } from "@/lib/tripChat";
-import { classifyLocation } from "@/lib/locationFreshness";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
-import { routeSummaryLabel } from "@/lib/osrm";
 import { jobProgress } from "@/lib/jobProgress";
 import { checklistSummary } from "@/lib/pickupChecklist";
 import { useApproval } from "@/hooks/useApproval";
@@ -60,9 +56,6 @@ import { useCall } from "@/store/call";
 import { useSession } from "@/store/session";
 import { HomePickupNote } from "@/components/HomePickupNote";
 import { homeExactPickup } from "@/lib/homePrinter";
-
-/** How often the position age on screen is recomputed. */
-const FRESHNESS_TICK_MS = 5_000;
 
 /**
  * Map height on the trip screen.
@@ -106,7 +99,6 @@ export default function TripDetailsScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [focused, setFocused] = useState(true);
-  const [now, setNow] = useState(() => Date.now());
   const [issueWindowHours, setIssueWindowHours] = useState<number | null>(null);
 
   const approval = useApproval();
@@ -116,16 +108,7 @@ export default function TripDetailsScreen() {
   const heading = trip ? nextStop(trip, phase) : null;
 
   const needsGps = focused && Boolean(trip) && phase !== "complete" && phase !== "idle";
-  const riderLocation = useTripLocation();
-  const routeFrom = useSnappedOrigin(riderLocation.coords);
-
-  const { route } = useRoute({
-    from: routeFrom,
-    to: heading?.point ?? null,
-    enabled: Boolean(trip) && Boolean(heading?.point) && Boolean(routeFrom),
-  });
-
-  const sharing = riderLocation.sharing;
+  const { map, freshness, sharing, statusLabel } = useTripMapGuidance(trip, heading?.point ?? null, needsGps);
   const audience = trip ? locationAudience(trip.state) : null;
   // Read only while the job is tracked and this tab is in front of the rider.
   const locationHealth = useLocationHealth({
@@ -133,14 +116,6 @@ export default function TripDetailsScreen() {
     watcher: audience ?? "client",
   });
   const locationBlocked = locationHealth.issues.some((issue) => issue.severity === "blocking");
-
-  // A fix does not go stale because something re-rendered, so its age is on its
-  // own clock.
-  useEffect(() => {
-    if (!needsGps) return;
-    const handle = setInterval(() => setNow(Date.now()), FRESHNESS_TICK_MS);
-    return () => clearInterval(handle);
-  }, [needsGps]);
 
   // The issue window is one global setting Operations can change without a
   // release, so the length is read rather than written into the copy.
@@ -156,20 +131,6 @@ export default function TripDetailsScreen() {
       cancelled = true;
     };
   }, []);
-
-  const freshness = useMemo(
-    () =>
-      needsGps
-        ? classifyLocation({
-            fixAtMs: riderLocation.fixAtMs,
-            nowMs: now,
-            permission: riderLocation.permission,
-            accuracyMetres: riderLocation.accuracy,
-            audience,
-          })
-        : null,
-    [needsGps, riderLocation.fixAtMs, riderLocation.permission, riderLocation.accuracy, now, audience],
-  );
 
   const reload = useCallback(
     async (mode: "load" | "refresh" = "load") => {
@@ -417,13 +378,7 @@ export default function TripDetailsScreen() {
                 heading={heading.heading}
                 address={heading.label}
                 overline={heading.overline}
-                routeSummary={
-                  !routeFrom
-                    ? "Finding your position…"
-                    : route
-                      ? routeSummaryLabel(route)
-                      : "Measuring the route…"
-                }
+                routeSummary={map.navSummary}
                 zone={zoneLabel(trip.zone)}
               >
                 {/* A home printer: someone's home, with the printer's own landmark. */}
@@ -467,28 +422,17 @@ export default function TripDetailsScreen() {
                 pickupKind={shop?.kind ?? "shop"}
                 dropoffKind={destination?.kind === "office" ? "office" : "client"}
                 focus={heading?.cardKind ?? null}
-                routeCoordinates={route?.coordinates ?? []}
-                routeUnavailable={Boolean(route && !route.routed)}
-                rider={riderLocation.coords}
-                riderAccuracy={riderLocation.accuracy}
-                riderHeading={riderLocation.heading}
+                {...map}
                 navTitle={heading?.navTitle ?? null}
-                navSummary={
-                  !routeFrom
-                    ? "Waiting for GPS"
-                    : route
-                      ? routeSummaryLabel(route)
-                      : "Measuring the road…"
-                }
                 onExpand={() =>
                   router.push({ pathname: "/trip/map", params: { orderId: trip.id } })
                 }
               />
             </View>
 
-            {route?.statusLabel ? (
+            {statusLabel ? (
               <Text className="text-caption text-text-muted">
-                {route.statusLabel} Follow the addresses below.
+                {statusLabel} Follow the addresses below.
               </Text>
             ) : null}
 
