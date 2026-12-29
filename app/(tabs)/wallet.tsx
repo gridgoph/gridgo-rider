@@ -53,7 +53,7 @@ import { useSession } from "@/store/session";
  * wallet steps aside unless it holds money or history — a ₱0.00 balance beside
  * "To be paid" only asks which one is the rider's pay.
  *
- * Earnings are still derived from the rider's own delivered orders. Each
+ * Match the rider's orders with the wallet's saved deliveries. Each
  * figure is the rider's share of the fee (`riderPayoutMinor`); the gross the
  * client paid is secondary, under it.
  */
@@ -190,8 +190,8 @@ export default function WalletScreen() {
   );
 
   const summary = useMemo(
-    () => summariseEarnings(orders ?? [], user?.id ?? null),
-    [orders, user?.id],
+    () => summariseEarnings(orders ?? [], user?.id ?? null, Date.now(), wallet?.deliveries),
+    [orders, user?.id, wallet?.deliveries],
   );
   const freeCard = approval.canWork ? freeWeekCard(wallet?.wallet.commissionFree) : null;
   const freeOn = freeCard !== null;
