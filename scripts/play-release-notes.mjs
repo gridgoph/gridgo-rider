@@ -220,6 +220,10 @@ function playClient(token, transport, packageName) {
       error.playMessage = message;
       throw error;
     }
+    // Empty tracks return HTTP 204. A blank 200 is not a release summary.
+    if (!text && response.status !== 204 && path.endsWith("/releases")) {
+      throw new Error("Play returned an empty review status");
+    }
     return text ? JSON.parse(text) : {};
   };
 }
@@ -238,29 +242,54 @@ export function bundleRelease(track, versionCode, text) {
   };
 }
 
-async function commit(play, editId) {
-  try {
-    await play("POST", `/edits/${editId}:commit`);
-  } catch (error) {
-    // Play asks for this flag on an app whose changes go to review in a batch.
-    if (!/changesNotSentForReview/i.test(error.playMessage ?? "")) throw error;
-    await play("POST", `/edits/${editId}:commit?changesNotSentForReview=true`);
+// The review queue belongs to the entire app, including custom tracks.
+// Read it before uploading any bundle or modifying release notes.
+async function checkReviews(play, editId) {
+  const { tracks } = await play("GET", `/edits/${editId}/tracks`);
+  if (!Array.isArray(tracks) || !tracks.length) throw new Error("Play returned no tracks to check");
+  for (const { track } of tracks) {
+    if (typeof track !== "string" || !track.trim()) throw new Error("Play returned a track without a name");
+    const result = await play("GET", `/tracks/${encodeURIComponent(track)}/releases`);
+    if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).some((key) => key !== "releases")) {
+      throw new Error(`Cannot verify the Play release list on ${track}`);
+    }
+    const { releases = [] } = result;
+    if (!Array.isArray(releases)) throw new Error(`Cannot read Play releases on ${track}`);
+    for (const { releaseLifecycleState: state } of releases) {
+      if (state === "RELEASE_LIFECYCLE_STATE_IN_REVIEW" || state === "RELEASE_LIFECYCLE_STATE_QUEUED") {
+        throw new Error(`Play has a release in review or queued for review on ${track}. Try again after review.`);
+      }
+      if (!["DRAFT", "NOT_SENT_FOR_REVIEW", "APPROVED_NOT_PUBLISHED", "NOT_APPROVED", "PUBLISHED"]
+        .some((name) => state === `RELEASE_LIFECYCLE_STATE_${name}`)) {
+        throw new Error(`Cannot verify the Play release state on ${track}`);
+      }
+    }
   }
 }
 
-/**
- * Runs `change` in a new edit and commits it. An edit that fails before its
- * commit is deleted, so nothing half-done is left open on Play.
- */
+async function commit(play, editId) {
+  // A review may start during upload. Play's default would cancel it.
+  const path = `/edits/${editId}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW`;
+  try {
+    await play("POST", path);
+  } catch (error) {
+    // Play asks for this flag on an app whose changes go to review in a batch.
+    if (error.status !== 400 || !/changesNotSentForReview/i.test(error.playMessage ?? "")) throw error;
+    await play("POST", `${path}&changesNotSentForReview=true`);
+  }
+}
+
+/** Discard our uncommitted edit on any failure, including a review starting mid-upload. */
 async function inEdit(play, change) {
   const edit = await play("POST", "/edits");
   try {
+    await checkReviews(play, edit.id);
     await change(edit.id);
+    await commit(play, edit.id);
   } catch (error) {
     await play("DELETE", `/edits/${edit.id}`).catch(() => {});
     throw error;
   }
-  await commit(play, edit.id);
 }
 
 /** The notes Play holds for that release, read in a fresh edit that is then thrown away. */

@@ -116,7 +116,7 @@ const API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applica
 const UPLOAD = 'https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/ph.gridgo.rider';
 
 /** A fake Play: internal and alpha tracks, edits that commit on request, bundles that upload. */
-function fakePlay({ commitNeedsFlag = false, commitStatus = 200, tokenStatus = 200, uploadStatus = 200, bundleCode = 302 } = {}) {
+function fakePlay({ review, lifecycle, stateStatus = 200, lateReview = false, commitNeedsFlag = false, commitStatus = 200, tokenStatus = 200, uploadStatus = 200, bundleCode = 302 } = {}) {
   const calls = [];
   let committed = {
     internal: { track: 'internal', releases: [{ name: '1.0.302', versionCodes: ['302'], status: 'completed' }] },
@@ -139,15 +139,26 @@ function fakePlay({ commitNeedsFlag = false, commitStatus = 200, tokenStatus = 2
       edits.set(id, structuredClone(committed));
       return json(200, { id });
     }
+    if (options.method === 'GET' && /^\/edits\/\w+\/tracks$/.test(path)) {
+      return json(200, { tracks: [{ track: 'internal' }, { track: 'alpha' }, { track: 'private test' }] });
+    }
+    m = /^\/tracks\/(.+)\/releases$/.exec(path);
+    if (m && options.method === 'GET') {
+      if (m[1] === 'internal') return lifecycle ?? { ok: true, status: 204, text: async () => '' };
+      const releases = [{ releaseLifecycleState: 'RELEASE_LIFECYCLE_STATE_PUBLISHED' }];
+      if (m[1] === 'private%20test' && review) releases.push({ releaseLifecycleState: 'RELEASE_LIFECYCLE_STATE_' + review });
+      return json(stateStatus, { releases });
+    }
     m = /^\/edits\/(\w+)\/tracks\/(internal|alpha)$/.exec(path);
     if (m && options.method === 'GET') return json(200, edits.get(m[1])[m[2]]);
     if (m && options.method === 'PUT') {
       edits.get(m[1])[m[2]] = JSON.parse(options.body);
       return json(200, JSON.parse(options.body));
     }
-    m = /^\/edits\/(\w+):commit(\?changesNotSentForReview=true)?$/.exec(path);
+    m = /^\/edits\/(\w+):commit\?changesInReviewBehavior=ERROR_IF_IN_REVIEW(&changesNotSentForReview=true)?$/.exec(path);
     if (m) {
       if (commitNeedsFlag && !m[2]) return json(400, { error: { message: 'Changes are sent for review automatically. changesNotSentForReview must be set.' } });
+      if (lateReview) return json(400, { error: { message: 'Changes are already in review.' } });
       if (commitStatus !== 200) return json(commitStatus, { error: { message: 'Something went wrong' } });
       committed = edits.get(m[1]);
       return json(200, { id: m[1] });
@@ -180,7 +191,7 @@ test('retries the commit with changesNotSentForReview only when Play asks for it
     play.transport,
   );
   assert.equal(stored, 'Notes');
-  assert.ok(play.calls.some((call) => call.url.endsWith(':commit?changesNotSentForReview=true')));
+  assert.ok(play.calls.some((call) => call.url.endsWith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true')));
 });
 
 test('a refused service account fails with the status only', async () => {
@@ -193,6 +204,56 @@ test('a refused service account fails with the status only', async () => {
 
 const bundle = Buffer.from('PK\u0003\u0004 not really an aab');
 const release = { key, packageName: 'ph.gridgo.rider', versionCode: '303', text: '• Something new.', bundle };
+
+const reviewSteps = [
+  'POST /edits',
+  'GET /edits/e1/tracks',
+  'GET /tracks/internal/releases',
+  'GET /tracks/alpha/releases',
+  'GET /tracks/private%20test/releases',
+];
+
+test('a review on any track stops bundle upload and notes edits before a write', async () => {
+  for (const review of ['IN_REVIEW', 'QUEUED', 'UNSPECIFIED', 'UNKNOWN_STATE']) {
+    for (const publish of [publishPlayBundle, setPlayReleaseNotes]) {
+      const play = fakePlay({ review, bundleCode: 303 });
+      await assert.rejects(publish({ ...release, track: 'internal' }, play.transport), /private test/);
+      assert.deepEqual(play.steps(), [...reviewSteps, 'DELETE /edits/e1']);
+    }
+  }
+});
+
+test('only a valid lifecycle object or a 204 can represent an empty track', async () => {
+  for (const body of ['', 'null', '[]', '{"other":true}', '{"releases":null}', '{"releases":{}}']) {
+    const lifecycle = { ok: true, status: 200, text: async () => body };
+    const play = fakePlay({ lifecycle, bundleCode: 303 });
+    await assert.rejects(publishPlayBundle(release, play.transport), /empty review status|Cannot (verify|read)/);
+    assert.deepEqual(play.steps(), [...reviewSteps.slice(0, 3), 'DELETE /edits/e1']);
+  }
+  for (const body of ['{}', '{"releases":[]}']) {
+    const lifecycle = { ok: true, status: 200, text: async () => body };
+    const play = fakePlay({ lifecycle, bundleCode: 303 });
+    assert.equal(await publishPlayBundle(release, play.transport), '• Something new.');
+  }
+});
+
+test('a failed lifecycle read stops upload', async () => {
+  const play = fakePlay({ stateStatus: 403 });
+  await assert.rejects(publishPlayBundle(release, play.transport), /HTTP 403/);
+  assert.deepEqual(play.steps(), [...reviewSteps.slice(0, 4), 'DELETE /edits/e1']);
+});
+
+test('a review starting during an edit aborts even when Play first requests the batch flag', async () => {
+  for (const commitNeedsFlag of [false, true]) {
+    const play = fakePlay({ bundleCode: 303, commitNeedsFlag, lateReview: true });
+    await assert.rejects(publishPlayBundle(release, play.transport), /already in review/);
+    const attempts = play.steps().filter((step) => step.includes(':commit'));
+    assert.equal(attempts.length, commitNeedsFlag ? 2 : 1);
+    assert.ok(attempts.every((step) => step.includes('changesInReviewBehavior=ERROR_IF_IN_REVIEW')));
+    assert.equal(play.steps().at(-1), 'DELETE /edits/e1');
+    assert.deepEqual(play.committed('alpha').releases[0].versionCodes, ['290']);
+  }
+});
 
 test('uploads the bundle as raw bytes to the edit\'s media upload endpoint', async () => {
   const play = fakePlay({ bundleCode: 303 });
@@ -210,10 +271,10 @@ test('uploads, sets the track with notes, and commits in one edit, then reads ba
   const stored = await publishPlayBundle(release, play.transport);
   assert.equal(stored, '• Something new.');
   assert.deepEqual(play.steps(), [
-    'POST /edits',
+    ...reviewSteps,
     'POST upload:/edits/e1/bundles?uploadType=media',
     'PUT /edits/e1/tracks/alpha',
-    'POST /edits/e1:commit',
+    'POST /edits/e1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW',
     'POST /edits',
     'GET /edits/e2/tracks/alpha',
     'DELETE /edits/e2',
@@ -239,7 +300,7 @@ test('retries the bundle commit with changesNotSentForReview when Play asks for 
   assert.equal(await publishPlayBundle(release, play.transport), '• Something new.');
   assert.deepEqual(
     play.steps().filter((step) => step.includes(':commit')),
-    ['POST /edits/e1:commit', 'POST /edits/e1:commit?changesNotSentForReview=true'],
+    ['POST /edits/e1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW', 'POST /edits/e1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true'],
   );
 });
 
@@ -252,7 +313,7 @@ test('a refused upload fails with Play\'s message, commits nothing and drops the
       error.status === 403 &&
       !error.message.includes('tok'),
   );
-  assert.deepEqual(play.steps(), ['POST /edits', 'POST upload:/edits/e1/bundles?uploadType=media', 'DELETE /edits/e1']);
+  assert.deepEqual(play.steps(), [...reviewSteps, 'POST upload:/edits/e1/bundles?uploadType=media', 'DELETE /edits/e1']);
   assert.deepEqual(play.committed('alpha').releases[0].versionCodes, ['290']);
 });
 
@@ -265,7 +326,7 @@ test('a bundle with another versionCode is never put on the track', async () => 
 
 test('a failed commit fails the upload without a read-back', async () => {
   const play = fakePlay({ bundleCode: 303, commitStatus: 500 });
-  await assert.rejects(publishPlayBundle(release, play.transport), /:commit: HTTP 500 Something went wrong/);
+  await assert.rejects(publishPlayBundle(release, play.transport), /:commit\?changesInReviewBehavior=ERROR_IF_IN_REVIEW: HTTP 500 Something went wrong/);
   assert.equal(play.steps().filter((step) => step.includes(':commit')).length, 1);
   assert.ok(!play.steps().includes('GET /edits/e2/tracks/alpha'));
   assert.deepEqual(play.committed('alpha').releases[0].versionCodes, ['290']);
