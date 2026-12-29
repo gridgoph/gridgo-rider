@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import * as api from "@/lib/api";
 import {
   acceptDispatchOffer,
@@ -151,4 +152,18 @@ it("lets the rider try again once a refused accept has settled", async () => {
   mocked.acceptOffer.mockResolvedValueOnce({ ...offer, riderId: "user_rider", state: "assigned" } as api.Order);
   await expect(acceptDispatchOffer(offer)).resolves.toEqual({ ok: true });
   expect(mocked.acceptOffer).toHaveBeenCalledTimes(2);
+});
+
+it("ignores a late heading notification response after the same order has a new leg", async () => {
+  const accepted: api.Order = { ...offer, riderId: "user_rider", state: "rider_assigned", fulfillmentMode: "delivery" };
+  const reply = deferred<api.Order>();
+  mocked.acceptOffer.mockResolvedValueOnce(accepted);
+  mocked.recordShopMilestone.mockReturnValueOnce(reply.promise);
+  await acceptDispatchOffer(offer);
+  expect(mocked.recordShopMilestone).toHaveBeenCalledWith(accepted.id, "heading_to_shop");
+  const next = { ...accepted, ...redelivery };
+  useActiveTrip.getState().setOrder(next);
+  reply.resolve(accepted);
+  await reply.promise;
+  expect(useActiveTrip.getState().order).toBe(next);
 });

@@ -741,12 +741,20 @@ describe("the map home", () => {
     expect(mockTripMapProps).toMatchObject({
       pickup: { lat, lng }, pickupKind: "office", dropoff: { lat: 7.07, lng: 125.61 }, focus: "pickup",
     });
+    expect(api.recordShopMilestone).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByText("I am at GRIDGO Office"));
+    expect(api.recordShopMilestone).not.toHaveBeenCalled();
+    expect(api.recordArrival).not.toHaveBeenCalled();
+    expect(useTripArrivals.getState().byOrder[redelivery.activeTrip.id]).toEqual({ shop: true, destination: false });
     await fireEvent.press(screen.getByText("Start the pickup check"));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/pickup", params: { orderId: offer.id } });
     expect(api.getOrderCash).not.toHaveBeenCalled();
     await act(async () => useActiveTrip.getState().setOrder({ ...accepted, state: "out_for_delivery" }));
-    expect(screen.getByText("I am at the client")).toBeTruthy();
+    api.recordArrival.mockResolvedValue({ ...accepted, state: "out_for_delivery" });
+    await fireEvent.press(screen.getByText("I am at the client"));
+    expect(api.recordArrival).toHaveBeenCalledTimes(1);
+    expect(api.recordArrival).toHaveBeenCalledWith(offer.id);
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/delivery", params: { orderId: offer.id } });
     await act(async () => useActiveTrip.getState().setOrder({ ...accepted, state: "issue_window_open" }));
     expect(screen.getByText("Delivered")).toBeTruthy();
     expect(screen.getByText("₱71.20")).toBeTruthy();
@@ -986,6 +994,23 @@ describe("on a job", () => {
     expect(screen.getByTestId("trip-rail")).toBeTruthy();
     expect(screen.getByLabelText(/Trip step 1 of 4: To shop/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "I'm at the shop" })).toBeTruthy();
+  });
+
+  it("keeps an office arrival local to this leg despite an older shop milestone", async () => {
+    const job: Order = {
+      ...assigned, ...redelivery,
+      deliveryMilestones: [{ code: "at_shop", label: "At the shop", status: "completed", at: SERVER_NOW }],
+    };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<MapScreen />);
+    await fireEvent.press(await screen.findByText("I'm at GRIDGO Office"));
+    expect(api.recordShopMilestone).not.toHaveBeenCalled();
+    expect(api.recordArrival).not.toHaveBeenCalled();
+    expect(screen.getByText("Start the pickup check")).toBeTruthy();
+    await act(async () => useActiveTrip.getState().setOrder({
+      ...job, activeTrip: { ...redelivery.activeTrip, id: "next_leg" },
+    }));
+    expect(screen.getByText("I'm at GRIDGO Office")).toBeTruthy();
   });
 
   it("uses the same live progress for the heading, turn list and ticket", async () => {

@@ -570,15 +570,15 @@ export default function MapHomeScreen() {
       return;
     }
     if (action.kind !== "arrive_shop" && action.kind !== "arrive_destination") return;
-    const door = trip.fulfillmentMode === "delivery";
+    const officePickup = action.kind === "arrive_shop" && trip.activeTrip?.kind === "redelivery";
     setStepBusy(true);
     try {
-      if (door) {
+      if (trip.fulfillmentMode === "delivery" && !officePickup) {
         const next =
           action.kind === "arrive_shop"
             ? await api.recordShopMilestone(trip.id, "at_shop")
             : await api.recordArrival(trip.id);
-        setOrder(next);
+        if (useActiveTrip.getState().order === trip) setOrder(next);
       }
     } catch (e) {
       // A progress notice, never a gate: the step still opens, and the

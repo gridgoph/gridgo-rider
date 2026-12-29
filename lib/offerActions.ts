@@ -86,12 +86,12 @@ export async function acceptDispatchOffer(
     // One of a Starter rider's five orders is now used.
     const user = useSession.getState().user;
     if (user && user.verificationStatus === "pending") void useRiderApply.getState().load(user.id);
-    // Tell the shop the rider is on the way. A notice, never a gate.
-    if (accepted.fulfillmentMode === "delivery") {
+    // Shop milestones describe the original pickup, never a prepaid office leg.
+    if (accepted.fulfillmentMode === "delivery" && accepted.activeTrip?.kind !== "redelivery") {
       void api
         .recordShopMilestone(accepted.id, "heading_to_shop")
         .then((next) => {
-          if (useActiveTrip.getState().order?.id === next.id) setOrder(next);
+          if (useActiveTrip.getState().order === accepted && next.id === accepted.id) setOrder(next);
         })
         .catch(() => undefined);
     }

@@ -63,8 +63,9 @@ export function currentTripStep(
       // A checklist record (a resolved escalation, say) means the counter has
       // already been reached once on this assignment.
       // The first leg's passed checklist stays on a re-offered cash order.
-      const previousPickup = order.activeTrip?.kind === "redelivery" && isPickupCleared(order);
-      const started = (Boolean(order.pickupChecklist) && !previousPickup) || atShopRecorded(order) || local.shop;
+      const office = order.activeTrip?.kind === "redelivery";
+      const previousPickup = office && isPickupCleared(order);
+      const started = (Boolean(order.pickupChecklist) && !previousPickup) || (!office && atShopRecorded(order)) || local.shop;
       return started ? "check" : "to_shop";
     }
     case "pickup_pack":
