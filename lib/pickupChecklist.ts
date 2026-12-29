@@ -154,7 +154,7 @@ export function pickupChecksFor(
     : PICKUP_CHECKS;
   if (!office) return checks;
   // Only the physical handover changes. The original shop still owns its
-  // paperwork and the server still expects the same six codes.
+  // invoice and the server still expects the same six codes.
   return checks.map((check) => {
     switch (check.code) {
       case "quantity_match":
