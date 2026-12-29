@@ -15,6 +15,7 @@ import { useActiveTrip } from "@/store/activeTrip";
 import { useRiderApply } from "@/store/riderApply";
 import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
+import { resetTripActionsForTests, runTripAction } from "@/store/tripActions";
 import { useTripArrivals } from "@/store/tripArrivals";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
@@ -245,6 +246,7 @@ beforeEach(async () => {
   resetRiderOnlineForTests();
   useRiderApply.getState().reset();
   useRiderApply.setState({ awaitingApproval: {} });
+  resetTripActionsForTests();
   useTripArrivals.setState({ byOrder: {} });
   useSession.setState({ user: rider, loading: false, error: null, authSource: "clerk" } as never);
   // The trip read has answered for this rider and found no job (Accept needs that).
@@ -1003,6 +1005,8 @@ describe("on a job", () => {
     };
     useActiveTrip.setState({ order: job });
     await renderMap(<MapScreen />);
+    expect(await screen.findByLabelText("Trip step 1 of 4: To office.")).toBeTruthy();
+    expect(screen.getByTestId("trip-rail")).toHaveTextContent(/To office/);
     await fireEvent.press(await screen.findByText("I'm at GRIDGO Office"));
     expect(api.recordShopMilestone).not.toHaveBeenCalled();
     expect(api.recordArrival).not.toHaveBeenCalled();
@@ -1011,6 +1015,23 @@ describe("on a job", () => {
       ...job, activeTrip: { ...redelivery.activeTrip, id: "next_leg" },
     }));
     expect(screen.getByText("I'm at GRIDGO Office")).toBeTruthy();
+  });
+
+  it.each([true, false])("keeps the office signer after the start sheet closes, preview %s", async (preview) => {
+    const job = { ...assigned, ...redelivery, state: "picked_up" };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    await act(async () => {
+      await runTripAction(job.id, "start", async () => {
+        throw Object.assign(new Error(), { code: "handoff_signature_required" });
+      }, "Try again");
+    });
+    expect(screen.getByText(/Ask office staff to sign on your phone/)).toBeTruthy();
+    expect(screen.queryByText(/The shop has not signed/)).toBeNull();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/start", params: { orderId: job.id } });
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "picked_up" }));
+    expect(screen.getByText(/The shop has not signed/)).toBeTruthy();
   });
 
   it("uses the same live progress for the heading, turn list and ticket", async () => {

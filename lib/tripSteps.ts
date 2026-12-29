@@ -85,10 +85,11 @@ export function currentTripStep(
 
 export type TripRailStep = { key: TripStepKey; label: string; status: TripStepStatus };
 
-export function tripRail(step: TripStepKey | "done" | null, held = false): TripRailStep[] {
+export function tripRail(step: TripStepKey | "done" | null, held = false, officePickup = false): TripRailStep[] {
   const index = step === "done" ? TRIP_STEPS.length : step ? TRIP_STEPS.findIndex((s) => s.key === step) : -1;
   return TRIP_STEPS.map((s, i) => ({
     ...s,
+    label: officePickup && s.key === "to_shop" ? "To office" : s.label,
     status: i < index ? "done" : i === index ? (held ? "held" : "now") : "upcoming",
   }));
 }

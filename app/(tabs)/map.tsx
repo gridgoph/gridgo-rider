@@ -56,7 +56,7 @@ import { cashStage } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
 import { locationAudience } from "@/lib/riderOrder";
 import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
-import { currentTripStep, tripRail, tripStepAction, TRIP_STEPS } from "@/lib/tripSteps";
+import { currentTripStep, tripRail, tripStepAction } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import {
@@ -609,8 +609,9 @@ export default function MapHomeScreen() {
   const application = useOwnApplication();
   const starter = standing === "pending" ? starterBanner(application, inTrip) : null;
   const held = phase === "pickup_blocked";
-  const railSteps = tripRail(step, held);
-  const railCurrent = TRIP_STEPS.findIndex((s) => s.key === step);
+  const office = trip?.activeTrip?.kind === "redelivery";
+  const railSteps = tripRail(step, held, office);
+  const railCurrent = railSteps.findIndex((s) => s.key === step);
   // With the tab bar gone, the panel itself has to clear the home indicator.
   const bottomInset = inTrip && step !== "done" ? insets.bottom : 0;
 
@@ -718,8 +719,8 @@ export default function MapHomeScreen() {
                 steps={railSteps}
                 accessibilityLabel={
                   held
-                    ? "Trip on hold at the shop check."
-                    : `Trip step ${railCurrent + 1} of ${TRIP_STEPS.length}: ${TRIP_STEPS[railCurrent]?.label ?? ""}.`
+                    ? office ? "Trip on hold at the office check." : "Trip on hold at the shop check."
+                    : `Trip step ${railCurrent + 1} of ${railSteps.length}: ${railSteps[railCurrent]?.label ?? ""}.`
                 }
               />
             </View>

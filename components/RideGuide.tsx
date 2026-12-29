@@ -50,7 +50,7 @@ export function RideGuide({ stop, step, remainingMetres, turns, summary, held, s
 }
 
 export function TicketSteps({ step, held, office, officePickup }: { step: TripStepKey; held: boolean; office: boolean; officePickup?: boolean }) {
-  const steps = tripRail(step, held);
+  const steps = tripRail(step, held, officePickup);
   return (
     <View className="gap-3" testID="trip-rail" accessible accessibilityRole="progressbar"
       accessibilityValue={{ min: 1, max: steps.length, now: steps.findIndex(({ key }) => key === step) + 1 }}
@@ -62,7 +62,7 @@ export function TicketSteps({ step, held, office, officePickup }: { step: TripSt
             <View className={status === "upcoming" ? "h-1 rounded-pill bg-outline" : status === "held" ? "h-1 rounded-pill bg-error" : "h-1 rounded-pill bg-action-yellow"} />
             <Text accessibilityState={{ selected: status === "now" }}
               className={status === "now" || status === "held" ? "text-caption font-bold text-text-primary" : "text-caption text-text-secondary"}>
-              {key === "to_shop" && officePickup ? "To office" : key === "check" ? "Pick up" : key === "to_client" && office ? "To office" : label}
+              {key === "check" ? "Pick up" : key === "to_client" && office ? "To office" : label}
             </Text>
           </View>
         ))}

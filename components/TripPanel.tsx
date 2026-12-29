@@ -120,6 +120,7 @@ export function TripPanel({
     );
   }
 
+  const officePickup = trip.activeTrip?.kind === "redelivery";
   const party: TripChatParty = stop?.cardKind === "pickup" ? "shop" : "client";
   const directions = stop?.point ? navigationHandoff(stop.point) : null;
 
@@ -155,7 +156,7 @@ export function TripPanel({
               </Text>
             </>
           ) : null}
-          {trip.activeTrip?.kind === "redelivery" ? <Text className="text-body text-text-secondary">Prepaid redelivery · No cash to collect</Text> : null}
+          {officePickup ? <Text className="text-body text-text-secondary">Prepaid redelivery · No cash to collect</Text> : null}
           {routeSummary ? <Text className="text-body text-text-secondary">{routeSummary}</Text> : null}
           {position ? <PositionAge position={position} /> : null}
           {note && (!preview || cash !== "none" || step === "check" || step === "hand_over" || phase === "start_delivery") ? <Text className="text-body text-text-secondary">{note}</Text> : null}
@@ -166,7 +167,7 @@ export function TripPanel({
           ) : null}
         </View>
       </View>
-      {preview ? <TicketSteps step={step} held={held} office={stop?.kind === "office" && stop.cardKind === "dropoff"} officePickup={trip.activeTrip?.kind === "redelivery"} /> : null}
+      {preview ? <TicketSteps step={step} held={held} office={stop?.kind === "office" && stop.cardKind === "dropoff"} officePickup={officePickup} /> : null}
 
       {/* A home printer's door: the pin is on the map, and this says it is someone's home. */}
       {stop?.kind === "shop" ? <HomePickupNote order={trip} /> : null}
@@ -179,7 +180,7 @@ export function TripPanel({
 
       {signOff ? (
         <View className="gap-1 rounded-field border-2 border-accent p-3">
-          <Text className="text-caption text-text-secondary">{trip.activeTrip?.kind === "redelivery" ? "Say this at the counter before you ride" : "Say this to the shop before you ride"}</Text>
+          <Text className="text-caption text-text-secondary">{officePickup ? "Say this to office staff before you ride" : "Say this to the shop before you ride"}</Text>
           <Text className="text-body-lg font-bold text-text-primary">{signOff}</Text>
         </View>
       ) : null}
@@ -193,7 +194,7 @@ export function TripPanel({
         wrap={columnWidth < 56 * fontScale}
       />
 
-      {phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" onRetry={onAction} /> : null}
+      {phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" office={officePickup} onRetry={onAction} /> : null}
 
       {error ? (
         <View className="flex-row items-start gap-2" accessibilityRole="alert">
