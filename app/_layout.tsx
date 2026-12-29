@@ -226,7 +226,7 @@ function AppShell() {
       <KeyboardProvider>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <ThemeProvider value={navigationTheme(scheme)}>
-        <DesignPreview.Provider value={preview}>
+        <DesignPreview.Provider value={identityReady && preview}>
         {launchReady ? (
         <AuthGate>
           <UpdateBlockedContent blocked={blocked}>
