@@ -304,7 +304,7 @@ export default function TripDetailsScreen() {
               action={cta ? { label: cta, onPress: openPrimary } : null}
             >
               {phase === "start_delivery" ? (
-                <TripActionNotice orderId={trip.id} step="start" onRetry={openPrimary} />
+                <TripActionNotice orderId={trip.id} step="start" office={preview && officePickup} onRetry={openPrimary} />
               ) : null}
               {officePickup && phase === "pickup_checks" ? (
                 <InlineNotice

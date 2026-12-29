@@ -76,16 +76,17 @@ export function handoffBlockReason(input: {
   storedFileId: string | null;
   /** What to say when the name is missing; `signerCopy(order).missingName`. */
   missingName?: string;
+  office?: boolean;
 }): string | null {
   if (!input.answers || !allPassed(input.answers)) {
-    return "Run all six pickup checks with the supplier first.";
+    return input.office ? "Run all six checks with office staff first." : "Run all six pickup checks with the supplier first.";
   }
   if (!signerNameValid(input.signerName)) {
     return input.missingName ?? "Type the name of the person signing for the shop.";
   }
   if (input.storedFileId) return null;
   if (!input.signed) {
-    return "Ask the supplier to sign on the paper above.";
+    return input.office ? "Ask office staff to sign above." : "Ask the supplier to sign on the paper above.";
   }
   switch (input.upload.phase) {
     case "idle":

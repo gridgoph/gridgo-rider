@@ -1,3 +1,5 @@
+import { redelivery } from "@/test/redelivery";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import type { Order } from "@/lib/api";
@@ -209,6 +211,18 @@ describe("the supplier signs on the rider's phone", () => {
     useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });
     draftAllPassed();
     storedUpload();
+  });
+
+  it("asks office staff to sign a legacy redelivery without suggesting the shop contact", async () => {
+    api.getOrder.mockResolvedValue({ ...atShop, ...redelivery });
+    await render(<DesignPreview.Provider value><HandoffSignatureScreen /></DesignPreview.Provider>);
+    await screen.findByText("Office staff sign here");
+    const field = screen.getByLabelText("Name of the person who handed the job over");
+    expect(field.props.value).toBe("");
+    expect(screen.getByLabelText("Office staff sign off: passed")).toBeTruthy();
+    await fireEvent.changeText(field, "Desk");
+    expect(screen.getByText("Ask office staff to sign above.")).toBeTruthy();
+    expect(doneButton()).toBeDisabled();
   });
 
   it("shows the six passed checks, addresses the supplier, and prefills the signer", async () => {

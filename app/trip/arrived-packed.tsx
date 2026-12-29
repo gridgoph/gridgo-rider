@@ -1,3 +1,5 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
+import { refusalText } from "@/lib/riderRefusals";
 import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 
@@ -29,6 +31,7 @@ export default function ArrivedPackedSheet() {
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
   const busy = action?.status === "pending";
+  const office = useDesignPreview() && order?.activeTrip?.kind === "redelivery";
   const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function record() {
@@ -37,7 +40,7 @@ export default function ArrivedPackedSheet() {
       order.id,
       "arrived_packed",
       () => api.markArrivedPacked(order.id),
-      "It was not recorded. Try again, or tell Operations in the shop chat.",
+      office ? "It was not recorded. Try again or tell Operations." : "It was not recorded. Try again, or tell Operations in the shop chat.",
     );
     if (result === "done") dismiss();
   }
@@ -85,7 +88,7 @@ export default function ArrivedPackedSheet() {
           tone="error"
           icon="circle-x"
           title="Not recorded"
-          body={submitError.message}
+          body={refusalText(submitError, office)}
           {...(submitError.step ? { actionLabel: "Go back", onAction: close } : {})}
         />
       ) : (

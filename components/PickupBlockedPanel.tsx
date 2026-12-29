@@ -3,13 +3,14 @@ import { Text, View } from "react-native";
 
 import { InlineNotice } from "@/components/InlineNotice";
 import { StatusChip } from "@/components/StatusChip";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import { checkDefinition } from "@/lib/pickupChecklist";
 import { recordedCountLines, verdictLabel } from "@/lib/pickupCount";
 
 type Props = {
-  order: Pick<Order, "activeTrip" | "pickupChecklist" | "pickupCountItems">;
+  order: Pick<Order, "activeTrip" | "handoverFlow" | "pickupChecklist" | "pickupCountItems">;
 };
 
 /**
@@ -22,6 +23,7 @@ type Props = {
  * failed check, the count against what was expected, and the rider's note.
  */
 export function PickupBlockedPanel({ order }: Props) {
+  const office = useDesignPreview() && order.activeTrip?.kind === "redelivery";
   const colors = useThemeColors();
   const record = order.pickupChecklist;
   const failed = (record?.checks ?? []).filter((check) => !check.passed);
@@ -48,7 +50,7 @@ export function PickupBlockedPanel({ order }: Props) {
         </View>
 
         {failed.map((check) => {
-          const failure = checkDefinition(check.code).failure;
+          const failure = checkDefinition(check.code, office ? order.handoverFlow : null, office).failure;
           return (
             <View key={check.code} className="gap-3 border-b border-outline-subtle p-4">
               <View className="flex-row items-start gap-3">

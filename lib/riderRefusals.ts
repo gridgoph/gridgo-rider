@@ -1,3 +1,5 @@
+import type { EvidenceUpload } from "@/lib/proofEvidence";
+
 /**
  * What every refusal on a rider's trip means, and where it sends them.
  *
@@ -16,6 +18,7 @@
 export type RefusalStep = "pickup" | "pack" | "handoff" | "delivery" | "trip";
 
 export type RiderRefusal = {
+  officeMessage?: string;
   message: string;
   step: RefusalStep | null;
 };
@@ -238,6 +241,7 @@ const REFUSALS: Record<string, Entry> = {
 
   // The six checks (the unpacked inspection on a job the rider packs).
   pickup_checklist_not_available: {
+    officeMessage: "The check is closed. Go back to the trip to see who has the job.",
     message: `The pickup checks are closed on this job — it has left the shop or was given to another rider. ${TRIP}`,
     step: "trip",
   },
@@ -276,16 +280,19 @@ const REFUSALS: Record<string, Entry> = {
 
   // The shop's signature and custody.
   handover_flow_not_available: {
+    officeMessage: "The checks and office signature go in together. Open the pickup checks and run them again.",
     message:
       "This job uses the older pickup, where the checks and the shop's signature go in together. Open the pickup checks and run them again.",
     step: "pickup",
   },
   unpacked_inspection_required: {
+    officeMessage: "Run all six checks with office staff before they pack the job.",
     message:
       "The unpacked check is not recorded for this job, so the shop cannot sign yet. Open the pickup checks and run all six with the shop.",
     step: "pickup",
   },
   packing_photo_required: {
+    officeMessage: "Save the packed photo before office staff sign.",
     message:
       "The packed photo is not saved for this check, so the shop cannot sign yet. Take the packed photo, then the shop signs.",
     step: "pack",
@@ -296,26 +303,31 @@ const REFUSALS: Record<string, Entry> = {
     step: null,
   },
   handoff_signature_required: {
+    officeMessage: "Do not take the package yet. Ask office staff to sign on your phone.",
     message:
       "The shop has not signed yet, so the package is not yours to carry. Open the shop's signature and hand them your phone.",
     step: "handoff",
   },
   handoff_signer_name_required: {
+    officeMessage: "Type the name of the office staff member who signed.",
     message: "Type the name of the person at the shop who signed.",
     step: null,
   },
   invalid_handoff_signature: {
+    officeMessage: "The signature did not reach the job. Ask office staff to sign again and wait for it to save.",
     message:
       "The signature did not reach the job. Ask the supplier to sign again and wait for it to save.",
     step: null,
   },
   handoff_signature_upload_not_allowed: {
+    officeMessage: "A signature can no longer be added. Go back to the trip for the current step.",
     message: `This job has already left the shop, so a signature cannot be added now. ${TRIP}`,
     step: "trip",
   },
 
   // Leaving the shop.
   transition_not_allowed: {
+    officeMessage: "Office staff must sign and hand you the package before you start. Go back to the trip.",
     message: `The trip starts only once the shop has signed and the package is with you. ${TRIP}`,
     step: "trip",
   },
@@ -326,6 +338,7 @@ const REFUSALS: Record<string, Entry> = {
     step: "trip",
   },
   delivery_not_available: {
+    officeMessage: "Delivery opens after office staff sign and you leave with the package. Go back to the trip.",
     message: `Delivery opens once the shop has signed and you have left with the package. ${TRIP}`,
     step: "trip",
   },
@@ -476,3 +489,14 @@ export const REFUSAL_STEP_ACTION: Record<
   delivery: { label: "Open the delivery step", pathname: "/trip/delivery" },
   trip: { label: "Back to the trip", pathname: null },
 };
+
+/** A different counter changes only the instruction, never the recovery step. */
+export function refusalText(refusal: RiderRefusal, office: boolean) {
+  return office && refusal.officeMessage ? refusal.officeMessage : refusal.message;
+}
+
+export function pickupUpload(upload: EvidenceUpload, office: boolean): EvidenceUpload {
+  if (!office || upload.phase !== "failed") return upload;
+  const message = riderRefusal(upload.code)?.officeMessage;
+  return message ? { ...upload, message } : upload;
+}

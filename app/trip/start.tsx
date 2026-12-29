@@ -1,3 +1,5 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
+import { refusalText } from "@/lib/riderRefusals";
 import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 
@@ -27,6 +29,7 @@ export default function StartDeliverySheet() {
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
   const busy = action?.status === "pending";
+  const office = useDesignPreview() && order?.activeTrip?.kind === "redelivery";
   const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function start() {
@@ -35,7 +38,7 @@ export default function StartDeliverySheet() {
       order.id,
       "start",
       () => api.transitionOrder(order.id, "out_for_delivery"),
-      "The trip did not start. Try again before you leave the shop.",
+      office ? "Try starting the trip again before you leave GRIDGO Office." : "The trip did not start. Try again before you leave the shop.",
     );
     if (result === "done") dismiss();
   }
@@ -81,7 +84,7 @@ export default function StartDeliverySheet() {
           tone="error"
           icon="circle-x"
           title="Trip not started"
-          body={submitError.message}
+          body={refusalText(submitError, office)}
           {...(submitError.step ? { actionLabel: "Back to the trip", onAction: close } : {})}
         />
       ) : (

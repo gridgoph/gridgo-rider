@@ -63,7 +63,7 @@ import {
   isBalanceConfirmed,
   owesAcknowledgementReceipt,
 } from "@/lib/riderOrder";
-import { riderRefusal, type RiderRefusal } from "@/lib/riderRefusals";
+import { pickupUpload, refusalText, riderRefusal, type RiderRefusal } from "@/lib/riderRefusals";
 import { cashAmountsOf, isCashOrder, isCashTrip, newIdempotencyKey } from "@/lib/cash";
 import { groupOrderOf, receiverWord } from "@/lib/groupOrder";
 import { useActiveTrip } from "@/store/activeTrip";
@@ -135,7 +135,8 @@ export default function DeliveryProofScreen() {
 
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
-  const refusalAction = useRefusalAction(id, "delivery");
+  const officePickup = preview && order?.activeTrip?.kind === "redelivery";
+  const refusalAction = useRefusalAction(id, "delivery", officePickup);
   const [storage, setStorage] = useState<"available" | "unavailable" | "unknown">("unknown");
   const [receiptHandedOver, setReceiptHandedOver] = useState(false);
   // The code as typed lives in its field (`HandoverCodeCard`). As state the
@@ -637,7 +638,7 @@ export default function DeliveryProofScreen() {
             : "Photograph the package with the door or gate number in frame. It is both your proof of handover and the supplier's proof the job was fulfilled."
         }
         evidence={evidence.evidence}
-        upload={evidence.upload}
+        upload={pickupUpload(evidence.upload, officePickup)}
         captureError={evidence.captureError}
         cameraBlocked={evidence.cameraBlocked}
         onTakePhoto={() => void evidence.takePhoto()}
@@ -796,7 +797,7 @@ export default function DeliveryProofScreen() {
                         onSignedChange={setSigned}
                         onInkChange={signatureChanged}
                         onDrawingChange={setDrawing}
-                        upload={signatureUpload}
+                        upload={pickupUpload(signatureUpload, officePickup)}
                         onClear={() => {
                           receiptInkRef.current = null;
                           padRef.current?.clear();
@@ -873,7 +874,7 @@ export default function DeliveryProofScreen() {
                   tone="error"
                   icon="circle-x"
                   title={toOffice ? "Drop-off not recorded" : "Delivery not recorded"}
-                  body={submitError.message}
+                  body={refusalText(submitError, officePickup)}
                   {...refusalAction(submitError)}
                 />
               ) : null}

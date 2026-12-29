@@ -15,6 +15,7 @@ import { StickyActionBar, StickyActionFallback } from "@/components/StickyAction
 import { TripStepHeader } from "@/components/TripStepHeader";
 import { UpdateRequiredPanel } from "@/components/UpdateRequired";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
@@ -24,7 +25,7 @@ import { recordedCountLines } from "@/lib/pickupCount";
 import { evidenceBlockReason } from "@/lib/proofEvidence";
 import { isHomePrinter } from "@/lib/homePrinter";
 import { pickupLabel } from "@/lib/riderOrder";
-import { riderRefusal } from "@/lib/riderRefusals";
+import { pickupUpload, riderRefusal } from "@/lib/riderRefusals";
 import {
   currentInspectionId,
   packedPhotoAt,
@@ -54,6 +55,7 @@ export default function PackedPhotoScreen() {
   const { order, loading, error: loadError } = useTripOrder(id);
   // A step this build is too old for shows the update; the trip stays as it is.
   const office = order?.activeTrip?.kind === "redelivery";
+  const officeCopy = useDesignPreview() && office;
   const needsUpdate = useCustodyNeedsUpdate(order);
   const [actionBarHeight, setActionBarHeight] = useState(0);
   // The clock "today" is read against, fixed when the screen opens.
@@ -65,7 +67,7 @@ export default function PackedPhotoScreen() {
     targets: PACKING_PHOTO_TARGETS,
     inspectionId: order ? currentInspectionId(order) : null,
   });
-  const refusalAction = useRefusalAction(id, "pack");
+  const refusalAction = useRefusalAction(id, "pack", officeCopy);
   // A refused attach that names a missing step (the unpacked check, most
   // often) offers the way there under the photo it stopped.
   const failedStep =
@@ -122,7 +124,8 @@ export default function PackedPhotoScreen() {
             tone="info"
             icon="info"
             title="This job has no packing step"
-            body="The shop packed this one before you arrived. Run the pickup checks, then the shop signs on your phone."
+            body={officeCopy ? "Run the pickup checks, then ask office staff to sign on your phone."
+              : "The shop packed this one before you arrived. Run the pickup checks, then the shop signs on your phone."}
           />
         ) : null}
 
@@ -131,7 +134,8 @@ export default function PackedPhotoScreen() {
             tone="warning"
             icon="triangle-alert"
             title="Check the items unpacked first"
-            body="The shop packs after you have counted and checked every piece together. Run the six checks, then come back here."
+            body={officeCopy ? "Run all six checks with office staff before they pack the job."
+              : "The shop packs after you have counted and checked every piece together. Run the six checks, then come back here."}
           />
         ) : null}
 
@@ -142,6 +146,7 @@ export default function PackedPhotoScreen() {
             <HandoverSteps current="pack" home={isHomePrinter(order)} office={office} />
 
             <PassedChecksSummary
+              office={officeCopy}
               flow="rider_packs"
               checkedAt={formatCheckedAt(order.pickupChecklist?.completedAt ?? null, openedAtMs)}
               counts={recordedCountLines(order)}
@@ -170,7 +175,7 @@ export default function PackedPhotoScreen() {
                 instruction="When every piece is in and closed, photograph the packed job."
                 purpose="The client sees this photo, and GRIDGO keeps it with your check in case anything arrives damaged."
                 evidence={evidence.evidence}
-                upload={evidence.upload}
+                upload={pickupUpload(evidence.upload, officeCopy)}
                 captureError={evidence.captureError}
                 cameraBlocked={evidence.cameraBlocked}
                 onTakePhoto={() => void evidence.takePhoto()}
@@ -206,7 +211,7 @@ export default function PackedPhotoScreen() {
       >
         {order && ready ? (
           <PrimaryButton
-            label="Shop signs next"
+            label={officeCopy ? "Office staff sign next" : "Shop signs next"}
             onPress={() =>
               router.replace({ pathname: "/trip/handoff", params: { orderId: order.id } })
             }

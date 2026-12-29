@@ -510,7 +510,7 @@ function RootStack() {
       />
       <Stack.Screen
         name="trip/handoff"
-        options={{ title: preview ? "Shop signs" : "Supplier signature", ...multiOriginPushedScreenOptions }}
+        options={{ title: preview ? "Handoff signature" : "Supplier signature", ...multiOriginPushedScreenOptions }}
       />
       <Stack.Screen
         name="trip/sign-off"

@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
@@ -160,6 +161,20 @@ describe("the count and six checks at the counter", () => {
     api.getOrder.mockResolvedValue(atShop);
     useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });
     useTripProof.setState({ hydrated: true, checklists: {} });
+  });
+
+  it("keeps the office counter and original reporting responsibility separate", async () => {
+    api.getOrder.mockResolvedValue({
+      ...atShop, ...redelivery, handoverFlow: "rider_packs", pickupCountItems: atShop.pickupCountItems!.slice(0, 1),
+    });
+    await render(<DesignPreview.Provider value><PickupChecklistScreen /></DesignPreview.Provider>);
+    await screen.findByText("Count the pieces with office staff and type the number.");
+    expect(screen.getByText(/This reports the original shop/)).toBeTruthy();
+    expect(screen.queryByText("Pay the shop first")).toBeNull();
+    await fireEvent.changeText(cardsField(), "200");
+    await answerOthers();
+    expect(screen.getByRole("button", { name: "Next, office staff pack" })).toBeEnabled();
+    expect(screen.getByText(/GRIDGO records the check. Watch office staff/)).toBeTruthy();
   });
 
   it("preview still needs every count, and a short count requires escalation", async () => {

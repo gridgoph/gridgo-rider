@@ -282,3 +282,12 @@ describe("the four groups at the counter", () => {
     expect(packed?.detail).toMatch(/photograph the packed job/);
   });
 });
+
+it.each([null, "rider_packs"] as const)("keeps all six codes and the office counter through failures (%s)", (flow) => {
+  expect(pickupChecksFor(flow, true).map(({ code }) => code)).toEqual(CONTRACT_CODES);
+  const failed = { ...allPass(), supplier_sign_off: false };
+  expect(checklistConsequence(failed, null, flow, true)).toMatch(/GRIDGO Office.*office staff/);
+  expect(checklistConsequence(failed, null, flow)).toContain("at the shop");
+  expect(checklistActionLabel(allPass(), flow, true)).toContain("office staff");
+  expect(checklistActionLabel(failed, flow, true)).toBe(checklistActionLabel(failed, flow));
+});

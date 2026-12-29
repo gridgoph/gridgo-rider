@@ -1,3 +1,4 @@
+import { refusalText } from "@/lib/riderRefusals";
 import { InlineNotice } from "@/components/InlineNotice";
 import { useTripAction, type TripActionStep } from "@/store/tripActions";
 
@@ -9,6 +10,7 @@ const TITLE: Record<TripActionStep, string> = {
 type Props = {
   orderId: string;
   step: TripActionStep;
+  office?: boolean;
   /** Opens the step's sheet again. */
   onRetry: () => void;
 };
@@ -22,7 +24,7 @@ type Props = {
  * sent or the rider closes the sheet that shows it: a reopened sheet can step
  * aside for an offer at once, and the failure must still be here after.
  */
-export function TripActionNotice({ orderId, step, onRetry }: Props) {
+export function TripActionNotice({ orderId, step, onRetry, office = false }: Props) {
   const action = useTripAction(orderId, step);
   if (action?.status !== "failed") return null;
   return (
@@ -30,7 +32,7 @@ export function TripActionNotice({ orderId, step, onRetry }: Props) {
       tone="error"
       icon="circle-x"
       title={TITLE[step]}
-      body={action.refusal.message}
+      body={refusalText(action.refusal, office)}
       actionLabel="Try again"
       onAction={onRetry}
     />
