@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Check, X } from "lucide-react-native";
 import { memo } from "react";
 import { Text, View } from "react-native";
@@ -43,14 +44,22 @@ export const PickupCheckRow = memo(function PickupCheckRow({
   disabled = false,
   children,
 }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
 
   return (
-    <View className="gap-3 border-b border-outline-subtle p-4">
+    <View className={preview && answer === true
+      ? "gap-3 border-b border-outline bg-notice-tint p-4"
+      : "gap-3 border-b border-outline-subtle p-4"}>
       <View className="flex-row gap-3">
-        <Text className="text-body text-text-muted">{index + 1}</Text>
+        {preview ? (
+          <View className={answer === true ? "h-7 w-7 items-center justify-center rounded-pill bg-action-yellow" :
+            "h-7 w-7 items-center justify-center rounded-pill border border-outline bg-surface"}>
+            <Text maxFontSizeMultiplier={1.3} className={answer === true ? "text-body font-bold text-action-yellow-on" : "text-body font-bold text-text-primary"}>{index + 1}</Text>
+          </View>
+        ) : <Text className="text-body text-text-muted">{index + 1}</Text>}
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-body-lg text-text-primary">{check.label}</Text>
+          <Text className={preview ? "text-body-lg font-bold text-text-primary" : "text-body-lg text-text-primary"}>{check.label}</Text>
           <Text className="text-caption text-text-muted">{check.verify}</Text>
         </View>
       </View>

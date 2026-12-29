@@ -165,6 +165,7 @@ export default function PackedPhotoScreen() {
               <EvidenceCapture
                 key={id}
                 title="The packed job"
+                photoLabel="Take the packed photo"
                 instruction="When every piece is in and closed, photograph the packed job."
                 purpose="The client sees this photo, and GRIDGO keeps it with your check in case anything arrives damaged."
                 evidence={evidence.evidence}

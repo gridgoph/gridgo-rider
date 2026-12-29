@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { memo } from "react";
 import { Text, View } from "react-native";
 
@@ -35,12 +37,18 @@ type Props = {
  * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
 export const TripStepHeader = memo(function TripStepHeader({ order, stopLabel, stopKind, navigate = false }: Props) {
+  const preview = useDesignPreview();
   return (
     <View className="gap-1">
       <Text className="text-overline text-text-muted">
         {stopKind === "pickup" ? (isHomePrinter(order) ? "AT THE HOME PRINTER" : "AT THE SHOP") : "AT THE DOOR"}
       </Text>
-      <Text className="text-h2 text-text-primary">{order.title}</Text>
+      {preview ? (
+        <View className="flex-row items-center gap-3">
+          <Sticker name={stopKind === "pickup" ? "store" : "pin"} size={40} />
+          <Text className="min-w-0 flex-1 text-h2 text-text-primary">{order.title}</Text>
+        </View>
+      ) : <Text className="text-h2 text-text-primary">{order.title}</Text>}
       <OrderReference id={order.id} />
       <DeliveryPart order={order} />
       <Text className="text-body-lg text-text-secondary">{stopLabel}</Text>

@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Eraser, Undo2 } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -86,6 +88,7 @@ import { useTripProof } from "@/store/tripProof";
  * signature saving and the checks being sent.
  */
 export default function HandoffSignatureScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const { width: windowWidth } = useWindowDimensions();
@@ -361,7 +364,12 @@ export default function HandoffSignatureScreen() {
             />
 
             <View className="gap-1">
-              <Text className="text-h2 text-text-primary">{home ? "The printer signs here" : "Supplier signs here"}</Text>
+              {preview ? (
+                <View className="flex-row items-center gap-2">
+                  <Sticker name="signature" />
+                  <Text className="shrink text-h2 text-text-primary">{home ? "The printer signs here" : "The shop signs here"}</Text>
+                </View>
+              ) : <Text className="text-h2 text-text-primary">{home ? "The printer signs here" : "Supplier signs here"}</Text>}
               <Text className="text-body-lg text-text-secondary">
                 {shopDisplayName(order)} hands this job to {rider?.name?.trim() || "the GRIDGO rider"}.
               </Text>

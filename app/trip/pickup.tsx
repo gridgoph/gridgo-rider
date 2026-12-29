@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { ArtworkPanel } from "@/components/ArtworkPanel";
 import { ProductionSpecifications } from "@/components/ProductionSpecifications";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -94,6 +95,7 @@ import { useTripProof } from "@/store/tripProof";
  * checks.
  */
 export default function PickupChecklistScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
@@ -346,7 +348,12 @@ export default function PickupChecklistScreen() {
 
             {packs ? <HandoverSteps current="check" home={isHomePrinter(order)} /> : null}
 
-            {packs ? (
+            {preview ? (
+              <Text className="text-body text-text-secondary">
+                {packs ? "Count and check the unpacked pieces with the shop. Then watch them pack." : "Count the pieces and do all six checks with the shop."}
+                {" If a check fails, leave the job there. Send a photo and note to Operations."}
+              </Text>
+            ) : packs ? (
               <Text className="text-body-lg text-text-secondary">
                 Check the items before anything is packed. Count the pieces and run all six
                 checks together with the shop. Then the shop packs them in front of you. If

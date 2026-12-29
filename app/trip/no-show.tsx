@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Timer } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -52,6 +54,7 @@ const CONTACT = [
  * the wait again. If the client turns up, the rider collects as normal.
  */
 export default function CashNoShowScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
@@ -207,8 +210,8 @@ export default function CashNoShowScreen() {
                 testID="no-show-timer"
               >
                 <View className="flex-row items-center gap-2">
-                  <Timer size={20} color={colors.textSecondary} strokeWidth={2} />
-                  <Text className="text-body text-text-secondary">{waiting ? "Wait at the door" : "The wait is over"}</Text>
+                  {preview ? <Sticker name={waiting ? "clock" : "h-headset"} size={44} /> : <Timer size={20} color={colors.textSecondary} strokeWidth={2} />}
+                  <Text className="text-body text-text-secondary">{waiting ? "Wait at the door" : preview ? "Time is up" : "The wait is over"}</Text>
                 </View>
                 <Text className="text-display text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
                   {countdownLabel(secondsLeft)}

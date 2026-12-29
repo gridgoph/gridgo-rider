@@ -1,7 +1,7 @@
 import { useTripTracking } from "@/hooks/useTripTracking";
 import { useOnlineKeepAlive } from "@/hooks/useOnlineKeepAlive";
 import { useTripBubble } from "@/hooks/useTripBubble";
-import { DesignPreview, riderPreview } from "@/hooks/useDesignPreview";
+import { DesignPreview, riderPreview, useDesignPreview } from "@/hooks/useDesignPreview";
 import { useAlertStream } from "@/hooks/useAlertStream";
 import { useRiderApplyLoader } from "@/hooks/useApplyGate";
 import { useIncomingCalls } from "@/hooks/useIncomingCalls";
@@ -300,6 +300,7 @@ function PushPrompt({ ready }: { ready: boolean }) {
 
 /** Reads insets below the measured provider, not from the host window. */
 function RootStack() {
+  const preview = useDesignPreview();
   const ownerId = useSession((s) => rootStackOwner(s.user));
   const token = useThemeColors();
   const { top } = useSafeAreaInsets();
@@ -493,7 +494,7 @@ function RootStack() {
       />
       <Stack.Screen
         name="trip/no-show"
-        options={{ title: "Client not there", ...multiOriginPushedScreenOptions }}
+        options={{ title: preview ? "Client is not here" : "Client not there", ...multiOriginPushedScreenOptions }}
       />
       <Stack.Screen
         name="wallet/topup"
@@ -501,7 +502,7 @@ function RootStack() {
       />
       <Stack.Screen
         name="trip/pickup"
-        options={{ title: "Shop check", ...multiOriginPushedScreenOptions }}
+        options={{ title: preview ? "Pickup checks" : "Shop check", ...multiOriginPushedScreenOptions }}
       />
       <Stack.Screen
         name="trip/pack"
@@ -509,7 +510,7 @@ function RootStack() {
       />
       <Stack.Screen
         name="trip/handoff"
-        options={{ title: "Supplier signature", ...multiOriginPushedScreenOptions }}
+        options={{ title: preview ? "Shop signs" : "Supplier signature", ...multiOriginPushedScreenOptions }}
       />
       <Stack.Screen
         name="trip/sign-off"

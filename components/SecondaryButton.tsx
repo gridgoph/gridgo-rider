@@ -1,8 +1,10 @@
+import { Sticker } from "@/components/Sticker";
 import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Pressable, Text, View, type PressableProps } from "react-native";
 
 type Props = {
   label: string;
+  sticker?: import("@/constants/riderStickers").RiderSticker;
   onPress?: PressableProps["onPress"];
   disabled?: boolean;
   /**
@@ -16,7 +18,7 @@ type Props = {
  *
  * Stays monochrome so the single yellow CTA keeps its meaning.
  */
-export function SecondaryButton({ label, onPress, disabled, size = "default" }: Props) {
+export function SecondaryButton({ label, sticker, onPress, disabled, size = "default" }: Props) {
   const preview = useDesignPreview();
   const large = size === "large";
   const box = disabled
@@ -40,6 +42,7 @@ export function SecondaryButton({ label, onPress, disabled, size = "default" }: 
     >
       {({ pressed }) => (
         <>
+          {preview && sticker ? <Sticker name={sticker} size={26} /> : null}
           <Text style={preview ? { textAlign: "center", flexShrink: 1 } : undefined} className={large ? "text-body-lg font-bold text-text-primary" : "text-button text-text-primary"}>
             {label}
           </Text>

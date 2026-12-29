@@ -1,3 +1,4 @@
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { spacing } from "@/constants/theme";
@@ -159,6 +160,18 @@ describe("the count and six checks at the counter", () => {
     api.getOrder.mockResolvedValue(atShop);
     useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });
     useTripProof.setState({ hydrated: true, checklists: {} });
+  });
+
+  it("preview still needs every count, and a short count requires escalation", async () => {
+    await render(<DesignPreview.Provider value><PickupChecklistScreen /></DesignPreview.Provider>);
+    await screen.findByText("Business cards");
+    await answerOthers();
+    expect(actionButton()).toBeDisabled();
+    await fireEvent.changeText(cardsField(), "199");
+    await fireEvent.changeText(flyersField(), "50");
+    expect(screen.getByText("Do not transport this package")).toBeTruthy();
+    expect(actionButton()).toBeDisabled();
+    expect(api.submitPickupChecklist).not.toHaveBeenCalled();
   });
 
   it("shows one empty count per line, with the item and what is expected", async () => {

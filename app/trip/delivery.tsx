@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, View } from "react-native";
@@ -123,6 +124,7 @@ const HIDDEN = { display: "none" } as const;
  * no-show screen takes over (`/trip/no-show`).
  */
 export default function DeliveryProofScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
@@ -627,6 +629,7 @@ export default function DeliveryProofScreen() {
       <EvidenceCapture
         key={id}
         title={toOffice ? "Evidence at the office" : "Evidence at the door"}
+        photoLabel={toOffice ? "Photo at the office" : "Photo at the door"}
         purpose="GRIDGO keeps this with the job as the record that the package was handed over."
         instruction={
           toOffice
@@ -842,6 +845,15 @@ export default function DeliveryProofScreen() {
               ) : null}
 
               {cashJob && (noShowReported || receipt.stage === "at_door") ? null : evidenceCard}
+
+              {preview && !cashJob && !toOffice && order.state === "out_for_delivery" ? (
+                <SecondaryButton
+                  sticker="h-headset"
+                  label={group ? "Host is not here · Chat with GRIDGO" : "Client is not here · Chat with GRIDGO"}
+                  onPress={() => router.push("/chat")}
+                  disabled={busy || escalating}
+                />
+              ) : null}
 
               {reminderCard ? (
                 <View {...followStep.stepProps("reminder")} testID="handoff-reminder-step">
