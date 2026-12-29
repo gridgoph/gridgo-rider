@@ -116,7 +116,7 @@ const API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applica
 const UPLOAD = 'https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/ph.gridgo.rider';
 
 /** A fake Play: internal and alpha tracks, edits that commit on request, bundles that upload. */
-function fakePlay({ review, stateStatus = 200, lateReview = false, commitNeedsFlag = false, commitStatus = 200, tokenStatus = 200, uploadStatus = 200, bundleCode = 302 } = {}) {
+function fakePlay({ review, lifecycle, stateStatus = 200, lateReview = false, commitNeedsFlag = false, commitStatus = 200, tokenStatus = 200, uploadStatus = 200, bundleCode = 302 } = {}) {
   const calls = [];
   let committed = {
     internal: { track: 'internal', releases: [{ name: '1.0.302', versionCodes: ['302'], status: 'completed' }] },
@@ -144,7 +144,7 @@ function fakePlay({ review, stateStatus = 200, lateReview = false, commitNeedsFl
     }
     m = /^\/tracks\/(.+)\/releases$/.exec(path);
     if (m && options.method === 'GET') {
-      if (m[1] === 'internal') return json(200, {});
+      if (m[1] === 'internal') return lifecycle ?? { ok: true, status: 204, text: async () => '' };
       const releases = [{ releaseLifecycleState: 'RELEASE_LIFECYCLE_STATE_PUBLISHED' }];
       if (m[1] === 'private%20test' && review) releases.push({ releaseLifecycleState: 'RELEASE_LIFECYCLE_STATE_' + review });
       return json(stateStatus, { releases });
@@ -220,6 +220,20 @@ test('a review on any track stops bundle upload and notes edits before a write',
       await assert.rejects(publish({ ...release, track: 'internal' }, play.transport), /private test/);
       assert.deepEqual(play.steps(), [...reviewSteps, 'DELETE /edits/e1']);
     }
+  }
+});
+
+test('only a valid lifecycle object or a 204 can represent an empty track', async () => {
+  for (const body of ['', 'null', '[]', '{"other":true}', '{"releases":null}', '{"releases":{}}']) {
+    const lifecycle = { ok: true, status: 200, text: async () => body };
+    const play = fakePlay({ lifecycle, bundleCode: 303 });
+    await assert.rejects(publishPlayBundle(release, play.transport), /empty review status|Cannot (verify|read)/);
+    assert.deepEqual(play.steps(), [...reviewSteps.slice(0, 3), 'DELETE /edits/e1']);
+  }
+  for (const body of ['{}', '{"releases":[]}']) {
+    const lifecycle = { ok: true, status: 200, text: async () => body };
+    const play = fakePlay({ lifecycle, bundleCode: 303 });
+    assert.equal(await publishPlayBundle(release, play.transport), '• Something new.');
   }
 });
 

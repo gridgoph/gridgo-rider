@@ -220,6 +220,10 @@ function playClient(token, transport, packageName) {
       error.playMessage = message;
       throw error;
     }
+    // Empty tracks return HTTP 204. A blank 200 is not a release summary.
+    if (!text && response.status !== 204 && path.endsWith("/releases")) {
+      throw new Error("Play returned an empty review status");
+    }
     return text ? JSON.parse(text) : {};
   };
 }
@@ -245,7 +249,11 @@ async function checkReviews(play, editId) {
   if (!Array.isArray(tracks) || !tracks.length) throw new Error("Play returned no tracks to check");
   for (const { track } of tracks) {
     if (typeof track !== "string" || !track.trim()) throw new Error("Play returned a track without a name");
-    const { releases = [] } = await play("GET", `/tracks/${encodeURIComponent(track)}/releases`);
+    const result = await play("GET", `/tracks/${encodeURIComponent(track)}/releases`);
+    if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).some((key) => key !== "releases")) {
+      throw new Error(`Cannot verify the Play release list on ${track}`);
+    }
+    const { releases = [] } = result;
     if (!Array.isArray(releases)) throw new Error(`Cannot read Play releases on ${track}`);
     for (const { releaseLifecycleState: state } of releases) {
       if (state === "RELEASE_LIFECYCLE_STATE_IN_REVIEW" || state === "RELEASE_LIFECYCLE_STATE_QUEUED") {
