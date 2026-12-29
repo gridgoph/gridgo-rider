@@ -9,14 +9,13 @@ import { Sticker } from "@/components/Sticker";
 import { colors } from "@/constants/theme";
 import { formatDistanceMetres } from "@/lib/geo";
 import { openNavigation, type NavigationHandoff } from "@/lib/mapsNavigation";
-import type { RouteResult } from "@/lib/osrm";
 import type { NextStop } from "@/lib/tripNav";
 import { tripRail, type TripStepKey } from "@/lib/tripSteps";
 
 type GuideProps = {
   stop: NextStop;
   step: TripStepKey;
-  route: RouteResult | null;
+  remainingMetres: number | null;
   turns: string[];
   summary: string;
   held: boolean;
@@ -24,11 +23,11 @@ type GuideProps = {
   home: boolean;
 };
 
-export function RideGuide({ stop, step, route, turns, summary, held, starting, home }: GuideProps) {
+export function RideGuide({ stop, step, remainingMetres, turns, summary, held, starting, home }: GuideProps) {
   const atStop = step === "check" || step === "hand_over";
   const place = stop.kind === "office" ? "GRIDGO Office" : stop.kind === "shop" && home ? "the home printer" : `the ${stop.kind}`;
   const title = held ? "Pickup on hold" : starting ? "Ready to set off" : atStop ? `You're at ${place}` :
-    route?.routed ? `${formatDistanceMetres(route.distanceMetres)} to ${place}` : `Ride to ${place}`;
+    remainingMetres != null ? `${formatDistanceMetres(remainingMetres)} to ${place}` : `Ride to ${place}`;
   const detail = held ? "Wait for Operations" : starting ? "Start the delivery when you ride" :
     step === "check" ? "Finish the pickup steps below" :
     step === "hand_over" ? "Keep the package until handover is recorded" : turns[0] ?? summary;
@@ -50,7 +49,7 @@ export function RideGuide({ stop, step, route, turns, summary, held, starting, h
   );
 }
 
-export function TicketSteps({ step, held, office }: { step: TripStepKey; held: boolean; office: boolean }) {
+export function TicketSteps({ step, held, office, officePickup }: { step: TripStepKey; held: boolean; office: boolean; officePickup?: boolean }) {
   const steps = tripRail(step, held);
   return (
     <View className="gap-3" testID="trip-rail" accessible accessibilityRole="progressbar"
@@ -63,7 +62,7 @@ export function TicketSteps({ step, held, office }: { step: TripStepKey; held: b
             <View className={status === "upcoming" ? "h-1 rounded-pill bg-outline" : status === "held" ? "h-1 rounded-pill bg-error" : "h-1 rounded-pill bg-action-yellow"} />
             <Text accessibilityState={{ selected: status === "now" }}
               className={status === "now" || status === "held" ? "text-caption font-bold text-text-primary" : "text-caption text-text-secondary"}>
-              {key === "check" ? "Pick up" : key === "to_client" && office ? "To office" : label}
+              {key === "to_shop" && officePickup ? "To office" : key === "check" ? "Pick up" : key === "to_client" && office ? "To office" : label}
             </Text>
           </View>
         ))}

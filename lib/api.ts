@@ -431,6 +431,16 @@ export type Order = {
    * every cash POST must send back as `expectedVersion`.
    */
   cash?: OrderCash | null;
+  /** Paid office-to-client leg. The original sale and its cash figures stay on the order. */
+  activeTrip?: {
+    kind: "redelivery";
+    id: string;
+    pickup: OrderStop;
+    dropoff: OrderStop;
+    deliveryFeeMinor: number;
+    riderPayoutMinor: number;
+    riderCommissionBps: number;
+  } | null;
   /**
    * The four cash figures, snapshotted by the server, for the offered or
    * assigned rider only. Never computed here — see `lib/cash.ts`.
@@ -1658,16 +1668,15 @@ export async function listDispatchOffers(): Promise<{ offers: Order[]; serverTim
 export async function acceptOffer(
   orderId: string,
   offerId?: string | null,
-  cash?: { shopCashConfirmed: true; idempotencyKey: string },
+  cash?: { shopCashConfirmed?: true; idempotencyKey: string },
 ): Promise<Order> {
   const result = await request<{ order: Order }>(`/dispatch/${orderId}/accept`, {
     method: "POST",
-    // A cash accept reserves GRIDGO's share from the wallet, so it carries a
-    // key: a retry after a lost reply returns the first answer, never a second hold.
+    // Paid redelivery keeps the cash retry key without confirming another shop advance.
     ...(cash ? { headers: { "Idempotency-Key": cash.idempotencyKey } } : {}),
     body: JSON.stringify({
       ...(offerId ? { offerId } : {}),
-      ...(cash ? { shopCashConfirmed: true } : {}),
+      ...(cash?.shopCashConfirmed ? { shopCashConfirmed: true } : {}),
     }),
   });
   return result.order;

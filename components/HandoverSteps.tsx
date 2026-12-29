@@ -6,6 +6,7 @@ type Props = {
   current: HandoverStep;
   /** A home printer signs, not a shop. */
   home?: boolean;
+  office?: boolean;
 };
 
 /**
@@ -17,10 +18,10 @@ type Props = {
  * a signature is not on offer yet. It is a real sequence, so the steps are
  * numbered, on the same rail Active draws the whole job on.
  */
-export function HandoverSteps({ current, home = false }: Props) {
+export function HandoverSteps({ current, home = false, office = false }: Props) {
   const currentIndex = HANDOVER_STEPS.findIndex((item) => item.step === current);
-  const steps = home
-    ? HANDOVER_STEPS.map((item) => (item.step === "sign" ? { ...item, label: "Printer signs" } : item))
+  const steps = home || office
+    ? HANDOVER_STEPS.map((item) => (item.step === "sign" ? { ...item, label: office ? "Office signs" : "Printer signs" } : item))
     : HANDOVER_STEPS;
 
   const spoken = steps.map((item, index) =>

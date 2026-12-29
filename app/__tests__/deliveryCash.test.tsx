@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { useCashNoShow } from "@/store/cashNoShow";
@@ -256,6 +257,32 @@ beforeEach(() => {
     if (!server.receipt) throw notIssued();
     return server.receipt;
   });
+});
+
+it("prepares and signs the prepaid redelivery receipt without collecting the original cash again", async () => {
+  server.order = { ...server.order, ...redelivery };
+  api.prepareAcknowledgementReceipt.mockResolvedValueOnce({
+    ...cashReceipt, deliveryFeeMinor: 9900, grandTotalMinor: 20900,
+    lines: [{ ...cashReceipt.lines[0], unitPriceMinor: 11000, subtotalMinor: 11000 }],
+    payments: [12000, 8900].map((amountMinor, i) => ({
+      code: i ? "redelivery" : "initial", type: "digital", method: "qr_manual",
+      reference: i ? "REDELIVER-2" : "REPAY-1", amountMinor, amountReceivedMinor: null, changeMinor: null,
+    })),
+  });
+  mockUploadEvidence.mockReturnValueOnce({ result: Promise.resolve({ acknowledgement_signature: "fil_sig" }), cancel: jest.fn() });
+  api.recordDelivery.mockResolvedValueOnce({ ...server.order, state: "issue_window_open" });
+  await render(<DeliveryProofScreen />);
+  await screen.findByText(cashReceipt.arNumber);
+  expect(screen.queryByTestId("cash-collection")).toBeNull();
+  expect(api.getOrderCash).not.toHaveBeenCalled();
+  await fireEvent.changeText(screen.getByLabelText("Name of the person receiving the package"), "Recipient");
+  await fireEvent.press(screen.getByRole("button", { name: "Sign here" }));
+  await fireEvent.press(screen.getByText("Confirm delivery"));
+  await waitFor(() => expect(api.recordDelivery).toHaveBeenCalledWith("ord_1", expect.objectContaining({
+    evidenceFileId: "fil_door", receiptMode: "digital",
+    acknowledgementSignature: { fileId: "fil_sig", signerName: "Recipient", arNumber: cashReceipt.arNumber },
+  }), expect.stringMatching(/^rider-delivery-/)));
+  expect(api.collectCashAtDoor).not.toHaveBeenCalled();
 });
 
 describe("collecting the client's cash when the reply is lost (cash review P1-1)", () => {

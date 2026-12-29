@@ -120,14 +120,14 @@ export function TripPanel({
     );
   }
 
-  const party: TripChatParty = stop?.kind === "shop" ? "shop" : "client";
+  const party: TripChatParty = stop?.cardKind === "pickup" ? "shop" : "client";
   const directions = stop?.point ? navigationHandoff(stop.point) : null;
 
   const routeKey = `${trip.id}:${step}:${directions?.primary}`;
   const held = phase === "pickup_blocked";
   const details = () => router.push({ pathname: "/trip/details", params: { orderId: trip.id } });
   const label = action.kind === "none" ? "" :
-    preview && action.kind === "open" && action.route === "/trip/pickup" && !isHomePrinter(trip)
+    preview && action.kind === "open" && action.route === "/trip/pickup" && stop?.kind === "shop" && !isHomePrinter(trip)
       ? "Check with the shop"
       : preview && (action.kind === "arrive_shop" || action.kind === "arrive_destination")
         ? action.label.replace("I'm", "I am") : action.label;
@@ -142,7 +142,7 @@ export function TripPanel({
           {stop ? (
             <>
               <Text className="text-caption text-text-secondary">
-                {stop.kind === "shop"
+                {stop.cardKind === "pickup"
                   ? isHomePrinter(trip)
                     ? "Pick up at a home printer"
                     : "Pick up at"
@@ -155,6 +155,7 @@ export function TripPanel({
               </Text>
             </>
           ) : null}
+          {trip.activeTrip?.kind === "redelivery" ? <Text className="text-body text-text-secondary">Prepaid redelivery · No cash to collect</Text> : null}
           {routeSummary ? <Text className="text-body text-text-secondary">{routeSummary}</Text> : null}
           {position ? <PositionAge position={position} /> : null}
           {note && (!preview || cash !== "none" || step === "check" || step === "hand_over" || phase === "start_delivery") ? <Text className="text-body text-text-secondary">{note}</Text> : null}
@@ -165,7 +166,7 @@ export function TripPanel({
           ) : null}
         </View>
       </View>
-      {preview ? <TicketSteps step={step} held={held} office={stop?.kind === "office"} /> : null}
+      {preview ? <TicketSteps step={step} held={held} office={stop?.kind === "office" && stop.cardKind === "dropoff"} officePickup={trip.activeTrip?.kind === "redelivery"} /> : null}
 
       {/* A home printer's door: the pin is on the map, and this says it is someone's home. */}
       {stop?.kind === "shop" ? <HomePickupNote order={trip} /> : null}
@@ -178,7 +179,7 @@ export function TripPanel({
 
       {signOff ? (
         <View className="gap-1 rounded-field border-2 border-accent p-3">
-          <Text className="text-caption text-text-secondary">Say this to the shop before you ride</Text>
+          <Text className="text-caption text-text-secondary">{trip.activeTrip?.kind === "redelivery" ? "Say this at the counter before you ride" : "Say this to the shop before you ride"}</Text>
           <Text className="text-body-lg font-bold text-text-primary">{signOff}</Text>
         </View>
       ) : null}

@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RideGuide } from "@/components/RideGuide";
 import { isHomePrinter } from "@/lib/homePrinter";
-import { upcomingTurns } from "@/lib/roadTurns";
+import { roadProgress, upcomingTurns } from "@/lib/roadTurns";
 import { AttentionChip } from "@/components/AttentionChip";
 import { BrowseMap } from "@/components/BrowseMap";
 import { MapStatusStrip } from "@/components/MapStatusStrip";
@@ -34,7 +34,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, LOCATE_ROW, firstOpenView, groupListHeight, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, LOCATE_ROW, firstOpenView, groupListHeight, pickupPlaceId, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
@@ -54,7 +54,7 @@ import { routeSummaryLabel } from "@/lib/osrm";
 import { currentApproval, useApproval, useOwnApplication } from "@/hooks/useApproval";
 import { cashStage } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
-import { locationAudience, pickupLabel, stopLatLng } from "@/lib/riderOrder";
+import { locationAudience } from "@/lib/riderOrder";
 import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
 import { currentTripStep, tripRail, tripStepAction, TRIP_STEPS } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
@@ -131,7 +131,8 @@ export default function MapHomeScreen() {
   const refreshTrip = useActiveTrip((s) => s.refresh);
   const setOrder = useActiveTrip((s) => s.setOrder);
   const { phase } = useRiderAction();
-  const local = useTripArrivals((s) => (trip ? s.byOrder[trip.id] : undefined));
+  const arrivalKey = trip?.activeTrip?.id ?? trip?.id;
+  const local = useTripArrivals((s) => (arrivalKey ? s.byOrder[arrivalKey] : undefined));
   const markArrival = useTripArrivals((s) => s.mark);
   const step = approval.canWork ? currentTripStep(trip, phase, local) : null;
   const inTrip = step !== null;
@@ -414,9 +415,13 @@ export default function MapHomeScreen() {
     enabled: inTrip && Boolean(heading?.point) && Boolean(routeFrom),
   });
   const shownRoute = liveFix ? route : null;
-  const turns = useMemo(() => preview && shownRoute?.routed
-    ? upcomingTurns(shownRoute.turns, shownRoute.coordinates, tripLocation.coords)
-    : [], [preview, shownRoute, tripLocation.coords]);
+  const progress = useMemo(() => preview && shownRoute?.routed
+    ? roadProgress(shownRoute.coordinates, tripLocation.coords)
+    : null, [preview, shownRoute, tripLocation.coords]);
+  const turns = useMemo(() => upcomingTurns(shownRoute?.turns, progress), [shownRoute, progress]);
+  const remainingMetres = shownRoute && progress != null
+    ? Math.max(0, shownRoute.distanceMetres - progress)
+    : null;
 
   useEffect(() => {
     if (centeredOnMe.current || !idleLocation.coords) return;
@@ -424,19 +429,20 @@ export default function MapHomeScreen() {
     setView(firstOpenView(idleLocation.coords, DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM));
   }, [idleLocation.coords]);
 
-  // Look at the offer's shop once, when a new offer comes up.
-  const offerPickup = offer ? stopLatLng(offer.pickup) : null;
-  // Share the offer sheet's shop-to-destination route with its map. Never
+  const offerPickup = offer ? tripShop(offer) : null;
+  const offerDropoff = offer ? tripDestination(offer) : null;
+  // Share the offer sheet's pickup-to-destination route with its map. Never
   // request a route from the rider's idle location.
   const { route: offerRoute } = useRoute({
     enabled: preview && showOffer,
-    from: offerPickup,
-    to: offer ? tripDestination(offer).point : null,
+    from: offerPickup?.point ?? null,
+    to: offerDropoff?.point ?? null,
   });
   const [viewedOffer, setViewedOffer] = useState<string | null>(null);
-  if (showOffer && offer && offerPickup && viewedOffer !== offer.id) {
-    setViewedOffer(offer.id);
-    setView(viewOn(offerPickup, 14));
+  const offerLegId = offer?.activeTrip?.id ?? offer?.id;
+  if (showOffer && offerLegId && offerPickup?.point && viewedOffer !== offerLegId) {
+    setViewedOffer(offerLegId);
+    setView(viewOn(offerPickup.point, 14));
   }
 
   const audience = trip ? locationAudience(trip.state) : null;
@@ -583,7 +589,7 @@ export default function MapHomeScreen() {
           : api.tripRefusal(e, "Your arrival was not recorded. The handover screen will ask again.").message,
       );
     } finally {
-      markArrival(trip.id, action.kind === "arrive_shop" ? "shop" : "destination");
+      markArrival(trip.activeTrip?.id ?? trip.id, action.kind === "arrive_shop" ? "shop" : "destination");
       setStepBusy(false);
     }
     if (action.kind === "arrive_destination") {
@@ -616,7 +622,9 @@ export default function MapHomeScreen() {
         : !routeFrom
           ? "Waiting for your position…"
           : shownRoute
-            ? routeSummaryLabel(shownRoute)
+            ? preview && shownRoute.routed && remainingMetres == null
+              ? "Waiting for a route from your position"
+              : routeSummaryLabel(remainingMetres == null ? shownRoute : { ...shownRoute, distanceMetres: remainingMetres })
             : "Measuring the route…";
   const controls = (
     <MapStatusStrip
@@ -646,7 +654,7 @@ export default function MapHomeScreen() {
             dropoff={destination?.point ?? null}
             pickupLabel={shop?.label ?? "Shop"}
             dropoffLabel={destination?.label ?? "Client"}
-            pickupKind="shop"
+            pickupKind={shop?.kind ?? "shop"}
             dropoffKind={destination?.kind === "office" ? "office" : "client"}
             focus={heading?.cardKind ?? null}
             routeCoordinates={shownRoute?.coordinates ?? []}
@@ -674,13 +682,14 @@ export default function MapHomeScreen() {
             onSelectPlace={pickPlace}
             onGroup={setGroupIds}
             stops={
-              showOffer && offer
+              showOffer && offer && offerPickup && offerDropoff
                 ? {
-                    pickup: offerPickup,
-                    dropoff: tripDestination(offer).point,
-                    pickupLabel: pickupLabel(offer),
-                    dropoffLabel: tripDestination(offer).label,
-                    pickupId: offer.supplierId ?? null,
+                    pickup: offerPickup.point,
+                    pickupKind: offerPickup.kind === "office" ? "office" : "shop",
+                    dropoff: offerDropoff.point,
+                    pickupLabel: offerPickup.label,
+                    dropoffLabel: offerDropoff.label,
+                    pickupId: pickupPlaceId(offer) ?? null,
                   }
                 : null
             }
@@ -694,7 +703,7 @@ export default function MapHomeScreen() {
           onLayout={(event) => setTopHeight(Math.round(event.nativeEvent.layout.height))}
         >
           {preview && heading && step && step !== "done" ? (
-            <RideGuide home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} route={shownRoute} turns={turns}
+            <RideGuide home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} remainingMetres={remainingMetres} turns={turns}
               summary={summary ?? "Waiting for your position…"} held={held} starting={phase === "start_delivery"} />
           ) : controls}
           {!preview && inTrip && step !== "done" ? (

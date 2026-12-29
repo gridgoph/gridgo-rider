@@ -62,7 +62,7 @@ export default function TripMapScreen() {
           dropoff={destination?.point ?? null}
           pickupLabel={shop?.label ?? "Shop"}
           dropoffLabel={destination?.label ?? "Client"}
-          pickupKind="shop"
+          pickupKind={shop?.kind ?? "shop"}
           dropoffKind={destination?.kind === "office" ? "office" : "client"}
           focus={heading?.cardKind ?? null}
           routeCoordinates={route?.coordinates ?? []}

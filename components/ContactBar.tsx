@@ -18,7 +18,7 @@ import type { TripChatParty } from "@/lib/tripChat";
 import { useCall } from "@/store/call";
 
 type Props = {
-  trip: Pick<Order, "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & Partial<Pick<Order, "printerType" | "supplierContact">>;
+  trip: Pick<Order, "activeTrip" | "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & Partial<Pick<Order, "printerType" | "supplierContact">>;
   /** Who is at the stop: the shop until pick-up, the client after. */
   party: TripChatParty;
   /** The hand-off to the rider's maps app; omit to leave Navigate off the bar. */
@@ -41,6 +41,7 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions, wr
   const router = useRouter();
   // A group order is handed to its host, the only member calls and chat reach.
   const who = party === "shop" ? (isHomePrinter(trip) ? "the home printer" : "the shop") : `the ${receiverWord(trip)}`;
+  const destination = party === "shop" && trip.activeTrip?.kind === "redelivery" ? "GRIDGO Office" : who;
   const chatOpen = party === "shop" ? Boolean(pickupChatOf(trip)) : Boolean(deliveryChatOf(trip));
   const callOpen = callWindow(trip, party).open;
 
@@ -59,7 +60,7 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions, wr
           wrap={wrap}
           icon={Navigation}
           label={onTurns ? "Turns" : "Navigate"}
-          spoken={onTurns ? `Turns to ${who}` : `Navigate to ${who} in your maps app`}
+          spoken={onTurns ? `Turns to ${destination}` : `Navigate to ${destination} in your maps app`}
           disabled={!directions}
           onPress={onTurns ?? (() => directions && void openNavigation(directions).catch(() => undefined))}
         />

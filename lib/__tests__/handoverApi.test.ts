@@ -1,4 +1,6 @@
-import { ApiError, getHandover, recordDelivery } from "@/lib/api";
+import { redelivery } from "@/test/redelivery";
+import { cashAcceptance } from "@/lib/cash";
+import { acceptOffer, ApiError, getHandover, recordDelivery } from "@/lib/api";
 
 const originalFetch = global.fetch;
 const fetchMock = jest.fn();
@@ -32,4 +34,14 @@ it.each(["photo", "signature"] as const)("sends a leading-zero code with attache
   await expect(recordDelivery("ord_1", { evidenceType, evidenceFileId: "fil_1", otp: "012345" }))
     .resolves.toMatchObject({ state: "issue_window_open" });
   expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ evidenceType, evidenceFileId: "fil_1", otp: "012345" });
+});
+
+it("keeps cash accept retries keyed but confirms a shop advance only on the original leg", async () => {
+  respond({ order: { id: "ord_1", state: "rider_assigned" } });
+  await acceptOffer("ord_1", "first", cashAcceptance({ cash: { ...redelivery.cash, status: "due" } }, "first"));
+  await acceptOffer("ord_1", "second", cashAcceptance(redelivery, "second"));
+  const [first, second] = fetchMock.mock.calls.map(([, request]) => request);
+  expect(JSON.parse(first.body)).toEqual({ offerId: "first", shopCashConfirmed: true });
+  expect(JSON.parse(second.body)).toEqual({ offerId: "second" });
+  expect(second.headers["Idempotency-Key"]).toBe("rider-accept-second");
 });

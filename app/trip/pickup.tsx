@@ -105,6 +105,7 @@ export default function PickupChecklistScreen() {
   const needsUpdate = useCustodyNeedsUpdate(order);
   // A cash job pays the shop before the checks; the server refuses them until then.
   const orderCash = useOrderCash(order);
+  const office = order?.activeTrip?.kind === "redelivery";
   const shopUnpaid = order ? cashStage(order, orderCash.detail) === "pay_shop" : false;
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
 
@@ -346,9 +347,14 @@ export default function PickupChecklistScreen() {
               />
             ) : null}
 
-            {packs ? <HandoverSteps current="check" home={isHomePrinter(order)} /> : null}
+            {packs ? <HandoverSteps current="check" home={isHomePrinter(order)} office={office} /> : null}
 
-            {preview ? (
+            {office ? (
+              <Text className="text-body text-text-secondary">
+                Count and check every piece with office staff. {packs ? "Check unpacked, then watch them pack. " : ""}
+                If a check fails, leave the job there and report it to Operations.
+              </Text>
+            ) : preview ? (
               <Text className="text-body text-text-secondary">
                 {packs ? "Count and check the unpacked pieces with the shop. Then watch them pack." : "Count the pieces and do all six checks with the shop."}
                 {" If a check fails, leave the job there. Send a photo and note to Operations."}
@@ -380,12 +386,12 @@ export default function PickupChecklistScreen() {
                     Already packed when you arrived?
                   </Text>
                   <Text className="text-body text-text-secondary">
-                    Record it before you check, then ask the shop to unpack every piece. It goes
-                    on the shop&apos;s record.
+                    {office ? "This reports the original shop. Ask office staff to unpack every piece for the checks."
+                      : "Record it before you check, then ask the shop to unpack every piece. It goes on the shop's record."}
                   </Text>
                 </View>
                 <SecondaryButton
-                  label="The shop packed it already"
+                  label={office ? "Report early packing by the shop" : "The shop packed it already"}
                   onPress={() =>
                     router.push({ pathname: "/trip/arrived-packed", params: { orderId: order.id } })
                   }
@@ -399,7 +405,7 @@ export default function PickupChecklistScreen() {
                 tone="warning"
                 icon="triangle-alert"
                 title="Recorded: packed before your check"
-                body={`Recorded at ${formatCheckedAt(packedBeforeCheck) ?? "the counter"}. Ask the shop to unpack every piece, then check them below.`}
+                body={`Recorded at ${formatCheckedAt(packedBeforeCheck) ?? "the counter"}. Ask ${office ? "office staff" : "the shop"} to unpack every piece, then check them below.`}
               />
             ) : null}
 
@@ -483,7 +489,8 @@ export default function PickupChecklistScreen() {
                   tone="error"
                   icon="circle-x"
                   title="Do not transport this package"
-                  body="Leave it at the shop. GRIDGO records the fault against the supplier and alerts Operations — then tells you what to do next."
+                  body={office ? "Leave it at GRIDGO Office. GRIDGO records the fault against the supplier and alerts Operations."
+                    : "Leave it at the shop. GRIDGO records the fault against the supplier and alerts Operations — then tells you what to do next."}
                 />
 
                 <EvidenceCapture

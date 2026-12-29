@@ -32,7 +32,7 @@ export type RiderPay = {
 
 type PayFields = Pick<
   Order,
-  "deliveryFeeMinor" | "riderPayoutMinor" | "riderCommissionBps" | "effectiveDeliveryFeeMinor"
+  "activeTrip" | "deliveryFeeMinor" | "riderPayoutMinor" | "riderCommissionBps" | "effectiveDeliveryFeeMinor"
 >;
 
 function isMinorAmount(value: unknown): value is number {
@@ -40,11 +40,12 @@ function isMinorAmount(value: unknown): value is number {
 }
 
 export function riderPay(order: PayFields): RiderPay {
-  const deliveryFeeMinor = isMinorAmount(order.effectiveDeliveryFeeMinor)
-    ? order.effectiveDeliveryFeeMinor
-    : order.deliveryFeeMinor;
-  const payout = order.riderPayoutMinor;
-  const bps = order.riderCommissionBps;
+  const leg: PayFields = order.activeTrip?.kind === "redelivery" ? order.activeTrip : order;
+  const deliveryFeeMinor = isMinorAmount(leg.effectiveDeliveryFeeMinor)
+    ? leg.effectiveDeliveryFeeMinor
+    : leg.deliveryFeeMinor;
+  const payout = leg.riderPayoutMinor;
+  const bps = leg.riderCommissionBps;
   const shareBps = isMinorAmount(bps) && bps <= 10_000 ? bps : null;
 
   // A payout above the gross is not a split this app can explain; show the fee.

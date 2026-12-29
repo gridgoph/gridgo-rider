@@ -16,6 +16,7 @@ import {
   formatDurationSeconds,
   haversineMetres,
   isValidLatLng,
+  isRoadLine,
   straightLineGeometry,
   toLonLat,
 } from "@/lib/geo";
@@ -62,9 +63,10 @@ export function parseOsrmResponse(
   to: LatLng,
 ): RouteResult | null {
   if (data.code !== "Ok" || !data.routes?.length) return null;
-  const route = data.routes[0]!;
+  const route = data.routes[0];
+  if (!route) return null;
   const coords = route.geometry?.coordinates;
-  if (!coords || coords.length < 2) return null;
+  if (!isRoadLine(coords)) return null;
   if (!Number.isFinite(route.distance) || !Number.isFinite(route.duration)) {
     return null;
   }

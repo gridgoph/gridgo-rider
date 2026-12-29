@@ -25,7 +25,7 @@ import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import { closedFromRefusal, DISPATCH_CLOSED_TITLE, dispatchClosedSentence } from "@/lib/dispatchHours";
 import { currentApproval, useApproval } from "@/hooks/useApproval";
-import { cashAcceptKey, isCashOrder } from "@/lib/cash";
+import { cashAcceptance, isCashOrder } from "@/lib/cash";
 import { offerIdOf } from "@/lib/dispatchOffer";
 import { selectOffers } from "@/lib/riderOrder";
 import { useActiveTrip } from "@/store/activeTrip";
@@ -167,7 +167,7 @@ export default function JobsScreen() {
       // A cash accept is only reachable after the have-the-cash tick (`OfferCard`).
       setOrder(
         listed && isCashOrder(listed) && offerId
-          ? await api.acceptOffer(id, offerId, { shopCashConfirmed: true, idempotencyKey: cashAcceptKey(offerId) })
+          ? await api.acceptOffer(id, offerId, cashAcceptance(listed, offerId))
           : await api.acceptOffer(id, offerId),
       );
       // A pool read already in flight would answer without this job and take

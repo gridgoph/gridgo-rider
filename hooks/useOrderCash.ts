@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useReadVersion } from "@/hooks/useReadVersion";
 import * as api from "@/lib/api";
-import { isCashOrder } from "@/lib/cash";
+import { isCashTrip } from "@/lib/cash";
 import { isActiveTripState } from "@/lib/riderOrder";
 
 /**
@@ -15,7 +15,7 @@ import { isActiveTripState } from "@/lib/riderOrder";
  */
 export function useOrderCash(order: api.Order | null) {
   const nextRead = useReadVersion();
-  const cash = order && isCashOrder(order) && isActiveTripState(order.state) ? order : null;
+  const cash = order && isCashTrip(order) && isActiveTripState(order.state) ? order : null;
   const key = cash ? `${cash.id}|${cash.cash?.version ?? 0}|${cash.state}` : null;
   const [held, setHeld] = useState<{ key: string; detail: api.OrderCashDetail } | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);

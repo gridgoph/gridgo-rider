@@ -16,14 +16,14 @@ import { useCommissionFree } from "@/hooks/useCommissionFree";
 import { useRoute } from "@/hooks/useRoute";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
-import { cashAmountsOf, isCashOrder } from "@/lib/cash";
+import { cashAmountsOf, isCashTrip } from "@/lib/cash";
 import { offerPayLines } from "@/lib/commissionFree";
 import { offerDistanceLabel, offerSpecLine } from "@/lib/dispatchOffer";
 import { homeOfferPickup } from "@/lib/homePrinter";
 import { routeNoteBesideSummary, routeSummaryLabel } from "@/lib/osrm";
 import { pickupReadyLabel } from "@/lib/pickupReady";
-import { feeDistanceLabel, pickupLabel, stopLatLng } from "@/lib/riderOrder";
-import { tripDestination } from "@/lib/tripNav";
+import { feeDistanceLabel } from "@/lib/riderOrder";
+import { tripDestination, tripShop } from "@/lib/tripNav";
 
 /** Small enough to keep the whole decision on one screen, big enough to orient. */
 const CARD_MAP_HEIGHT = 120;
@@ -70,17 +70,18 @@ export function OfferCard({
   onAccept,
 }: Props) {
   const colors = useThemeColors();
-  const pickup = stopLatLng(offer.pickup);
+  const pickup = tripShop(offer);
+  const redelivery = pickup.kind === "office";
   const destination = tripDestination(offer);
   const dropoff = destination.point;
-  const { route, loading: routeLoading } = useRoute({ from: pickup, to: dropoff });
+  const { route, loading: routeLoading } = useRoute({ from: pickup.point, to: dropoff });
   // The normal share is stated only when the commission-free week cannot apply (`offerPayLines`).
   // `stale` and `ended` are passed in, so the memoised pay line is recomputed when either flips.
-  const { read, stale, ended } = useCommissionFree(!isCashOrder(offer));
+  const { read, stale, ended } = useCommissionFree(!isCashTrip(offer));
   const pay = offerPayLines(offer, { read, stale, ended });
   const payDetail = pay.detail;
   const routeNote = routeNoteBesideSummary(route);
-  const readyLabel = pickupReadyLabel(offer);
+  const readyLabel = redelivery ? null : pickupReadyLabel(offer);
   const specLine = offerSpecLine(offer);
   // A home printer's pin is not on the offer, so there is no route to draw:
   // say the server's rounded distance, or that the pin comes after Accept.
@@ -90,7 +91,7 @@ export function OfferCard({
     : routeLoading && !route
       ? "Measuring…"
       : routeSummaryLabel(route);
-  const cash = isCashOrder(offer);
+  const cash = isCashTrip(offer);
   const amounts = cashAmountsOf(offer);
   const [haveCash, setHaveCash] = useState(false);
   const cashReady = !cash || (amounts != null && haveCash);
@@ -104,6 +105,7 @@ export function OfferCard({
         {specLine ? <Text className="text-caption text-text-muted">{specLine}</Text> : null}
       </View>
 
+      {redelivery ? <Text className="text-body font-bold text-text-primary">Prepaid redelivery</Text> : null}
       <HomePrinterTag order={offer} />
 
       {/* The decision, on one line: what it pays and what it costs in time. */}
@@ -112,7 +114,7 @@ export function OfferCard({
           <View className="gap-0.5">
             <Text className="text-overline text-text-muted">{pay.label.toUpperCase()}</Text>
             <EarningAmount minor={pay.earnedMinor} size="h1" className="self-start" />
-            {feeDistanceLabel(offer.deliveryDistanceMeters) ? (
+            {!redelivery && feeDistanceLabel(offer.deliveryDistanceMeters) ? (
               <Text className="text-caption text-text-muted">
                 {feeDistanceLabel(offer.deliveryDistanceMeters)}
               </Text>
@@ -138,11 +140,11 @@ export function OfferCard({
       ) : null}
 
       <TripMap
-        pickup={pickup}
+        pickup={pickup.point}
         dropoff={dropoff}
-        pickupLabel={pickupLabel(offer)}
+        pickupLabel={pickup.label}
         dropoffLabel={destination.label}
-        pickupKind="shop"
+        pickupKind={pickup.kind}
         dropoffKind={destination.kind === "office" ? "office" : "client"}
         routeCoordinates={route?.coordinates ?? []}
         routeUnavailable={Boolean(route && !route.routed)}
@@ -153,7 +155,7 @@ export function OfferCard({
       {routeNote ? <Text className="text-caption text-text-muted">{routeNote}</Text> : null}
 
       <StopList
-        pickup={homePickup?.label ?? pickupLabel(offer)}
+        pickup={homePickup?.label ?? pickup.label}
         pickupNote={homePickup?.note}
         dropoff={destination.label}
       />
@@ -179,8 +181,9 @@ export function OfferCard({
         that pushed Accept under the tab bar on a 390 x 844 phone.
       */}
       <Text className="text-body text-text-secondary">
-        Accepting shares your position with the shop until pickup. There, run all six pickup
-        checks with the supplier before carrying the package.
+        {redelivery
+          ? "Accepting shares your position with the shop until pickup. Run the pickup checks at GRIDGO Office. No cash to pay or collect."
+          : "Accepting shares your position with the shop until pickup. There, run all six pickup checks with the supplier before carrying the package."}
       </Text>
 
       {/*

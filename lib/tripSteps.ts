@@ -1,7 +1,7 @@
 import type { DeliveryMilestone, Order } from "@/lib/api";
 import { formatPhp } from "@/lib/api";
 import { cashAmountsOf, type CashStage } from "@/lib/cash";
-import { endsAtOffice, type TripPhase } from "@/lib/riderOrder";
+import { endsAtOffice, isPickupCleared, type TripPhase } from "@/lib/riderOrder";
 import { receiverWord } from "@/lib/groupOrder";
 import { isHomePrinter } from "@/lib/homePrinter";
 
@@ -62,7 +62,9 @@ export function currentTripStep(
     case "pickup_checks": {
       // A checklist record (a resolved escalation, say) means the counter has
       // already been reached once on this assignment.
-      const started = Boolean(order.pickupChecklist) || atShopRecorded(order) || local.shop;
+      // The first leg's passed checklist stays on a re-offered cash order.
+      const previousPickup = order.activeTrip?.kind === "redelivery" && isPickupCleared(order);
+      const started = (Boolean(order.pickupChecklist) && !previousPickup) || atShopRecorded(order) || local.shop;
       return started ? "check" : "to_shop";
     }
     case "pickup_pack":
@@ -116,11 +118,12 @@ export function tripStepAction(
   cash: CashStage = "none",
 ): TripStepAction {
   const office = endsAtOffice(order);
+  const redelivery = order.activeTrip?.kind === "redelivery";
   // A home printer is someone's home, not a shop: the same steps, said as such.
   const home = isHomePrinter(order);
   switch (step) {
     case "to_shop":
-      return { kind: "arrive_shop", label: home ? "I'm at the home printer" : "I'm at the shop" };
+      return { kind: "arrive_shop", label: redelivery ? "I'm at GRIDGO Office" : home ? "I'm at the home printer" : "I'm at the shop" };
     case "check":
       // A cash job pays the shop first: the server refuses the checks until it has the receipt.
       if (cash === "pay_shop" && phase === "pickup_checks") {
@@ -128,10 +131,10 @@ export function tripStepAction(
       }
       if (phase === "pickup_pack") return { kind: "open", label: "Photograph the packed job", route: "/trip/pack" };
       if (phase === "pickup_sign") {
-        return { kind: "open", label: home ? "Printer signs the handoff" : "Shop signs the handoff", route: "/trip/handoff" };
+        return { kind: "open", label: redelivery ? "Get the handoff signature" : home ? "Printer signs the handoff" : "Shop signs the handoff", route: "/trip/handoff" };
       }
       if (phase === "pickup_checks") {
-        return { kind: "open", label: home ? "Start the pickup check" : "Start the shop check", route: "/trip/pickup" };
+        return { kind: "open", label: home || redelivery ? "Start the pickup check" : "Start the shop check", route: "/trip/pickup" };
       }
       return { kind: "none" };
     case "to_client":
@@ -160,6 +163,15 @@ export function tripStepNote(
   const amounts = cashAmountsOf(order);
   // A group order is handed to its host, who pays any cash for the whole group.
   const who = receiverWord(order);
+  if (order.activeTrip?.kind === "redelivery") {
+    if (step === "to_shop") return "Pick up the prepaid redelivery at GRIDGO Office.";
+    if (step === "check") {
+      if (phase === "pickup_blocked") return "Leave the package at GRIDGO Office and wait for Operations.";
+      if (phase === "pickup_pack") return "Watch the package being packed, then photograph it.";
+      if (phase === "pickup_sign") return "Ask the person handing you the package to sign.";
+      return "Count and check every piece at GRIDGO Office before pickup.";
+    }
+  }
   if (cash === "returned") return "Back at GRIDGO Office. Your shop payment is back in your wallet.";
   if (cash === "pay_shop" && step === "check" && phase === "pickup_checks") {
     return amounts

@@ -112,6 +112,7 @@ export function countdownSpoken(seconds: number): string {
  * (`durationSeconds` is always null), so this app does not invent one.
  */
 export function offerDistanceMetres(order: Order): number | null {
+  if (order.activeTrip?.kind === "redelivery") return null; // The stored distance starts at the original shop.
   const metres = order.travelEstimate?.distanceMeters ?? order.deliveryDistanceMeters ?? null;
   return typeof metres === "number" && Number.isFinite(metres) && metres >= 0 ? metres : null;
 }

@@ -16,7 +16,7 @@ import { useCommissionFree } from "@/hooks/useCommissionFree";
 import { useRoute } from "@/hooks/useRoute";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
-import { cashAmountsOf, isCashOrder } from "@/lib/cash";
+import { cashAmountsOf, isCashTrip } from "@/lib/cash";
 import { offerPayLines } from "@/lib/commissionFree";
 import { receiverWord } from "@/lib/groupOrder";
 import { homeOfferPickup } from "@/lib/homePrinter";
@@ -28,8 +28,7 @@ import {
   offerDistanceLabel,
 } from "@/lib/dispatchOffer";
 import { roadTimeEstimateLabel, type RouteResult } from "@/lib/osrm";
-import { pickupLabel, stopLatLng } from "@/lib/riderOrder";
-import { tripDestination } from "@/lib/tripNav";
+import { tripDestination, tripShop } from "@/lib/tripNav";
 
 type Props = {
   offer: Order;
@@ -80,8 +79,9 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
   const { width, fontScale } = useWindowDimensions();
   // At large type let the buttons wrap at their natural label widths.
   const largeType = width / fontScale < 300;
+  const pickup = tripShop(offer);
   const destination = tripDestination(offer);
-  const { route } = useRoute({ from: stopLatLng(offer.pickup), to: destination.point, enabled: offerRoad === undefined });
+  const { route } = useRoute({ from: pickup.point, to: destination.point, enabled: offerRoad === undefined });
   const distance = offerDistanceLabel(offer);
   const homePickup = homeOfferPickup(offer);
   const roadTime = roadTimeEstimateLabel(offerRoad === undefined ? route : offerRoad);
@@ -91,7 +91,7 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
   const expired = secondsLeft === 0;
   // A cash offer is accepted only with its four figures on screen and the
   // shop's cash confirmed in hand; a new offer starts unticked.
-  const cash = isCashOrder(offer);
+  const cash = isCashTrip(offer);
   const amounts = cashAmountsOf(offer);
   // The normal share is stated only when the commission-free week cannot apply (`offerPayLines`).
   // `stale` and `ended` are passed in, so the memoised pay line is recomputed when either flips.
@@ -167,6 +167,7 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
 
           {/* A home printer says so before anything else about the pickup. */}
           <HomePrinterTag order={offer} />
+          {pickup.kind === "office" ? <Text className="text-body font-bold text-text-primary">Prepaid redelivery</Text> : null}
 
           {cash ? (
             amounts ? (
@@ -203,7 +204,7 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
           ) : null}
 
           <StopList
-            pickup={homePickup?.label ?? pickupLabel(offer)}
+            pickup={homePickup?.label ?? pickup.label}
             pickupNote={homePickup?.note}
             dropoff={destination.label}
           />

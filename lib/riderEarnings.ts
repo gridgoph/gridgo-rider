@@ -1,4 +1,5 @@
 import type { Order } from "@/lib/api";
+import { dropoffLabel } from "@/lib/riderOrder";
 import { riderPay, riderPayDetail } from "@/lib/riderPay";
 
 /**
@@ -94,7 +95,7 @@ export function summariseEarnings(
     entries.push({
       orderId: order.id,
       title: order.title,
-      dropoff: order.dropoff?.label?.trim() || order.address || "Client address",
+      dropoff: dropoffLabel(order),
       at: deliveredAt(order),
       feeMinor: pay.earnedMinor,
       deliveryFeeMinor: pay.deliveryFeeMinor,

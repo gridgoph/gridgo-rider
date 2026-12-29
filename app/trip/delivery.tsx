@@ -64,7 +64,7 @@ import {
   owesAcknowledgementReceipt,
 } from "@/lib/riderOrder";
 import { riderRefusal, type RiderRefusal } from "@/lib/riderRefusals";
-import { cashAmountsOf, isCashOrder, newIdempotencyKey } from "@/lib/cash";
+import { cashAmountsOf, isCashOrder, isCashTrip, newIdempotencyKey } from "@/lib/cash";
 import { groupOrderOf, receiverWord } from "@/lib/groupOrder";
 import { useActiveTrip } from "@/store/activeTrip";
 
@@ -283,7 +283,7 @@ export default function DeliveryProofScreen() {
   // Hidden while the balance or the code holds the package: the rider has just
   // been told not to hand anything over, so the receipt is not held either.
   const receiptCard = Boolean(order && owesAcknowledgementReceipt(order) && !balanceHeld && !codeHeld);
-  const cashJob = order ? isCashOrder(order) : false;
+  const cashJob = isCashTrip(order);
   const amounts = cashAmountsOf(order);
   const orderCash = useOrderCash(cashJob ? order : null);
   const noShow = useCashNoShowRecord(cashJob ? id : null, order, orderCash.detail);
@@ -523,7 +523,7 @@ export default function DeliveryProofScreen() {
       };
       // A cash delivery settles money, so it carries a key; the same body keeps the same key.
       const bodyText = JSON.stringify(body);
-      const key = cashJob ? (deliveryKey?.body === bodyText ? deliveryKey.key : newIdempotencyKey("delivery")) : undefined;
+      const key = isCashOrder(order) ? (deliveryKey?.body === bodyText ? deliveryKey.key : newIdempotencyKey("delivery")) : undefined;
       if (key) setDeliveryKey({ body: bodyText, key });
       const updated = key ? await api.recordDelivery(order.id, body, key) : await api.recordDelivery(order.id, body);
       // Adopted here as well, so the receipt is gone before the screen is.

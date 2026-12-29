@@ -33,7 +33,7 @@ export type JobProgress = {
   dropoffDone: boolean;
 };
 
-type ProgressOrder = Pick<Order, "fulfillmentMode"> & Partial<Pick<Order, "handoverFlow">>;
+type ProgressOrder = Pick<Order, "fulfillmentMode" | "activeTrip"> & Partial<Pick<Order, "handoverFlow">>;
 
 /** Index of the step the phase is on; past the end once the job is closed. */
 function currentIndex(phase: TripPhase, packs: boolean, total: number): number {
@@ -61,7 +61,10 @@ export function jobProgress(order: ProgressOrder, phase: TripPhase): JobProgress
   const office = endsAtOffice(order);
   const labels: { key: JobStep["key"]; label: string }[] = [
     ...(packs
-      ? HANDOVER_STEPS.map((item) => ({ key: item.step, label: item.label }))
+      ? HANDOVER_STEPS.map((item) => ({
+          key: item.step,
+          label: item.step === "sign" && order.activeTrip?.kind === "redelivery" ? "Office signs" : item.label,
+        }))
       : [{ key: "check" as const, label: "Check and sign" }]),
     { key: "set_off", label: "Set off" },
     { key: "hand_over", label: office ? "Drop off" : "Hand over" },

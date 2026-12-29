@@ -226,7 +226,10 @@ export default function TripDetailsScreen() {
   }
 
   const chip = trip ? orderStateChip(trip) : null;
-  const cta = primaryActionLabel(phase, trip ? endsAtOffice(trip) : false);
+  const officePickup = trip?.activeTrip?.kind === "redelivery";
+  const cta = officePickup && phase === "pickup_checks" ? "Start the pickup check"
+    : officePickup && phase === "pickup_sign" ? "Get the handoff signature"
+    : primaryActionLabel(phase, trip ? endsAtOffice(trip) : false);
   const signOff = trip && owesSignOff(trip) ? signOffPrompt(trip) : null;
   // Calls ride beside the conversations: the same two people, a narrower window.
   const clientCall = callWindow(trip, "client");
@@ -303,7 +306,14 @@ export default function TripDetailsScreen() {
               {phase === "start_delivery" ? (
                 <TripActionNotice orderId={trip.id} step="start" onRetry={openPrimary} />
               ) : null}
-              {phase === "pickup_checks" && ridersPack(trip) ? (
+              {officePickup && phase === "pickup_checks" ? (
+                <InlineNotice
+                  tone="info"
+                  icon="info"
+                  title="Prepaid redelivery"
+                  body="Run all six checks at GRIDGO Office. No cash to pay or collect."
+                />
+              ) : phase === "pickup_checks" && ridersPack(trip) ? (
                 <InlineNotice
                   tone="info"
                   icon="info"
@@ -324,7 +334,7 @@ export default function TripDetailsScreen() {
                   tone="info"
                   icon="info"
                   title="Watch them pack it"
-                  body="Your check is recorded. Stay at the counter while the shop packs the pieces you checked, then photograph the packed job."
+                  body={officePickup ? "Watch office staff pack the pieces you checked, then photograph the package." : "Your check is recorded. Stay at the counter while the shop packs the pieces you checked, then photograph the packed job."}
                 />
               ) : null}
 
@@ -332,8 +342,8 @@ export default function TripDetailsScreen() {
                 <InlineNotice
                   tone="info"
                   icon="info"
-                  title="The shop signs next"
-                  body="The packed photo is saved. Hand your phone to the shop to sign — then the package is yours to carry."
+                  title={officePickup ? "Office staff sign next" : "The shop signs next"}
+                  body={officePickup ? "Ask the person handing you the package to sign before you carry it." : "The packed photo is saved. Hand your phone to the shop to sign — then the package is yours to carry."}
                 />
               ) : null}
 
@@ -342,7 +352,7 @@ export default function TripDetailsScreen() {
                   tone="error"
                   icon="circle-x"
                   title="Pickup blocked. Operations has been alerted."
-                  body={`${checklistSummary(trip) ?? "A pickup check failed."} GRIDGO has logged it against the supplier and raised it with Operations and the founder. Leave the package at the shop and wait — you will get an alert here with what to do next.`}
+                  body={officePickup ? "Leave the package at GRIDGO Office and wait for Operations." : `${checklistSummary(trip) ?? "A pickup check failed."} GRIDGO has logged it against the supplier and raised it with Operations and the founder. Leave the package at the shop and wait — you will get an alert here with what to do next.`}
                 />
               ) : null}
 
@@ -454,7 +464,7 @@ export default function TripDetailsScreen() {
                 dropoff={destination?.point ?? null}
                 pickupLabel={shop?.label ?? "Shop"}
                 dropoffLabel={destination?.label ?? "Client"}
-                pickupKind="shop"
+                pickupKind={shop?.kind ?? "shop"}
                 dropoffKind={destination?.kind === "office" ? "office" : "client"}
                 focus={heading?.cardKind ?? null}
                 routeCoordinates={route?.coordinates ?? []}

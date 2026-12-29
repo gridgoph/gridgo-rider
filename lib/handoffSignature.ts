@@ -33,7 +33,7 @@ export type SignatureDraft = {
   storedFileId: string | null;
 };
 
-type HandoffOrder = Pick<Order, "supplierContact"> & Partial<Pick<Order, "printerType" | "pickup">>;
+type HandoffOrder = Pick<Order, "supplierContact" | "activeTrip"> & Partial<Pick<Order, "printerType" | "pickup">>;
 
 /**
  * The name to offer first: whoever the shop profile says is at the counter.
@@ -41,7 +41,7 @@ type HandoffOrder = Pick<Order, "supplierContact"> & Partial<Pick<Order, "printe
  * starts empty and asks who handed the job over (`signerCopy`).
  */
 export function defaultSignerName(order: HandoffOrder): string {
-  if (isHomePrinter(order)) return "";
+  if (order.activeTrip?.kind === "redelivery" || isHomePrinter(order)) return "";
   return order.supplierContact?.contactName?.trim() ?? "";
 }
 
@@ -50,6 +50,7 @@ export function defaultSignerName(order: HandoffOrder): string {
  * A home printer's "shop name" is only its barangay, so it is called what it is.
  */
 export function shopDisplayName(order: HandoffOrder): string {
+  if (order.activeTrip?.kind === "redelivery") return order.activeTrip.pickup?.label?.trim() || "GRIDGO Office";
   if (isHomePrinter(order)) return "The home printer";
   return order.supplierContact?.shopName?.trim() || order.pickup?.label?.trim() || "The shop";
 }

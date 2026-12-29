@@ -1,4 +1,4 @@
-import { formatDistanceMetres, fromLonLat, haversineMetres, isValidLatLng, type LatLng, type LonLat } from "@/lib/geo";
+import { formatDistanceMetres, fromLonLat, haversineMetres, isRoadLine, isValidLatLng, type LatLng, type LonLat } from "@/lib/geo";
 
 type RoadStep = {
   distance?: number;
@@ -46,8 +46,8 @@ export function roadTurns(leg?: RoadLeg): Turn[] {
  * fix onto the beginning of the road line. Hide guidance off-route and never
  * skip ahead to the return side of a long loop.
  */
-export function upcomingTurns(turns: Turn[] | undefined, coordinates: LonLat[], fix: LatLng | null): string[] {
-  if (!turns?.length || !isValidLatLng(fix)) return [];
+export function roadProgress(coordinates: LonLat[], fix: LatLng | null): number | null {
+  if (!isValidLatLng(fix) || !isRoadLine(coordinates)) return null;
   let distance = Infinity;
   let along = 0;
   let travelled = 0;
@@ -55,12 +55,12 @@ export function upcomingTurns(turns: Turn[] | undefined, coordinates: LonLat[], 
   for (let i = 1; i < coordinates.length && travelled <= 150; i++) {
     const start = fromLonLat(coordinates[i - 1]!);
     const end = fromLonLat(coordinates[i]!);
-    if (!isValidLatLng(start) || !isValidLatLng(end)) return [];
     const x = (end.lng - start.lng) * scale;
     const y = end.lat - start.lat;
     const length = haversineMetres(start, end);
-    if (!length) continue;
-    const fraction = ((fix.lng - start.lng) * scale * x + (fix.lat - start.lat) * y) / (x * x + y * y);
+    const fraction = length
+      ? ((fix.lng - start.lng) * scale * x + (fix.lat - start.lat) * y) / (x * x + y * y)
+      : 0;
     const t = Math.min(1, Math.max(0, fraction));
     const gap = haversineMetres(fix, { lat: start.lat + y * t, lng: start.lng + (end.lng - start.lng) * t });
     if (gap < distance) {
@@ -69,7 +69,11 @@ export function upcomingTurns(turns: Turn[] | undefined, coordinates: LonLat[], 
     }
     travelled += length;
   }
-  if (distance > 35) return [];
+  return distance > 35 ? null : along;
+}
+
+export function upcomingTurns(turns: Turn[] | undefined, along: number | null): string[] {
+  if (!turns?.length || along == null) return [];
   return turns.filter((turn) => turn.atMetres >= along)
     .map((turn) => `${formatDistanceMetres(turn.atMetres - along)} · ${turn.instruction}`);
 }

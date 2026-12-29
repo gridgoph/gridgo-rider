@@ -53,6 +53,7 @@ export default function PackedPhotoScreen() {
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
   // A step this build is too old for shows the update; the trip stays as it is.
+  const office = order?.activeTrip?.kind === "redelivery";
   const needsUpdate = useCustodyNeedsUpdate(order);
   const [actionBarHeight, setActionBarHeight] = useState(0);
   // The clock "today" is read against, fixed when the screen opens.
@@ -138,7 +139,7 @@ export default function PackedPhotoScreen() {
           <>
             <TripStepHeader order={order} stopKind="pickup" stopLabel={pickupLabel(order)} />
 
-            <HandoverSteps current="pack" home={isHomePrinter(order)} />
+            <HandoverSteps current="pack" home={isHomePrinter(order)} office={office} />
 
             <PassedChecksSummary
               flow="rider_packs"
@@ -149,7 +150,7 @@ export default function PackedPhotoScreen() {
             <View className="gap-1">
               <Text className="text-h2 text-text-primary">Pack it in front of you</Text>
               <Text className="text-body-lg text-text-secondary">
-                Watch the shop pack the pieces you just checked into the materials you checked.
+                Watch {office ? "office staff" : "the shop"} pack the pieces you just checked into the materials you checked.
                 Nothing is swapped or added once packing starts.
               </Text>
             </View>
@@ -159,7 +160,7 @@ export default function PackedPhotoScreen() {
                 tone="success"
                 icon="circle-check"
                 title="Packed photo saved"
-                body={`GRIDGO has the packed photo from ${formatCheckedAt(packedPhotoAt(order), openedAtMs) ?? "this check"}. The shop signs next.`}
+                body={`GRIDGO has the packed photo from ${formatCheckedAt(packedPhotoAt(order), openedAtMs) ?? "this check"}. ${office ? "Office staff sign next." : "The shop signs next."}`}
               />
             ) : (
               <EvidenceCapture
@@ -199,7 +200,7 @@ export default function PackedPhotoScreen() {
         onHeight={setActionBarHeight}
         note={
           ready
-            ? (blocked ?? "The packed photo is saved. Next, the shop signs on your phone.")
+            ? (blocked ?? (office ? "The packed photo is saved. Office staff sign next." : "The packed photo is saved. Next, the shop signs on your phone."))
             : null
         }
       >

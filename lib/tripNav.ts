@@ -2,7 +2,7 @@
  * Where the rider rides next, and what the map should pin.
  *
  * Two legs, always in this order:
- *   1. GPS → the assigned print shop (collect the job)
+ *   1. GPS → the assigned print shop or the paid redelivery pickup at GRIDGO Office
  *   2. GPS → the client, or GRIDGO Office when the client collects there
  *
  * Shop coordinates come from the order. The office pin is the one GRIDGO
@@ -43,15 +43,16 @@ export function isGridgoOfficePoint(point: LatLng | null | undefined): boolean {
  *
  * The API projects `dropoff` as the effective destination, and a delivery
  * pin's `point` is that same final pin (`docs/DELIVERY_PIN_API.md`). The pin
- * wins when both are present, so navigation can never follow a stale stop.
+ * wins on ordinary orders. A prepaid redelivery supplies its own pair of stops.
  */
 export function tripDestination(
   order: Pick<
     Order,
-    "dropoff" | "address" | "fulfillmentMode" | "dropoffConfirmation" | "deliveryPin"
+    "activeTrip" | "dropoff" | "address" | "fulfillmentMode" | "dropoffConfirmation" | "deliveryPin"
   >,
 ): NextStop {
-  if (order.fulfillmentMode === "pickup" || isGridgoOfficePoint(stopLatLng(order.dropoff))) {
+  const leg = order.activeTrip?.kind === "redelivery" ? order.activeTrip : null;
+  if (!leg && (order.fulfillmentMode === "pickup" || isGridgoOfficePoint(stopLatLng(order.dropoff)))) {
     return {
       kind: "office",
       cardKind: "dropoff",
@@ -63,8 +64,8 @@ export function tripDestination(
     };
   }
   const pin = order.deliveryPin;
-  const pinPoint = stopLatLng(pin?.point);
-  const point = pinPoint ?? stopLatLng(order.dropoff);
+  const pinPoint = leg ? null : stopLatLng(pin?.point);
+  const point = leg ? stopLatLng(leg.dropoff) : pinPoint ?? stopLatLng(order.dropoff);
   const confirmed =
     pin?.status === "confirmed" || (!pin && order.dropoffConfirmation?.status === "confirmed");
   return {
@@ -83,8 +84,19 @@ export function tripDestination(
 }
 
 export function tripShop(
-  order: Pick<Order, "pickup" | "zone"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
+  order: Pick<Order, "pickup" | "zone" | "activeTrip"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
 ): NextStop {
+  if (order.activeTrip?.kind === "redelivery") {
+    return {
+      kind: "office",
+      cardKind: "pickup",
+      point: stopLatLng(order.activeTrip.pickup),
+      label: pickupLabel(order),
+      overline: "NEXT STOP · GRIDGO OFFICE",
+      heading: "Pick up the prepaid redelivery at the GRIDGO counter",
+      navTitle: "TO GRIDGO OFFICE",
+    };
+  }
   if (isHomePrinter(order)) {
     return {
       kind: "shop",

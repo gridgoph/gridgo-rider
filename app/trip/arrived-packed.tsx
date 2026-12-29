@@ -70,7 +70,9 @@ export default function ArrivedPackedSheet() {
   return (
     <ConfirmSheetBody
       question="Record that it was already packed?"
-      body={`GRIDGO notes on ${isHomePrinter(order) ? "the home printer" : shopDisplayName(order)}'s record that the job was packed before you could check it, and tells Operations. This cannot be undone.`}
+      body={order.activeTrip?.kind === "redelivery"
+        ? "GRIDGO records this against the original shop and tells Operations. This cannot be undone."
+        : `GRIDGO notes on ${isHomePrinter(order) ? "the home printer" : shopDisplayName(order)}'s record that the job was packed before you could check it, and tells Operations. This cannot be undone.`}
       confirmLabel="Yes, it was packed"
       cancelLabel="Not packed"
       busy={busy}
@@ -88,7 +90,7 @@ export default function ArrivedPackedSheet() {
         />
       ) : (
         <Text className="text-caption text-text-muted">
-          You still check every piece. Ask the shop to unpack it, then run the six checks.
+          You still check every piece. Ask {order.activeTrip?.kind === "redelivery" ? "office staff" : "the shop"} to unpack it, then run the six checks.
         </Text>
       )}
     </ConfirmSheetBody>

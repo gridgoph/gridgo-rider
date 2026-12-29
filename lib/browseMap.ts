@@ -7,7 +7,7 @@
  */
 
 import type { Order } from "@/lib/api";
-import type { DirectoryShop } from "@/lib/directoryShops";
+import { GRIDGO_OFFICE_PLACE_ID, type DirectoryShop } from "@/lib/directoryShops";
 import type { LatLng } from "@/lib/geo";
 import type { MapPlace, MapView } from "@/lib/mapHtml";
 import { chipSize, type GroupablePin } from "@/lib/pinGroups";
@@ -35,20 +35,23 @@ export function shopsToMapPlaces(
   }));
 }
 
-/**
- * Orders waiting at each shop for this rider, keyed by the shop's supplier id
- * (the catalog's pin id): the offer in front of them and the job in hand. The
- * API shows a rider no one else's offers, so this never counts the pool.
- */
+/** Pin the office for paid redelivery even though the original supplier is still on the order. */
+export function pickupPlaceId(order: Pick<Order, "supplierId" | "activeTrip">) {
+  return order.activeTrip?.kind === "redelivery" ? GRIDGO_OFFICE_PLACE_ID : order.supplierId;
+}
+
+/** Count the offer and the job in hand once per order at the actual pickup. */
 export function shopOrderBadges(
-  orders: readonly (Pick<Order, "id" | "supplierId"> | null | undefined)[],
+  orders: readonly (Pick<Order, "id" | "supplierId" | "activeTrip"> | null | undefined)[],
 ): Record<string, number> {
   const seen = new Set<string>();
   const badges: Record<string, number> = {};
   for (const order of orders) {
-    if (!order?.supplierId || seen.has(order.id)) continue;
+    if (!order || seen.has(order.id)) continue;
+    const id = pickupPlaceId(order);
+    if (!id) continue;
     seen.add(order.id);
-    badges[order.supplierId] = (badges[order.supplierId] ?? 0) + 1;
+    badges[id] = (badges[id] ?? 0) + 1;
   }
   return badges;
 }

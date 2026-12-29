@@ -9,7 +9,7 @@ import { checkDefinition } from "@/lib/pickupChecklist";
 import { recordedCountLines, verdictLabel } from "@/lib/pickupCount";
 
 type Props = {
-  order: Pick<Order, "pickupChecklist" | "pickupCountItems">;
+  order: Pick<Order, "activeTrip" | "pickupChecklist" | "pickupCountItems">;
 };
 
 /**
@@ -34,7 +34,7 @@ export function PickupBlockedPanel({ order }: Props) {
         tone="error"
         icon="circle-x"
         title="Pickup blocked. Operations has been alerted."
-        body="Leave the package at the shop. Operations and the shop have what you found. When it is sorted you get an alert here — then count and check again from the start."
+        body={order.activeTrip?.kind === "redelivery" ? "Leave the package at GRIDGO Office and wait for Operations." : "Leave the package at the shop. Operations and the shop have what you found. When it is sorted you get an alert here — then count and check again from the start."}
       />
 
       <View className="gg-card-flush" accessibilityRole="summary">

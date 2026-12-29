@@ -26,6 +26,15 @@ export function isValidLatLng(point: LatLng | null | undefined): point is LatLng
   );
 }
 
+/** Validate the full OSRM line before either the map or the guide selects a point. */
+export function isRoadLine(value: unknown): value is LonLat[] {
+  if (!Array.isArray(value) || value.length < 2) return false;
+  for (const position of value) {
+    if (!Array.isArray(position) || position.length < 2 || !isValidLatLng(fromLonLat(position))) return false;
+  }
+  return true;
+}
+
 /** App coords → OSRM / GeoJSON order. */
 export function toLonLat(point: LatLng): LonLat {
   return [point.lng, point.lat];

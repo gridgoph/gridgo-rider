@@ -38,17 +38,21 @@ type Props = {
  */
 export const TripStepHeader = memo(function TripStepHeader({ order, stopLabel, stopKind, navigate = false }: Props) {
   const preview = useDesignPreview();
+  const officePickup = stopKind === "pickup" && order.activeTrip?.kind === "redelivery";
   return (
     <View className="gap-1">
       <Text className="text-overline text-text-muted">
-        {stopKind === "pickup" ? (isHomePrinter(order) ? "AT THE HOME PRINTER" : "AT THE SHOP") : "AT THE DOOR"}
+        {officePickup ? "AT GRIDGO OFFICE" : stopKind === "pickup" ? (isHomePrinter(order) ? "AT THE HOME PRINTER" : "AT THE SHOP") : "AT THE DOOR"}
       </Text>
       {preview ? (
         <View className="flex-row items-center gap-3">
-          <Sticker name={stopKind === "pickup" ? "store" : "pin"} size={40} />
+          <Sticker name={stopKind === "pickup" && !officePickup ? "store" : "pin"} size={40} />
           <Text className="min-w-0 flex-1 text-h2 text-text-primary">{order.title}</Text>
         </View>
       ) : <Text className="text-h2 text-text-primary">{order.title}</Text>}
+      {order.activeTrip?.kind === "redelivery" ? (
+        <Text className="text-body text-text-secondary">Prepaid redelivery · No cash to collect</Text>
+      ) : null}
       <OrderReference id={order.id} />
       <DeliveryPart order={order} />
       <Text className="text-body-lg text-text-secondary">{stopLabel}</Text>

@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import type { Order } from "@/lib/api";
 import * as api from "@/lib/api";
@@ -178,6 +179,14 @@ describe("client delivery pin", () => {
     version: 3, status: "confirmed" as const, requestedAt: "2026-10-15T05:00:00Z",
     confirmedAt: "2026-10-15T06:00:00Z", point: pinPoint, notes: "", receiverName: "Alex", changeUsed: true,
   };
+
+  it("uses the paid leg over the original shop and pin, including for a home printer", () => {
+    const job = order({ ...redelivery, printerType: "home", deliveryPin: pin, dropoff: pinPoint });
+    expect(tripShop(job)).toMatchObject({ kind: "office", cardKind: "pickup", label: "GRIDGO Office" });
+    expect(tripDestination(job)).toMatchObject({
+      kind: "client", cardKind: "dropoff", label: "Dropoff", point: { lat: 7.07, lng: 125.61 },
+    });
+  });
 
   it("navigates to the final pin and names the receiver", () => {
     const stop = nextStop(order({ state: "out_for_delivery", deliveryPin: pin }), "delivery_proof");

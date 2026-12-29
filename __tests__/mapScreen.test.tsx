@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import { DesignPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { AppState, Platform } from "react-native";
@@ -683,6 +684,46 @@ describe("the map home", () => {
     });
   });
 
+  it("offers prepaid redelivery from the office and keeps custody separate from the original cash return", async () => {
+    const offer = { ...offered, ...redelivery };
+    const accepted: Order = {
+      ...offer, riderId: rider.id, state: "rider_assigned", handoverFlow: "rider_packs",
+      pickupChecklist: {
+        status: "passed", completedBy: rider.id, completedAt: "2026-11-17T01:00:00Z",
+        checks: [], evidenceFileIds: [], failureNote: null, escalationId: null, signOffPrompt: null,
+      },
+    };
+    useTripArrivals.setState({ byOrder: { [offer.id]: { shop: true, destination: true } } });
+    api.listDispatchOffers.mockResolvedValueOnce({ offers: [offer], serverTime: SERVER_NOW });
+    api.acceptOffer.mockResolvedValue(accepted);
+    api.recordShopMilestone.mockResolvedValue(accepted);
+    setRiderOnline(rider.id, true);
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    const sheet = within(await screen.findByTestId("offer-sheet"));
+    expect(sheet.getByText("GRIDGO Office")).toBeTruthy();
+    expect(sheet.getByText("Prepaid redelivery")).toBeTruthy();
+    expect(sheet.getByText("₱71.20")).toBeTruthy();
+    expect(sheet.queryByTestId("cash-offer-have-cash")).toBeNull();
+    expect(sheet.queryByText(/from shop to drop-off/)).toBeNull();
+    expect(screen.getByTestId("map-badges")).toHaveTextContent("gridgo-office:1");
+    await fireEvent.press(sheet.getByText("Accept"));
+    expect(api.acceptOffer).toHaveBeenCalledWith(offer.id, "dof_1", { idempotencyKey: "rider-accept-dof_1" });
+    const { lat, lng } = redelivery.activeTrip.pickup;
+    expect(mockTripMapProps).toMatchObject({
+      pickup: { lat, lng }, pickupKind: "office", dropoff: { lat: 7.07, lng: 125.61 }, focus: "pickup",
+    });
+    await fireEvent.press(screen.getByText("I am at GRIDGO Office"));
+    await fireEvent.press(screen.getByText("Start the pickup check"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/pickup", params: { orderId: offer.id } });
+    expect(api.getOrderCash).not.toHaveBeenCalled();
+    await act(async () => useActiveTrip.getState().setOrder({ ...accepted, state: "out_for_delivery" }));
+    expect(screen.getByText("I am at the client")).toBeTruthy();
+    await act(async () => useActiveTrip.getState().setOrder({ ...accepted, state: "issue_window_open" }));
+    expect(screen.getByText("Delivered")).toBeTruthy();
+    expect(screen.getByText("₱71.20")).toBeTruthy();
+    expect(screen.queryByText(/back in your wallet/)).toBeNull();
+  });
+
   it("preview goes online and accepts the same reserved offer from its sticker sheet", async () => {
     const accepted = order({ id: "ord_offer", state: "rider_assigned", riderId: rider.id });
     api.acceptOffer.mockResolvedValue(accepted);
@@ -916,6 +957,22 @@ describe("on a job", () => {
     expect(screen.getByTestId("trip-rail")).toBeTruthy();
     expect(screen.getByLabelText(/Trip step 1 of 4: To shop/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "I'm at the shop" })).toBeTruthy();
+  });
+
+  it("uses the same live progress for the heading, turn list and ticket", async () => {
+    useActiveTrip.setState({ order: { ...assigned, pickup: { lat: 7.001, lng: 125.0004, label: "Pickup" } } });
+    mockRouteResult.route = { routed: true, coordinates: [[125, 7], [125.0004, 7], [125.0004, 7.001]],
+      distanceMetres: 155, durationSeconds: 50, turns: [{ atMetres: 44, instruction: "Turn left" },
+        { atMetres: 155, instruction: "Reach your stop" }] };
+    useTripLocation.setState({ coords: { lat: 7.0001, lng: 125.0004 }, fixAtMs: Date.now(), permission: "granted", accuracy: 10 });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    const guide = screen.getByTestId("ride-guide");
+    expect(guide).toHaveTextContent(/100 m to the shop/);
+    expect(guide).toHaveTextContent(/100 m · Reach your stop/);
+    expect(screen.getByTestId("trip-panel")).toHaveTextContent(/100 m · 1 min/);
+    await fireEvent.press(screen.getByText("Turns"));
+    expect(screen.queryByText(/155 m/)).toBeNull();
+    expect(screen.queryByText(/Turn left/)).toBeNull();
   });
 
   it("preview provides turns, the real arrival and the existing pickup check", async () => {

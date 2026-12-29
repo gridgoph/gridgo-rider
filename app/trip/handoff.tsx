@@ -150,7 +150,9 @@ export default function HandoffSignatureScreen() {
   const mode = order ? countMode(order) : ({ kind: "legacy" } as const);
   // A home printer has no name on file for the rider, so the field asks who handed it over.
   const signer = signerCopy(order ?? {});
+  const office = order?.activeTrip?.kind === "redelivery";
   const home = order ? isHomePrinter(order) : false;
+  const handoffParty = office ? "office staff" : home ? "the printer" : "the shop";
   const packs = order ? ridersPack(order) : false;
   const inspected = order ? Boolean(currentInspectionId(order)) : false;
   const packed = order ? packedPhotoStored(order) : false;
@@ -355,7 +357,7 @@ export default function HandoffSignatureScreen() {
           <>
             <TripStepHeader order={order} stopKind="pickup" stopLabel={pickupLabel(order)} />
 
-            {packs ? <HandoverSteps current="sign" home={home} /> : null}
+            {packs ? <HandoverSteps current="sign" home={home} office={office} /> : null}
 
             <PassedChecksSummary
               checkedAt={checkedAt}
@@ -367,16 +369,16 @@ export default function HandoffSignatureScreen() {
               {preview ? (
                 <View className="flex-row items-center gap-2">
                   <Sticker name="signature" />
-                  <Text className="shrink text-h2 text-text-primary">{home ? "The printer signs here" : "The shop signs here"}</Text>
+                  <Text className="shrink text-h2 text-text-primary">{office ? "Office staff sign here" : home ? "The printer signs here" : "The shop signs here"}</Text>
                 </View>
-              ) : <Text className="text-h2 text-text-primary">{home ? "The printer signs here" : "Supplier signs here"}</Text>}
+              ) : <Text className="text-h2 text-text-primary">{office ? "Office staff sign here" : home ? "The printer signs here" : "Supplier signs here"}</Text>}
               <Text className="text-body-lg text-text-secondary">
                 {shopDisplayName(order)} hands this job to {rider?.name?.trim() || "the GRIDGO rider"}.
               </Text>
               <WhyWeAsk>
                 {packs
-                  ? `The name and signature are GRIDGO's record that ${home ? "the printer" : "the shop"} handed this job over after the unpacked check and the packing you watched.`
-                  : `The name and signature are GRIDGO's record that ${home ? "the printer" : "the shop"} handed this job over after the six checks.`}
+                  ? `The name and signature are GRIDGO's record that ${handoffParty} handed this job over after the unpacked check and the packing you watched.`
+                  : `The name and signature are GRIDGO's record that ${handoffParty} handed this job over after the six checks.`}
               </WhyWeAsk>
             </View>
 
@@ -404,11 +406,11 @@ export default function HandoffSignatureScreen() {
                 onStrokesChange={strokesChanged}
                 onDrawingChange={setDrawing}
                 hint={
-                  home
+                  home || office
                     ? "Turn the phone to the person handing it over and ask them to sign on the line."
                     : "Turn the phone to the supplier and ask them to sign on the line."
                 }
-                accessibilityHint="Draw the supplier's signature with your finger"
+                accessibilityHint={office ? "Sign with your finger" : "Draw the supplier's signature with your finger"}
               />
 
               <View className="flex-row items-center justify-between gap-3">
