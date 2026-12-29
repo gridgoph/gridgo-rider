@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { ArtworkPanel } from "@/components/ArtworkPanel";
 import { ProductionSpecifications } from "@/components/ProductionSpecifications";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
@@ -92,6 +94,7 @@ const MAP_HEIGHT = Math.min(520, Math.max(320, Math.round(Dimensions.get("window
  * supplier before the wheels turn.
  */
 export default function TripDetailsScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const user = useSession((s) => s.user);
@@ -504,12 +507,22 @@ export default function TripDetailsScreen() {
             </View>
 
             <View className="gap-3">
-              <Text className="text-overline text-text-muted">ARTWORK AND REFERENCES</Text>
+              {preview ? (
+                <View className="flex-row items-center gap-2">
+                  <Sticker name="photo" size={30} />
+                  <Text accessibilityRole="header" className="min-w-0 flex-1 text-body-lg font-bold text-text-primary">Artwork and references</Text>
+                </View>
+              ) : <Text className="text-overline text-text-muted">ARTWORK AND REFERENCES</Text>}
               <ArtworkPanel order={trip} />
             </View>
 
             <View className="gap-3">
-              <Text className="text-overline text-text-muted">HISTORY</Text>
+              {preview ? (
+                <View className="flex-row items-center gap-2">
+                  <Sticker name="clock" size={30} />
+                  <Text accessibilityRole="header" className="min-w-0 flex-1 text-body-lg font-bold text-text-primary">History</Text>
+                </View>
+              ) : <Text className="text-overline text-text-muted">HISTORY</Text>}
               <TripTimeline timeline={trip.timeline} selfId={user?.id} />
             </View>
           </>

@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Circle, CircleDot, Clock } from "lucide-react-native";
 import { Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
@@ -10,6 +11,8 @@ import { useThemeColors } from "@/hooks/useTheme";
 
 type Props = {
   /** "review" until Operations approves the account. */
+  trip?: boolean;
+  offering?: boolean;
   status: "online" | "offline" | "review";
   /** What "review" is called for this account: "Not accredited", "Suspended". */
   reviewLabel?: string;
@@ -38,7 +41,8 @@ const STATUS_LABEL: Record<Props["status"], string> = {
  * visible behind them; each is a solid surface with a border, readable in
  * sunlight over any tile.
  */
-export function MapStatusStrip({ status, reviewLabel, todayMinor, online, onToggleOnline }: Props) {
+export function MapStatusStrip({ trip, offering, status, reviewLabel, todayMinor, online, onToggleOnline }: Props) {
+  const preview = useDesignPreview();
   const label = status === "review" && reviewLabel ? reviewLabel : STATUS_LABEL[status];
   const colors = useThemeColors();
   const Icon = status === "online" ? CircleDot : status === "review" ? Clock : Circle;
@@ -68,6 +72,34 @@ export function MapStatusStrip({ status, reviewLabel, todayMinor, online, onTogg
       <EarningAmount minor={todayMinor} size="body" />
     </View>
   ) : null;
+
+  if (preview) {
+    const message = status === "review" ? "Check Account for details" : trip ? "On a trip" :
+      offering ? "New delivery offer" : online ? "Waiting for an offer" : "Go online to get offers";
+    return (
+      <View className={trip ? "flex-row items-center gap-2" : "min-h-16 flex-row items-center gap-2 rounded-card border border-outline bg-surface px-3 py-2"}>
+        <Pressable onPress={onToggleOnline} disabled={!onToggleOnline}
+          accessibilityRole={onToggleOnline ? "switch" : "text"}
+          accessibilityLabel={onToggleOnline ? "Online" : label}
+          accessibilityHint={message}
+          accessibilityState={onToggleOnline ? { checked: online } : undefined}
+          aria-checked={onToggleOnline ? online : undefined}
+          className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2" testID="map-status">
+          {onToggleOnline ? (
+            <View className={online ? "h-[30px] w-[50px] items-end justify-center rounded-pill bg-online px-[3px]" : "h-[30px] w-[50px] justify-center rounded-pill bg-outline px-[3px]"}>
+              <View className="h-6 w-6 rounded-pill bg-white" />
+            </View>
+          ) : <Icon color={tint} size={22} />}
+          <View className="min-w-0 flex-1">
+            <Text className="text-body-lg font-bold text-text-primary">{label}</Text>
+            <Text className="text-caption text-text-secondary">{message}</Text>
+          </View>
+        </Pressable>
+        <ChatButton report={trip} />
+        <AlertsButton />
+      </View>
+    );
+  }
 
   const controls = (
     <View className="flex-row items-center gap-2">

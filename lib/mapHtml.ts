@@ -8,6 +8,7 @@
  * theme without reloading the whole document when possible.
  */
 
+import { riderStickers } from "@/constants/riderStickers";
 import { cartoDarkTileUrl } from "@/lib/cartoTiles";
 import type { LatLng, LonLat } from "@/lib/geo";
 import { FAN_ZOOM, type PinGroups } from "@/lib/pinGroups";
@@ -34,6 +35,7 @@ export type MapView = {
 
 export type MapModel = {
   theme: MapTheme;
+  preview?: boolean;
   pickup: LatLng | null;
   dropoff: LatLng | null;
   pickupLabel: string;
@@ -137,6 +139,11 @@ const LIGHT_TILES =
  * Leaflet is loaded from unpkg CDN (same connectivity bar as OSM tiles).
  */
 export function buildMapHtml(model: MapModel): string {
+  const sticker = (name: "scooter" | "store" | "pin") => {
+    const [size, body] = riderStickers[name];
+    return `<svg width="34" height="34" viewBox="0 0 ${size} ${size}">${body}</svg>`;
+  };
+  const art = model.preview ? { scooter: sticker("scooter"), shop: sticker("store"), client: sticker("pin") } : null;
   const payload = JSON.stringify(model);
   // Escape for embedding inside a <script> as a JSON string assignment.
   const safe = payload.replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
@@ -197,6 +204,8 @@ export function buildMapHtml(model: MapModel): string {
       display: flex; flex-direction: column; align-items: center;
       width: 34px;
     }
+    .pin-sticker { position:absolute; bottom:3px; left:0; filter:drop-shadow(0 1px 2px #0004); }
+    .rider-sticker { position:absolute; inset:-3px; }
     .pin-stack { position: relative; width: 34px; height: 48px; }
     /* Orders waiting at a shop for this rider: a count on the pin's shoulder. */
     .pin-badge {
@@ -453,6 +462,7 @@ export function buildMapHtml(model: MapModel): string {
   <div id="map"></div>
   <script>
     var MODEL = ${safe};
+    var ART = ${JSON.stringify(art)};
     var map = null;
     var tileLayer = null;
     var lastTileUrl = '';
@@ -583,7 +593,8 @@ export function buildMapHtml(model: MapModel): string {
       return L.divIcon({
         className: '',
         html: '<div class="pin pin-rider' + (pointing ? ' is-pointing' : '') + (stale ? ' is-stale' : '') + '">'
-          + '<div class="pin-halo"></div>' + cone + '<div class="pin-mark"></div></div>',
+          + '<div class="pin-halo"></div>' + cone
+          + (ART && !stale ? '<div class="rider-sticker">' + ART.scooter + '</div>' : '<div class="pin-mark"></div>') + '</div>',
         iconSize: [28, 28],
         iconAnchor: [14, 14]
       });
@@ -598,7 +609,9 @@ export function buildMapHtml(model: MapModel): string {
         + '<div class="pin-stack">'
         + '<div class="pin-ring"></div>'
         + '<div class="pin-tip"></div>'
-        + pinHead(skin, String(shortLabel == null ? '' : shortLabel))
+        + (ART && (kind === 'shop-stop' || kind === 'client')
+          ? '<div class="pin-sticker">' + (kind === 'client' ? ART.client : ART.shop) + '</div>'
+          : pinHead(skin, String(shortLabel == null ? '' : shortLabel)))
         + (badge > 0 ? '<div class="pin-badge">' + escapeHtml(String(badge > 9 ? '9+' : badge)) + '</div>' : '')
         + '</div>'
         + labelHtml
@@ -988,14 +1001,14 @@ export function buildMapHtml(model: MapModel): string {
         routeLayer = L.featureGroup([
           L.polyline(latlngs, {
             color: '#1a1a1a',
-            weight: 8,
+            weight: ART ? 10 : 8,
             opacity: 0.9,
             lineJoin: 'round',
             lineCap: 'round'
           }),
           L.polyline(latlngs, {
             color: m.routeColor || '#FFDE58',
-            weight: 4,
+            weight: ART ? 6 : 4,
             opacity: 1,
             lineJoin: 'round',
             lineCap: 'round'
@@ -1094,11 +1107,24 @@ export function buildMapHtml(model: MapModel): string {
         + '|' + ((m.routeCoordinates && m.routeCoordinates.length) || 0);
       var shouldFitTrip = Boolean(m.pickup || m.dropoff || routeLayer) && tripKey !== lastTripKey;
       var hasRider = Boolean(m.rider) && isFinite(m.rider.lat) && isFinite(m.rider.lng);
-      if (viewKey && viewKey !== lastViewKey) {
+      // The two offer stops share a road. Keep both in view until the rider
+      // pans or asks to recenter. Ordinary trips still follow the live fix.
+      var frameOffer = ART && m.places && m.pickup && m.dropoff;
+      if (frameOffer && shouldFitTrip) {
+        var offerBounds = L.latLngBounds([
+          [m.pickup.lat, m.pickup.lng], [m.dropoff.lat, m.dropoff.lng]
+        ]);
+        if (routeLayer) offerBounds.extend(routeLayer.getBounds());
+        if (hasRider) offerBounds.extend([m.rider.lat, m.rider.lng]);
+        map.fitBounds(offerBounds, { ...fitPadding, maxZoom: 17 });
+        lastTripKey = tripKey;
+        lastViewKey = viewKey;
+        cameraReady = true;
+      } else if (viewKey && viewKey !== lastViewKey) {
         centreInView([m.view.lat, m.view.lng], m.view.zoom || 15);
         lastViewKey = viewKey;
         cameraReady = true;
-      } else if (hasRider && followRider) {
+      } else if (hasRider && followRider && !frameOffer) {
         /*
           The rider is the centre of their own map.
 

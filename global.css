@@ -55,6 +55,7 @@
   /* Brand — small links and badges only, never a fill */
   --color-brand: #d4a017;
   --color-go: #f7bf00;
+  --color-online: #1e7f4f;
   --color-brand-logo: #ffde58;
 
   /* Action — see "the yellow rule". Identical in both themes, always black

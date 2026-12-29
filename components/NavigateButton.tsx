@@ -1,3 +1,5 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
+import { Sticker } from "@/components/Sticker";
 import { Check, CircleAlert, Copy, ExternalLink, MapPinOff, Navigation } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -36,6 +38,7 @@ type CopyState = "idle" | "copied" | "failed";
  */
 function NavigateAction({ url, address }: { url: NavigationHandoff | null; address: string }) {
   const colors = useThemeColors();
+  const preview = useDesignPreview();
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
   const [copy, setCopy] = useState<CopyState>("idle");
@@ -77,7 +80,7 @@ function NavigateAction({ url, address }: { url: NavigationHandoff | null; addre
         >
           {({ pressed }) => (
             <>
-              <Navigation size={20} color={colors.textPrimary} strokeWidth={2} />
+              {preview ? <Sticker name="h-navigate" size={26} /> : <Navigation size={20} color={colors.textPrimary} strokeWidth={2} />}
               <Text className="shrink text-body-lg font-bold text-text-primary">
                 {opening ? "Opening Maps…" : "Navigate"}
               </Text>

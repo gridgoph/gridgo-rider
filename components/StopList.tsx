@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Check } from "lucide-react-native";
 import { Text, View } from "react-native";
 
@@ -22,13 +24,14 @@ type Props = {
  * reads in greyscale; a stop already passed says DONE beside a tick.
  */
 export function StopList({ pickup, pickupNote, dropoff, done }: Props) {
+  const preview = useDesignPreview();
   return (
     <View className="gap-0" accessibilityRole="text">
       <View className="flex-row gap-3">
-        <View className="items-center">
+        {preview ? <Sticker name="store" /> : <View className="items-center">
           <View className="mt-1 h-2.5 w-2.5 rounded-sm border-2 border-accent" />
           <View className="w-px flex-1 bg-outline" />
-        </View>
+        </View>}
         <View className="min-w-0 flex-1 pb-3">
           <StopOverline label="PICKUP" done={done?.pickup} />
           <Text className="text-body-lg text-text-primary">{pickup}</Text>
@@ -36,9 +39,9 @@ export function StopList({ pickup, pickupNote, dropoff, done }: Props) {
         </View>
       </View>
       <View className="flex-row gap-3">
-        <View className="items-center">
+        {preview ? <Sticker name="pin" /> : <View className="items-center">
           <View className="mt-1 h-2.5 w-2.5 rounded-pill bg-accent" />
-        </View>
+        </View>}
         <View className="min-w-0 flex-1">
           <StopOverline label="DROP-OFF" done={done?.dropoff} />
           <Text className="text-body-lg text-text-primary">{dropoff}</Text>

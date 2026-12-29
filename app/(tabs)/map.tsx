@@ -1,9 +1,14 @@
+import { DeliveryTicket, deliverySummary } from "@/components/DeliveryTicket";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LocateFixed, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RideGuide } from "@/components/RideGuide";
+import { isHomePrinter } from "@/lib/homePrinter";
+import { upcomingTurns } from "@/lib/roadTurns";
 import { AttentionChip } from "@/components/AttentionChip";
 import { BrowseMap } from "@/components/BrowseMap";
 import { MapStatusStrip } from "@/components/MapStatusStrip";
@@ -102,6 +107,7 @@ const NO_ORDERS: api.Order[] = [];
  * Warnings are one chip (`useAttention`), not cards.
  */
 export default function MapHomeScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -403,10 +409,14 @@ export default function MapHomeScreen() {
   const routeFrom = liveFix ? snapped : null;
   const { route } = useRoute({
     from: routeFrom,
+    steps: preview,
     to: heading?.point ?? null,
     enabled: inTrip && Boolean(heading?.point) && Boolean(routeFrom),
   });
   const shownRoute = liveFix ? route : null;
+  const turns = useMemo(() => preview && shownRoute?.routed
+    ? upcomingTurns(shownRoute.turns, shownRoute.coordinates, tripLocation.coords)
+    : [], [preview, shownRoute, tripLocation.coords]);
 
   useEffect(() => {
     if (centeredOnMe.current || !idleLocation.coords) return;
@@ -416,6 +426,13 @@ export default function MapHomeScreen() {
 
   // Look at the offer's shop once, when a new offer comes up.
   const offerPickup = offer ? stopLatLng(offer.pickup) : null;
+  // Share the offer sheet's shop-to-destination route with its map. Never
+  // request a route from the rider's idle location.
+  const { route: offerRoute } = useRoute({
+    enabled: preview && showOffer,
+    from: offerPickup,
+    to: offer ? tripDestination(offer).point : null,
+  });
   const [viewedOffer, setViewedOffer] = useState<string | null>(null);
   if (showOffer && offer && offerPickup && viewedOffer !== offer.id) {
     setViewedOffer(offer.id);
@@ -520,6 +537,23 @@ export default function MapHomeScreen() {
 
   const tripCash = useOrderCash(inTrip ? trip : null);
   const cash = trip ? cashStage(trip, tripCash.detail) : "none";
+  // A successful delivery leaves the active list on focus. Keep only its
+  // receipt until dismissed. A real offer or assignment always takes priority.
+  const [finished, setFinished] = useState<ReturnType<typeof deliverySummary> | "dismissed" | null>(null);
+  const receipt = useMemo(() =>
+    preview && userId && step === "done" && trip?.riderId === userId
+      ? deliverySummary(trip, cash)
+      : null, [preview, userId, step, trip, cash]);
+  if (!preview || !approval.canWork || !userId || showOffer || opening || (trip && !receipt)) {
+    if (finished) setFinished(null);
+  } else if (finished === "dismissed") {
+    if (!receipt) setFinished(null);
+  } else if (receipt && finished !== receipt) {
+    setFinished(receipt);
+  } else if (finished && finished.owner !== userId) {
+    setFinished(null);
+  }
+
   const action = trip && step ? tripStepAction(trip, phase, step, cash) : null;
 
   async function runStep() {
@@ -573,8 +607,31 @@ export default function MapHomeScreen() {
   // With the tab bar gone, the panel itself has to clear the home indicator.
   const bottomInset = inTrip && step !== "done" ? insets.bottom : 0;
 
+  const summary = !heading
+    ? null
+    : tripFreshness?.level === "stale"
+      ? "Route paused until your position updates"
+      : tripFreshness?.level === "off"
+        ? "Route paused while location is off"
+        : !routeFrom
+          ? "Waiting for your position…"
+          : shownRoute
+            ? routeSummaryLabel(shownRoute)
+            : "Measuring the route…";
+  const controls = (
+    <MapStatusStrip
+      offering={showOffer}
+      trip={inTrip && step !== "done"}
+      status={status}
+      reviewLabel={approval.chip}
+      todayMinor={approval.canWork ? todayMinor : null}
+      online={online}
+      onToggleOnline={approval.canWork ? () => void toggleOnline() : undefined}
+    />
+  );
+
   return (
-    <Screen edges={[]}>
+    <Screen edges={preview ? ["left", "right"] : []}>
       <View
         className="flex-1"
         onLayout={(event) => setScreenHeight(Math.round(event.nativeEvent.layout.height))}
@@ -604,6 +661,7 @@ export default function MapHomeScreen() {
         ) : (
           <BrowseMap
             places={places}
+            offerRoad={preview && showOffer && offerRoute?.routed ? offerRoute.coordinates : undefined}
             rider={here}
             riderHeading={idleFresh ? idleLocation.heading : null}
             riderStale={Boolean(here) && !idleFresh}
@@ -635,14 +693,11 @@ export default function MapHomeScreen() {
           style={{ paddingTop: insets.top + 8 }}
           onLayout={(event) => setTopHeight(Math.round(event.nativeEvent.layout.height))}
         >
-          <MapStatusStrip
-            status={status}
-            reviewLabel={approval.chip}
-            todayMinor={approval.canWork ? todayMinor : null}
-            online={online}
-            onToggleOnline={approval.canWork ? () => void toggleOnline() : undefined}
-          />
-          {inTrip && step !== "done" ? (
+          {preview && heading && step && step !== "done" ? (
+            <RideGuide home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} route={shownRoute} turns={turns}
+              summary={summary ?? "Waiting for your position…"} held={held} starting={phase === "start_delivery"} />
+          ) : controls}
+          {!preview && inTrip && step !== "done" ? (
             <View className="rounded-card border border-outline bg-surface px-2 pb-2 pt-3" testID="trip-rail">
               <StepRail
                 steps={railSteps}
@@ -714,24 +769,17 @@ export default function MapHomeScreen() {
                 maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - bottomInset)}
                 action={action}
                 stop={heading}
-                routeSummary={
-                  !heading
-                    ? null
-                    : tripFreshness?.level === "stale"
-                      ? "Route paused until your position updates"
-                      : tripFreshness?.level === "off"
-                        ? "Route paused while location is off"
-                        : !routeFrom
-                          ? "Waiting for your position…"
-                          : shownRoute
-                            ? routeSummaryLabel(shownRoute)
-                            : "Measuring the route…"
-                }
+                routeSummary={summary}
+                turns={turns}
+                controls={preview && step !== "done" ? controls : null}
                 position={tripFreshness}
                 busy={stepBusy}
                 error={stepError}
                 onAction={() => void runStep()}
-                onDone={() => void refreshTrip(userId, "refresh")}
+                onDone={() => {
+                  if (preview) setFinished("dismissed");
+                  void refreshTrip(userId, "refresh");
+                }}
                 cash={cash}
                 routeSeconds={shownRoute?.durationSeconds ?? null}
               />
@@ -739,6 +787,7 @@ export default function MapHomeScreen() {
               <View onLayout={() => traceStartup("offer_visible")}>
                 <OfferSheet
                   offer={offer}
+                  offerRoad={preview ? offerRoute : undefined}
                   maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - LOCATE_ROW)}
                   secondsLeft={offerSecondsLeft(offer, serverNow)}
                   fractionLeft={offerFractionLeft(offer, serverNow)}
@@ -750,6 +799,8 @@ export default function MapHomeScreen() {
               </View>
             ) : opening ? (
               <OfferOpeningPanel failed={openingStatus === "failed"} />
+            ) : preview && approval.canWork && finished && finished !== "dismissed" && finished.owner === userId ? (
+              <DeliveryTicket summary={finished} onDone={() => setFinished(null)} />
             ) : (
               <>
               {starter && !selectedShop ? <StarterBanner banner={starter} /> : null}

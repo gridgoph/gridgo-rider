@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { CircleX, Package, Route, Timer, TriangleAlert } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, Text, useWindowDimensions, View } from "react-native";
@@ -25,12 +27,13 @@ import {
   countdownSpoken,
   offerDistanceLabel,
 } from "@/lib/dispatchOffer";
-import { roadTimeEstimateLabel } from "@/lib/osrm";
+import { roadTimeEstimateLabel, type RouteResult } from "@/lib/osrm";
 import { pickupLabel, stopLatLng } from "@/lib/riderOrder";
 import { tripDestination } from "@/lib/tripNav";
 
 type Props = {
   offer: Order;
+  offerRoad?: RouteResult | null;
   /** Space above the tabs on Map, or between system insets in the app shell. */
   maxHeight?: number;
   /** Whole seconds left on the server's clock; null for an untimed offer. */
@@ -70,17 +73,18 @@ const HURRY_SECONDS = 10;
  * travel time, so a time appears only when the map router returns one, and is
  * labelled as its estimate.
  */
-export function OfferSheet({ offer, maxHeight, secondsLeft, fractionLeft, busy, error, onAccept, onDecline }: Props) {
+export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionLeft, busy, error, onAccept, onDecline }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const details = useRef<ScrollView>(null);
   const { width, fontScale } = useWindowDimensions();
   // At large type let the buttons wrap at their natural label widths.
   const largeType = width / fontScale < 300;
   const destination = tripDestination(offer);
-  const { route } = useRoute({ from: stopLatLng(offer.pickup), to: destination.point });
+  const { route } = useRoute({ from: stopLatLng(offer.pickup), to: destination.point, enabled: offerRoad === undefined });
   const distance = offerDistanceLabel(offer);
   const homePickup = homeOfferPickup(offer);
-  const roadTime = roadTimeEstimateLabel(route);
+  const roadTime = roadTimeEstimateLabel(offerRoad === undefined ? route : offerRoad);
   const cargo = cargoLines(offer);
   const cargoTotal = cargoTotalLabel(offer);
   const hurry = secondsLeft != null && secondsLeft <= HURRY_SECONDS;
@@ -94,12 +98,19 @@ export function OfferSheet({ offer, maxHeight, secondsLeft, fractionLeft, busy, 
   const { read, stale, ended } = useCommissionFree(!cash);
   const pay = offerPayLines(offer, { read, stale, ended });
   const [haveCash, setHaveCash] = useState<{ id: string; value: boolean }>({ id: offer.id, value: false });
+  const earnings = (
+    <View className={preview ? "min-w-0 flex-1 gap-1" : "gap-1"}>
+      <Text className="text-caption text-text-secondary">{pay.label}</Text>
+      <EarningAmount minor={pay.earnedMinor} size="display" className="self-start" />
+      {pay.detail ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
+    </View>
+  );
   const cashReady = !cash || (amounts != null && haveCash.id === offer.id && haveCash.value);
 
   return (
     <View
       style={{ maxHeight }}
-      className="gap-4 overflow-hidden rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-3"
+      className={preview ? "gap-3 overflow-hidden rounded-t-xl bg-surface p-4" : "gap-4 overflow-hidden rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-3"}
       accessibilityLabel="Delivery offer"
       testID="offer-sheet"
     >
@@ -122,19 +133,19 @@ export function OfferSheet({ offer, maxHeight, secondsLeft, fractionLeft, busy, 
             accessibilityLiveRegion={hurry ? "polite" : "none"}
           >
             <Text className="text-overline text-text-secondary">NEW DELIVERY OFFER</Text>
-            <View className="max-w-full flex-row items-center gap-1.5">
+            <View className={preview ? "max-w-full flex-row items-center gap-1.5 rounded-pill bg-inverse-surface px-3 py-1" : "max-w-full flex-row items-center gap-1.5"}>
               {/*
                 Urgency is said in words and an icon, never by the digits'
                 colour alone: warning orange is 2.6:1 on a Light surface, so
                 the text stays on text-primary in both themes.
               */}
-              {hurry ? (
+              {preview ? null : hurry ? (
                 <TriangleAlert size={16} color={colors.warning} strokeWidth={2.25} />
               ) : (
                 <Timer size={16} color={colors.textSecondary} strokeWidth={2} />
               )}
-              <Text className="shrink text-body-lg font-bold text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
-                {expired ? "Timed out" : hurry ? `Only ${countdownLabel(secondsLeft)} left` : `${countdownLabel(secondsLeft)} left`}
+              <Text className={preview ? "shrink text-body font-bold text-inverse-ink" : "shrink text-body-lg font-bold text-text-primary"} style={{ fontVariant: ["tabular-nums"] }}>
+                {expired ? "Timed out" : hurry ? `Only ${countdownLabel(secondsLeft)} left` : preview ? countdownLabel(secondsLeft) : `${countdownLabel(secondsLeft)} left`}
               </Text>
             </View>
           </View>
@@ -172,13 +183,12 @@ export function OfferSheet({ offer, maxHeight, secondsLeft, fractionLeft, busy, 
                 {"This cash job's amounts did not load. Wait for the offer to refresh before you accept."}
               </Text>
             )
-          ) : (
-            <View className="gap-1">
-              <Text className="text-caption text-text-secondary">{pay.label}</Text>
-              <EarningAmount minor={pay.earnedMinor} size="display" className="self-start" />
-              {pay.detail ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
+          ) : preview ? (
+            <View className="flex-row items-center justify-between">
+              {earnings}
+              <Sticker name="scooter" size={56} />
             </View>
-          )}
+          ) : earnings}
 
           {distance || roadTime ? (
             <View className="flex-row items-start gap-2">
@@ -244,7 +254,7 @@ export function OfferSheet({ offer, maxHeight, secondsLeft, fractionLeft, busy, 
             size="large"
           />
         </View>
-        <View className={largeType ? "grow" : "flex-[2]"}>
+        <View className={largeType ? "grow" : preview ? "flex-1" : "flex-[2]"}>
           <PrimaryButton
             label={busy === "accept" ? "Accepting…" : "Accept"}
             onPress={onAccept}

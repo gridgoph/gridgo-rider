@@ -1,3 +1,4 @@
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -682,6 +683,20 @@ describe("the map home", () => {
     });
   });
 
+  it("preview goes online and accepts the same reserved offer from its sticker sheet", async () => {
+    const accepted = order({ id: "ord_offer", state: "rider_assigned", riderId: rider.id });
+    api.acceptOffer.mockResolvedValue(accepted);
+    api.recordShopMilestone.mockResolvedValue(accepted);
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    expect(screen.queryByTestId("online-switch")).toBeNull();
+    await fireEvent.press(screen.getByTestId("map-status"));
+    await screen.findByTestId("offer-sheet");
+    expect(screen.getByTestId("sticker-scooter")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Accept" }));
+    expect(api.acceptOffer).toHaveBeenCalledWith("ord_offer", "dof_1");
+    expect(api.recordShopMilestone).toHaveBeenCalledWith("ord_offer", "heading_to_shop");
+  });
+
   it("accepts with the offer id, then tells the shop the rider is on the way", async () => {
     setRiderOnline(rider.id, true);
     const accepted = order({ id: "ord_offer", state: "rider_assigned", riderId: rider.id });
@@ -901,6 +916,55 @@ describe("on a job", () => {
     expect(screen.getByTestId("trip-rail")).toBeTruthy();
     expect(screen.getByLabelText(/Trip step 1 of 4: To shop/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "I'm at the shop" })).toBeTruthy();
+  });
+
+  it("preview provides turns, the real arrival and the existing pickup check", async () => {
+    const job = { ...assigned, pickup: { lat: 7.08, lng: 125.62, label: "Pickup" } };
+    useActiveTrip.setState({ order: job });
+    api.recordShopMilestone.mockResolvedValue(job);
+    mockRouteResult.route = { routed: true, coordinates: [[125.61, 7.07], [125.62, 7.08]],
+      distanceMetres: 1560, durationSeconds: 300, turns: [{ atMetres: 200, instruction: "Turn right" }] };
+    useTripLocation.setState({ coords: { lat: 7.07, lng: 125.61 }, fixAtMs: Date.now(), permission: "granted", accuracy: 10 });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/200 m · Turn right/);
+    expect(within(screen.getByTestId("trip-scroll")).getByTestId("trip-rail")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Turns"));
+    expect(screen.getByText("Open in Maps")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Close"));
+    await fireEvent.press(screen.getByText("Details"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/details", params: { orderId: job.id } });
+    await fireEvent.press(screen.getByText("I am at the shop"));
+    expect(api.recordShopMilestone).toHaveBeenCalledWith(job.id, "at_shop");
+    await fireEvent.press(screen.getByText("Check with the shop"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/pickup", params: { orderId: job.id } });
+  });
+
+  it("preview keeps a receipt after the active trip clears without delaying reconciliation", async () => {
+    api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "issue_window_open" }));
+    await act(async () => useActiveTrip.getState().setOrder(null));
+    expect(screen.getByText("Delivered")).toBeTruthy();
+    expect(useActiveTrip.getState().order).toBeNull();
+    await fireEvent.press(screen.getByText("Back to the map"));
+    expect(screen.queryByText("Delivered")).toBeNull();
+  });
+
+  it("does not bring a dismissed receipt back when the refresh resolves", async () => {
+    api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "issue_window_open" }));
+    await fireEvent.press(screen.getByText("Back to the map"));
+    await act(async () => useActiveTrip.getState().setOrder(null));
+    expect(screen.queryByText("Delivered")).toBeNull();
+  });
+
+  it("preview yields the receipt to the next offer", async () => {
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "issue_window_open" }));
+    await act(async () => useActiveTrip.getState().setOrder(null));
+    expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+    expect(screen.queryByText("Delivered")).toBeNull();
   });
 
   it("tells the shop the rider arrived, then moves on to the check", async () => {
