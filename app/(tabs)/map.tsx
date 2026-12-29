@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RideGuide } from "@/components/RideGuide";
 import { isHomePrinter } from "@/lib/homePrinter";
-import { roadProgress, upcomingTurns } from "@/lib/roadTurns";
+import { upcomingTurns } from "@/lib/roadTurns";
 import { AttentionChip } from "@/components/AttentionChip";
 import { BrowseMap } from "@/components/BrowseMap";
 import { MapStatusStrip } from "@/components/MapStatusStrip";
@@ -31,7 +31,7 @@ import { useNewestRead, useReadVersion } from "@/hooks/useReadVersion";
 import { useRiderAction } from "@/hooks/useRiderAction";
 import { useRiderLocation } from "@/hooks/useRiderLocation";
 import { useRoute } from "@/hooks/useRoute";
-import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
+import { useTripRoad } from "@/hooks/useTripRoad";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
 import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, LOCATE_ROW, firstOpenView, groupListHeight, pickupPlaceId, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
@@ -406,18 +406,11 @@ export default function MapHomeScreen() {
   const idleFresh = idleLocation.fixAtMs != null && now - idleLocation.fixAtMs < STALE_FIX_MS;
   const here = inTrip ? tripLocation.coords : idleLocation.coords;
   const heading = trip && step && step !== "done" ? nextStop(trip, phase) : null;
-  const snapped = useSnappedOrigin(inTrip ? tripLocation.coords : null);
-  const routeFrom = liveFix ? snapped : null;
-  const { route } = useRoute({
-    from: routeFrom,
-    steps: preview,
-    to: heading?.point ?? null,
-    enabled: inTrip && Boolean(heading?.point) && Boolean(routeFrom),
-  });
-  const shownRoute = liveFix ? route : null;
-  const progress = useMemo(() => preview && shownRoute?.routed
-    ? roadProgress(shownRoute.coordinates, tripLocation.coords)
-    : null, [preview, shownRoute, tripLocation.coords]);
+  const { from: routeFrom, route: shownRoute, progress, offRoute } = useTripRoad(
+    inTrip && liveFix ? tripLocation.coords : null,
+    heading?.point ?? null,
+    preview,
+  );
   const turns = useMemo(() => upcomingTurns(shownRoute?.turns, progress), [shownRoute, progress]);
   const remainingMetres = shownRoute && progress != null
     ? Math.max(0, shownRoute.distanceMetres - progress)
@@ -628,11 +621,11 @@ export default function MapHomeScreen() {
         ? "Route paused while location is off"
         : !routeFrom
           ? "Waiting for your position…"
-          : shownRoute
-            ? preview && shownRoute.routed && remainingMetres == null
-              ? "Waiting for a route from your position"
-              : routeSummaryLabel(remainingMetres == null ? shownRoute : { ...shownRoute, distanceMetres: remainingMetres })
-            : "Measuring the route…";
+          : offRoute
+            ? "Waiting for a new route"
+            : shownRoute
+              ? routeSummaryLabel(remainingMetres == null ? shownRoute : { ...shownRoute, distanceMetres: remainingMetres })
+              : "Measuring the route…";
   const controls = (
     <MapStatusStrip
       offering={showOffer}

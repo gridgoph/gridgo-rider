@@ -1050,6 +1050,31 @@ describe("on a job", () => {
     expect(screen.queryByText(/Turn left/)).toBeNull();
   });
 
+  it("removes the road, turns and group time hint together 50 m off-route", async () => {
+    useActiveTrip.setState({ order: {
+      ...assigned, state: "out_for_delivery", dropoff: { lat: 7.07, lng: 125.62, label: "Door" },
+      groupOrder: { id: "group", memberCount: 3, hostName: "Host" },
+    } });
+    const road = [[125.61, 7.07], [125.62, 7.07]];
+    mockRouteResult.route = {
+      routed: true, coordinates: road, distanceMetres: 1100, durationSeconds: 300,
+      turns: [{ atMetres: 200, instruction: "Turn right" }],
+    };
+    useTripLocation.setState({ coords: { lat: 7.0703, lng: 125.61 }, fixAtMs: Date.now(), permission: "granted" });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    expect(mockTripMapProps.routeCoordinates).toEqual(road);
+    expect(screen.getByText(/The map says about 5 min/)).toBeTruthy();
+    expect(screen.getByText(/Turn right/)).toBeTruthy();
+
+    await act(async () => useTripLocation.setState({ coords: { lat: 7.07045, lng: 125.61 } }));
+    expect(mockTripMapProps.routeCoordinates).toEqual([]);
+    expect(mockTripMapProps.riderStale).toBe(false);
+    expect(screen.queryByText(/The map says/)).toBeNull();
+    expect(screen.queryByText(/Turn right/)).toBeNull();
+    expect(screen.getByText(/The group gets one notice/)).toBeTruthy();
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/Waiting for a new route/);
+  });
+
   it("preview provides turns, the real arrival and the existing pickup check", async () => {
     const job = { ...assigned, pickup: { lat: 7.08, lng: 125.62, label: "Pickup" } };
     useActiveTrip.setState({ order: job });
@@ -1121,7 +1146,19 @@ describe("on a job", () => {
   });
 
   describe("the position on the map always carries its age", () => {
-    const routed = { routed: true, coordinates: [[125.61, 7.07], [125.62, 7.08]], distanceMeters: 2000, durationSeconds: 300 };
+    const routed = { routed: true, coordinates: [[125.61, 7.07], [125.62, 7.08]], distanceMetres: 2000, durationSeconds: 300 };
+
+    beforeEach(() => {
+      useActiveTrip.setState({ order: { ...assigned, pickup: { lat: 7.08, lng: 125.62, label: "Pickup" } } });
+    });
+
+    it("does not draw a cached road if the assigned pickup has no pin", async () => {
+      useActiveTrip.setState({ order: assigned });
+      mockRouteResult.route = routed;
+      useTripLocation.setState({ coords: { lat: 7.07, lng: 125.61 }, fixAtMs: Date.now(), permission: "granted" });
+      await renderMap(<MapScreen />);
+      expect(mockTripMapProps.routeCoordinates).toEqual([]);
+    });
 
     it("shows a live fix's age and draws the route from it", async () => {
       mockRouteResult.route = routed;

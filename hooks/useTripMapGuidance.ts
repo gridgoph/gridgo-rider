@@ -1,10 +1,8 @@
-import { useRoute } from "@/hooks/useRoute";
-import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
+import { useTripRoad } from "@/hooks/useTripRoad";
 import { useTripFixFreshness } from "@/hooks/useTripFixFreshness";
 import type { Order } from "@/lib/api";
 import type { LatLng } from "@/lib/geo";
 import { routeSummaryLabel } from "@/lib/osrm";
-import { snapRouteOrigin } from "@/lib/tripNav";
 import { useTripLocation } from "@/store/tripLocation";
 
 /** Trip details and its expanded map share the tracked fix, including its age. */
@@ -15,19 +13,15 @@ export function useTripMapGuidance(trip: Order | null, stop: LatLng | null, enab
   const age = useTripFixFreshness(trip);
   const freshness = enabled ? age : null;
   const live = freshness?.level === "live";
-  const snapped = useSnappedOrigin(live ? location.coords : null);
-  const from = live && location.coords ? snapRouteOrigin(location.coords, snapped) : null;
-  const routing = Boolean(from && stop);
-  const { route: result } = useRoute({ from, to: stop, enabled: routing });
-  // A previous route may still be present on the render that stops routing.
-  const route = routing ? result : null;
+  const { from, route, offRoute } = useTripRoad(live ? location.coords : null, stop);
   const navSummary = freshness?.level === "stale"
     ? "GPS stale · Route paused"
     : freshness?.level === "off"
       ? "Location off · Route paused"
       : !from
         ? "Waiting for GPS"
-        : route ? routeSummaryLabel(route) : "Measuring the road…";
+        : offRoute ? "Waiting for a new route"
+          : route ? routeSummaryLabel(route) : "Measuring the road…";
 
   return {
     sharing: location.sharing,
