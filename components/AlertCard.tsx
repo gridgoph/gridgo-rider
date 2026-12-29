@@ -1,3 +1,5 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
+import { Sticker } from "@/components/Sticker";
 import { Image } from "expo-image";
 import { CheckCheck } from "lucide-react-native";
 import { Text, View } from "react-native";
@@ -42,6 +44,7 @@ type Props = {
 export function AlertCard({ alert, order, read, onMarkRead, onOpen }: Props) {
   const colors = useThemeColors();
   const progress = order ? orderStage(order) : null;
+  const preview = useDesignPreview();
   const picture = notificationImageUrl(alert.imageUrl);
 
   const spoken = [
@@ -103,6 +106,7 @@ export function AlertCard({ alert, order, read, onMarkRead, onOpen }: Props) {
                 : "mt-1.5 h-2.5 w-2.5 rounded-pill bg-accent"
             }
           />
+          {preview ? <Sticker name="h-bell" size={30} /> : null}
           <View className="min-w-0 flex-1 gap-1">
             <Text
               className={

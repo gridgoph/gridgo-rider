@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -150,6 +152,7 @@ function PastJobRow({
   onPress: () => void;
 }) {
   const colors = useThemeColors();
+  const preview = useDesignPreview();
   const when = earningsDayLabel(entry.at);
   const failed = entry.state === "cancelled";
 
@@ -166,6 +169,7 @@ function PastJobRow({
       }
       style={({ pressed }) => (pressed ? { opacity: 0.6 } : undefined)}
     >
+      {preview ? <Sticker name="document" size={32} /> : null}
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-body-lg text-text-primary" numberOfLines={1}>
           {entry.title}

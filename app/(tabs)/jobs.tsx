@@ -1,9 +1,11 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { History } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshControl, ScrollView, View } from "react-native";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { AlertsButton } from "@/components/AlertsButton";
 import { ChatButton } from "@/components/ChatButton";
@@ -50,6 +52,7 @@ const ACCEPT_CONNECTION_FAILED = "Check this phone’s connection, then try agai
  * jobs they cannot take.
  */
 export default function JobsScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string | string[] }>();
   const selectedId = typeof params.orderId === "string" ? params.orderId : null;
@@ -200,7 +203,7 @@ export default function JobsScreen() {
   }
 
   return (
-    <Screen edges={["top"]}>
+    <Screen edges={preview ? ["top", "left", "right"] : ["top"]}>
       <ScrollView
         className="flex-1"
         contentContainerClassName="gg-page gap-6 pb-10 pt-3"
@@ -215,7 +218,7 @@ export default function JobsScreen() {
         <ScreenHeader
           title="Jobs"
           subtitle={
-            approval.canWork ? "Your delivery offer, with every detail. You carry one at a time." : null
+            !preview && approval.canWork ? "Your delivery offer, with every detail. You carry one at a time." : null
           }
           status={<ApprovalChip />}
           action={
@@ -341,6 +344,14 @@ export default function JobsScreen() {
         */}
         {emptyPool && opensLine ? (
           <EmptyState icon="closed" title={DISPATCH_CLOSED_TITLE} body={opensLine} />
+        ) : emptyPool && preview ? (
+          <View className="gg-card flex-row items-center gap-3">
+            <Sticker name="scooter" size={44} />
+            <View className="min-w-0 flex-1 gap-1">
+              <Text className="text-body-lg font-bold text-text-primary">No open offers</Text>
+              <Text className="text-caption text-text-secondary">GRIDGO offers you one job at a time, with what you earn and a countdown.</Text>
+            </View>
+          </View>
         ) : emptyPool ? (
           <EmptyState
             icon="offers"
@@ -351,7 +362,7 @@ export default function JobsScreen() {
 
         <View className="gg-card-flush">
           <DestinationRow
-            icon={History}
+            icon={History} sticker="clock"
             label="Past jobs"
             detail="Jobs you delivered"
             onPress={() => router.push("/past-jobs")}
