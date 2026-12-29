@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useRouter } from "expo-router";
 import { Minimize2 } from "lucide-react-native";
 import { Text, View } from "react-native";
@@ -36,6 +37,7 @@ const CLOSE_CONTROL_GUTTER = 16;
 const MAP_CHROME_LEFT = CLOSE_CONTROL_GUTTER + CLOSE_CONTROL_WIDTH + 8;
 
 export default function TripMapScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -55,7 +57,7 @@ export default function TripMapScreen() {
   });
 
   return (
-    <Screen edges={[]}>
+    <Screen edges={preview ? ["left", "right"] : []}>
       <View className="flex-1">
         <TripMap
           pickup={shop?.point ?? null}
@@ -72,6 +74,7 @@ export default function TripMapScreen() {
           riderHeading={riderLocation.heading}
           navTitle={heading?.navTitle ?? null}
           safeTop={insets.top}
+          safeBottom={preview ? insets.bottom : 0}
           chromeLeft={MAP_CHROME_LEFT}
           navSummary={
             !routeFrom

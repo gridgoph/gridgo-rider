@@ -599,7 +599,8 @@ export default function MapHomeScreen() {
 
   function recenter() {
     const target = idleLocation.coords ?? DAVAO_MAP_CENTER;
-    setView(viewOn(target, idleLocation.coords ? 15 : DAVAO_MAP_ZOOM));
+    const next = viewOn(target, idleLocation.coords ? 15 : DAVAO_MAP_ZOOM);
+    setView((previous) => preview ? { ...next, request: (previous?.request ?? 0) + 1 } : next);
   }
 
   const shop = trip ? tripShop(trip) : null;
@@ -612,6 +613,11 @@ export default function MapHomeScreen() {
   const railCurrent = TRIP_STEPS.findIndex((s) => s.key === step);
   // With the tab bar gone, the panel itself has to clear the home indicator.
   const bottomInset = inTrip && step !== "done" ? insets.bottom : 0;
+
+  // Keep the route readable even on a long cash offer. On shorter screens
+  // leave enough space for the countdown, scrollable details and decisions.
+  const panelSpace = Math.max(0, screenHeight - Math.max(insets.top, topHeight) - (inTrip ? bottomInset : LOCATE_ROW));
+  const panelLimit = preview ? panelSpace - Math.min(204, Math.max(0, panelSpace - 320)) : panelSpace;
 
   const summary = !heading
     ? null
@@ -676,7 +682,7 @@ export default function MapHomeScreen() {
             view={view}
             interactive={focused}
             safeTop={topHeight}
-            safeBottom={bottomHeight}
+            safeBottom={preview ? footHeight : bottomHeight}
             fanInsetBottom={footHeight}
             selectedPlaceId={selectedId}
             onSelectPlace={pickPlace}
@@ -775,7 +781,7 @@ export default function MapHomeScreen() {
                 trip={trip}
                 phase={phase}
                 step={step}
-                maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - bottomInset)}
+                maxHeight={panelLimit}
                 action={action}
                 stop={heading}
                 routeSummary={summary}
@@ -797,7 +803,7 @@ export default function MapHomeScreen() {
                 <OfferSheet
                   offer={offer}
                   offerRoad={preview ? offerRoute : undefined}
-                  maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - LOCATE_ROW)}
+                  maxHeight={panelLimit}
                   secondsLeft={offerSecondsLeft(offer, serverNow)}
                   fractionLeft={offerFractionLeft(offer, serverNow)}
                   busy={offerBusy}
