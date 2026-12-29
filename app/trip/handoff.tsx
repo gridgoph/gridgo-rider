@@ -127,8 +127,7 @@ export default function HandoffSignatureScreen() {
   const submitting = useRef(false);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
   const office = order?.activeTrip?.kind === "redelivery";
-  const officeCopy = preview && office;
-  const refusalAction = useRefusalAction(id, "handoff", officeCopy);
+  const refusalAction = useRefusalAction(id, "handoff", office);
   const [actionBarHeight, setActionBarHeight] = useState(0);
 
   useEffect(() => {
@@ -178,7 +177,7 @@ export default function HandoffSignatureScreen() {
     ? (order?.pickupChecklist?.completedAt ?? null)
     : (draft?.completedAt ?? null);
   const checkedAt = formatCheckedAt(checkedAtIso, openedAtMs);
-  const status = uploadStatusLine(pickupUpload(upload, officeCopy), "signature");
+  const status = uploadStatusLine(pickupUpload(upload, office), "signature");
 
   // Room for a whole signature written with a finger, which is several times
   // larger than one written with a pen: full width and about five to three,
@@ -191,7 +190,7 @@ export default function HandoffSignatureScreen() {
       ? "This job is not waiting for a signature. Return to the trip for its current step."
       : !restored
         ? "Restoring the signature…"
-        : handoffBlockReason({ answers, signerName, signed, upload, storedFileId, office: officeCopy, missingName: signer.missingName });
+        : handoffBlockReason({ answers, signerName, signed, upload, storedFileId, office, missingName: signer.missingName });
 
   function changeName(next: string) {
     setSignerName(next);
@@ -336,7 +335,7 @@ export default function HandoffSignatureScreen() {
             tone="warning"
             icon="triangle-alert"
             title="Photograph the packed job first"
-            body={officeCopy ? "Save the packed photo before office staff sign."
+            body={office ? "Save the packed photo before office staff sign."
               : "The shop signs once the job is packed in front of you and the photo is saved. Take the packed photo, then come back here."}
           />
         ) : order && restored && !ready && missingStep === "check" ? (
@@ -344,7 +343,7 @@ export default function HandoffSignatureScreen() {
             tone="warning"
             icon="triangle-alert"
             title="Check the items unpacked first"
-            body={officeCopy ? "Run all six checks with office staff, then watch them pack the job and take a photo."
+            body={office ? "Run all six checks with office staff, then watch them pack the job and take a photo."
               : "The shop signs for items you checked unpacked and watched being packed. Run all six checks together at the counter first."}
           />
         ) : order && restored && !ready ? (
@@ -352,7 +351,7 @@ export default function HandoffSignatureScreen() {
             tone="warning"
             icon="triangle-alert"
             title="The six checks come first"
-            body={officeCopy ? "Run all six checks with office staff before they sign."
+            body={office ? "Run all six checks with office staff before they sign."
               : "The supplier signs for checks that passed. Run all six together at the counter, then come back here."}
           />
         ) : null}
@@ -364,7 +363,7 @@ export default function HandoffSignatureScreen() {
             {packs ? <HandoverSteps current="sign" home={home} office={office} /> : null}
 
             <PassedChecksSummary
-              office={officeCopy}
+              office={office}
               checkedAt={checkedAt}
               counts={countLines}
               flow={packs ? "rider_packs" : null}
@@ -464,7 +463,7 @@ export default function HandoffSignatureScreen() {
                 tone="error"
                 icon="circle-x"
                 title="Handoff not recorded"
-                body={refusalText(submitError, officeCopy)}
+                body={refusalText(submitError, office)}
                 {...refusalAction(submitError)}
               />
             ) : null}

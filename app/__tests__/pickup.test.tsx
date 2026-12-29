@@ -163,11 +163,11 @@ describe("the count and six checks at the counter", () => {
     useTripProof.setState({ hydrated: true, checklists: {} });
   });
 
-  it("keeps the office counter and original reporting responsibility separate", async () => {
+  it.each([true, false])("keeps the office counter and original reporting responsibility separate, preview %s", async (preview) => {
     api.getOrder.mockResolvedValue({
       ...atShop, ...redelivery, handoverFlow: "rider_packs", pickupCountItems: atShop.pickupCountItems!.slice(0, 1),
     });
-    await render(<DesignPreview.Provider value><PickupChecklistScreen /></DesignPreview.Provider>);
+    await render(<DesignPreview.Provider value={preview}><PickupChecklistScreen /></DesignPreview.Provider>);
     await screen.findByText("Count the pieces with office staff and type the number.");
     expect(screen.getByText(/This reports the original shop/)).toBeTruthy();
     expect(screen.queryByText("Pay the shop first")).toBeNull();

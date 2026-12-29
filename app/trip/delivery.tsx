@@ -135,7 +135,7 @@ export default function DeliveryProofScreen() {
 
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
-  const officePickup = preview && order?.activeTrip?.kind === "redelivery";
+  const officePickup = order?.activeTrip?.kind === "redelivery";
   const refusalAction = useRefusalAction(id, "delivery", officePickup);
   const [storage, setStorage] = useState<"available" | "unavailable" | "unknown">("unknown");
   const [receiptHandedOver, setReceiptHandedOver] = useState(false);

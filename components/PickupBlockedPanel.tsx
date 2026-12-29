@@ -3,7 +3,6 @@ import { Text, View } from "react-native";
 
 import { InlineNotice } from "@/components/InlineNotice";
 import { StatusChip } from "@/components/StatusChip";
-import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
 import { checkDefinition } from "@/lib/pickupChecklist";
@@ -23,7 +22,7 @@ type Props = {
  * failed check, the count against what was expected, and the rider's note.
  */
 export function PickupBlockedPanel({ order }: Props) {
-  const office = useDesignPreview() && order.activeTrip?.kind === "redelivery";
+  const office = order.activeTrip?.kind === "redelivery";
   const colors = useThemeColors();
   const record = order.pickupChecklist;
   const failed = (record?.checks ?? []).filter((check) => !check.passed);

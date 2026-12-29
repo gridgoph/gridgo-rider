@@ -7,7 +7,6 @@ import { Screen } from "@/components/Screen";
 import { SignOffSkeleton } from "@/components/SkeletonScreens";
 import { StickyActionBar, StickyActionFallback } from "@/components/StickyActionBar";
 import { TripStepHeader } from "@/components/TripStepHeader";
-import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { pickupLabel } from "@/lib/riderOrder";
 
@@ -31,7 +30,7 @@ export default function SignOffScreen() {
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
 
-  const office = useDesignPreview() && order?.activeTrip?.kind === "redelivery";
+  const office = order?.activeTrip?.kind === "redelivery";
   const prompt = order?.pickupChecklist?.signOffPrompt?.trim();
 
   return (

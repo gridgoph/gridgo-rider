@@ -213,9 +213,9 @@ describe("the supplier signs on the rider's phone", () => {
     storedUpload();
   });
 
-  it("asks office staff to sign a legacy redelivery without suggesting the shop contact", async () => {
+  it.each([true, false])("asks office staff to sign a legacy redelivery without suggesting the shop contact, preview %s", async (preview) => {
     api.getOrder.mockResolvedValue({ ...atShop, ...redelivery });
-    await render(<DesignPreview.Provider value><HandoffSignatureScreen /></DesignPreview.Provider>);
+    await render(<DesignPreview.Provider value={preview}><HandoffSignatureScreen /></DesignPreview.Provider>);
     await screen.findByText("Office staff sign here");
     const field = screen.getByLabelText("Name of the person who handed the job over");
     expect(field.props.value).toBe("");

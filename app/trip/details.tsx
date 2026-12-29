@@ -225,7 +225,7 @@ export default function TripDetailsScreen() {
     }
   }
 
-  const chip = trip ? orderStateChip(trip, preview) : null;
+  const chip = trip ? orderStateChip(trip) : null;
   const officePickup = trip?.activeTrip?.kind === "redelivery";
   const cta = officePickup && phase === "pickup_checks" ? "Start the pickup check"
     : officePickup && phase === "pickup_sign" ? "Get the handoff signature"
@@ -304,7 +304,7 @@ export default function TripDetailsScreen() {
               action={cta ? { label: cta, onPress: openPrimary } : null}
             >
               {phase === "start_delivery" ? (
-                <TripActionNotice orderId={trip.id} step="start" office={preview && officePickup} onRetry={openPrimary} />
+                <TripActionNotice orderId={trip.id} step="start" office={officePickup} onRetry={openPrimary} />
               ) : null}
               {officePickup && phase === "pickup_checks" ? (
                 <InlineNotice
@@ -375,7 +375,7 @@ export default function TripDetailsScreen() {
               {signOff ? (
                 <View className="gap-3 rounded-card border-2 border-accent bg-surface p-4">
                   <Text className="text-overline text-text-muted">
-                    {preview && officePickup ? "SAY THIS TO OFFICE STAFF BEFORE YOU RIDE" : "SAY THIS TO THE SUPPLIER BEFORE YOU RIDE"}
+                    {officePickup ? "SAY THIS TO OFFICE STAFF BEFORE YOU RIDE" : "SAY THIS TO THE SUPPLIER BEFORE YOU RIDE"}
                   </Text>
                   <Text className="text-h3 text-text-primary">{signOff}</Text>
                   <SecondaryButton

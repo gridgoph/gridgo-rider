@@ -1,3 +1,4 @@
+import SignOffScreen from "@/app/trip/sign-off";
 import { redelivery } from "@/test/redelivery";
 import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen } from "@testing-library/react-native";
@@ -119,9 +120,19 @@ describe("the packed photo on a rider_packs job", () => {
     api.getOrder.mockResolvedValue(inspected);
   });
 
-  it("keeps office signing blocked until its packed photo is stored", async () => {
+  it.each([true, false])("directs the spoken checkpoint to the office, preview %s", async (preview) => {
+    api.getOrder.mockResolvedValue({
+      ...inspected, ...redelivery, state: "picked_up",
+      pickupChecklist: { ...inspected.pickupChecklist, signOffPrompt: "Check complete." },
+    });
+    await render(<DesignPreview.Provider value={preview}><SignOffScreen /></DesignPreview.Provider>);
+    expect(await screen.findByLabelText("Say to office staff: Check complete.")).toBeTruthy();
+    expect(screen.queryByText(/SAY THIS TO THE SUPPLIER/)).toBeNull();
+  });
+
+  it.each([true, false])("keeps office signing blocked until its packed photo is stored, preview %s", async (preview) => {
     api.getOrder.mockResolvedValue({ ...inspected, ...redelivery });
-    await render(<DesignPreview.Provider value><PackedPhotoScreen /></DesignPreview.Provider>);
+    await render(<DesignPreview.Provider value={preview}><PackedPhotoScreen /></DesignPreview.Provider>);
     await screen.findByText("Office staff sign next");
     expect(screen.getByRole("button", { name: "Office staff sign next" })).toBeDisabled();
   });

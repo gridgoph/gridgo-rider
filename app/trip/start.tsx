@@ -1,4 +1,3 @@
-import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { refusalText } from "@/lib/riderRefusals";
 import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
@@ -29,7 +28,7 @@ export default function StartDeliverySheet() {
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
   const busy = action?.status === "pending";
-  const office = useDesignPreview() && order?.activeTrip?.kind === "redelivery";
+  const office = order?.activeTrip?.kind === "redelivery";
   const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function start() {
