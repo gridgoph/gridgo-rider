@@ -209,6 +209,13 @@ describe("arrivalCopy", () => {
     const copy = arrivalCopy(officeStop());
     expect(copy.question).toBe("You've arrived at GRIDGO Office");
     expect(copy.consequence).toContain(GRIDGO_OFFICE.label);
+    expect(copy.consequence).toContain("Leave the finished job");
+  });
+
+  it("asks the rider to pick up the prepaid job on an office redelivery", () => {
+    const copy = arrivalCopy({ ...officeStop(), cardKind: "pickup" });
+    expect(copy.consequence).toMatch(/pick up.*prepaid/i);
+    expect(copy.consequence).not.toMatch(/leave|hand over/i);
   });
 
   it("names the client for a door drop-off", () => {
@@ -234,5 +241,19 @@ describe("arrival claims", () => {
   it("treats the office as a different stop from the shop", () => {
     expect(claimArrivalNotice(arrivalKey("ord_1", "shop"))).toBe(true);
     expect(claimArrivalNotice(arrivalKey("ord_1", "office"))).toBe(true);
+  });
+
+  it("announces each client visit once even when a redelivery reuses the order", () => {
+    const announce = (legId?: string) => {
+      const verdict = shouldAnnounceArrival({ orderId: "ord_1", legId, stop: clientStop(),
+        rider: clientPoint, accuracyMetres: 8, freshness: "live" });
+      if (!verdict.inside) throw Error("Expected a fresh arrival");
+      return [claimArrivalNotice(verdict.key), claimArrivalSheet(verdict.key)];
+    };
+    expect(announce()).toEqual([true, true]);
+    expect(announce()).toEqual([false, false]);
+    expect(announce("leg_2")).toEqual([true, true]);
+    expect(announce("leg_2")).toEqual([false, false]);
+    expect(announce("leg_3")).toEqual([true, true]);
   });
 });

@@ -28,7 +28,7 @@ const FRESHNESS_TICK_MS = 5_000;
  * The pop-out is GRIDGO's own confirmation sheet, never a drawn overlay. A local
  * notification covers the phone-in-pocket case; while GRIDGO is in front the
  * existing foreground handler stays silent so a banner does not sit on top of
- * the sheet. Each stop on a job is announced at most once.
+ * the sheet. Each stop is announced once per leg, even on a return visit.
  */
 export function useArrivalAlert(): void {
   const trip = useActiveTrip((s) => s.order);
@@ -77,6 +77,7 @@ export function useArrivalAlert(): void {
 
     const verdict = shouldAnnounceArrival({
       orderId: trip.id,
+      legId: trip.activeTrip?.id,
       stop: heading,
       rider: riderLocation.coords,
       accuracyMetres: riderLocation.accuracy,

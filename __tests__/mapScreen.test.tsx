@@ -998,6 +998,15 @@ describe("on a job", () => {
     expect(screen.getByRole("button", { name: "I'm at the shop" })).toBeTruthy();
   });
 
+  it("names the office destination before collecting a hub order at the shop", async () => {
+    useActiveTrip.setState({ order: { ...assigned, fulfillmentMode: "pickup" } });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    const rail = await screen.findByTestId("trip-rail");
+    expect(rail).toHaveTextContent(/To shop/);
+    expect(rail).toHaveTextContent(/To office/);
+    expect(rail).not.toHaveTextContent(/To client/);
+  });
+
   it("keeps an office arrival local to this leg despite an older shop milestone", async () => {
     const job: Order = {
       ...assigned, ...redelivery,

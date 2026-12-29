@@ -26,7 +26,7 @@ import { navigationHandoff } from "@/lib/mapsNavigation";
 import { signOffPrompt, owesSignOff, type TripPhase } from "@/lib/riderOrder";
 import { riderPay } from "@/lib/riderPay";
 import type { TripChatParty } from "@/lib/tripChat";
-import type { NextStop } from "@/lib/tripNav";
+import { tripDestination, type NextStop } from "@/lib/tripNav";
 import type { CashStage } from "@/lib/cash";
 import { tripStepNote, type TripStepAction, type TripStepKey } from "@/lib/tripSteps";
 import { useTripAction } from "@/store/tripActions";
@@ -169,7 +169,7 @@ export function TripPanel({
           ) : null}
         </View>
       </View>
-      {preview ? <TicketSteps step={step} held={held} office={stop?.kind === "office" && stop.cardKind === "dropoff"} officePickup={officePickup} /> : null}
+      {preview ? <TicketSteps step={step} held={held} office={tripDestination(trip).kind === "office"} officePickup={officePickup} /> : null}
 
       {/* A home printer's door: the pin is on the map, and this says it is someone's home. */}
       {stop?.kind === "shop" ? <HomePickupNote order={trip} /> : null}
