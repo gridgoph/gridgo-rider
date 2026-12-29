@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import {
   ACTIVE_TRIP_STATES,
   activeStopKind,
@@ -192,6 +193,10 @@ describe("tripPhase ladder", () => {
       },
     });
     expect(tripPhase(packed)).toBe("pickup_sign");
+    const atOffice = { ...packed, ...redelivery };
+    expect(orderStateChip(atOffice, true).label).toBe("Packed, office staff sign next");
+    expect(orderStateChip(packed, true).label).toBe("Packed, shop signs next");
+    expect(orderStateChip(atOffice, false).label).toBe("Packed, shop signs next");
     expect(primaryActionLabel("pickup_pack")).toBe("Photograph the packed job");
     expect(primaryActionLabel("pickup_sign")).toBe("Shop signs the handoff");
     expect(activeStopKind("pickup_pack")).toBe("pickup");

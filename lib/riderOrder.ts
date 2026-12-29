@@ -73,7 +73,8 @@ export function orderStateLabel(state: string): string {
  */
 export function orderStateChip(
   order: Pick<Order, "state" | "pickupChecklist"> &
-    Partial<Pick<Order, "riderId" | "handoverFlow" | "shopHandover" | "riderAssignedAt">>,
+    Partial<Pick<Order, "riderId" | "handoverFlow" | "shopHandover" | "riderAssignedAt" | "activeTrip">>,
+  preview = false,
 ): {
   label: string;
   tone: "success" | "warning" | "error" | "info" | "neutral";
@@ -88,7 +89,10 @@ export function orderStateChip(
   if (order.state === "rider_assigned") {
     const step = handoverStep({ riderId: null, ...order });
     if (step === "pack") return { label: "Checked, pack next", tone: "info", icon: "clock" };
-    if (step === "sign") return { label: "Packed, shop signs next", tone: "info", icon: "clock" };
+    if (step === "sign") {
+      const office = preview && order.activeTrip?.kind === "redelivery";
+      return { label: office ? "Packed, office staff sign next" : "Packed, shop signs next", tone: "info", icon: "clock" };
+    }
   }
 
   switch (order.state) {
