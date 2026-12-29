@@ -1018,9 +1018,16 @@ describe("on a job", () => {
   });
 
   it.each([true, false])("keeps the office signer after the start sheet closes, preview %s", async (preview) => {
-    const job = { ...assigned, ...redelivery, state: "picked_up" };
+    const job: Order = {
+      ...assigned, ...redelivery, state: "picked_up",
+      pickupChecklist: {
+        status: "passed", completedBy: rider.id, completedAt: SERVER_NOW, checks: [],
+        evidenceFileIds: [], failureNote: null, escalationId: null, signOffPrompt: "Check complete.",
+      },
+    };
     useActiveTrip.setState({ order: job });
     await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    expect(await screen.findByText("Say this to office staff before you ride")).toBeTruthy();
     await act(async () => {
       await runTripAction(job.id, "start", async () => {
         throw Object.assign(new Error(), { code: "handoff_signature_required" });
@@ -1028,6 +1035,10 @@ describe("on a job", () => {
     });
     expect(screen.getByText(/Ask office staff to sign on your phone/)).toBeTruthy();
     expect(screen.queryByText(/The shop has not signed/)).toBeNull();
+    expect(screen.queryByText(/The package is yours/)).toBeNull();
+    expect(screen.queryByText("Check complete.")).toBeNull();
+    expect(screen.queryByText("Ready to set off")).toBeNull();
+    if (preview) expect(screen.getByText("Signature needed")).toBeTruthy();
     await fireEvent.press(screen.getByText("Try again"));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/start", params: { orderId: job.id } });
     await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "picked_up" }));

@@ -2,6 +2,12 @@ import { refusalText } from "@/lib/riderRefusals";
 import { InlineNotice } from "@/components/InlineNotice";
 import { useTripAction, type TripActionStep } from "@/store/tripActions";
 
+/** A late refusal can contradict the last order read until the next refresh. */
+export function useMissingHandoff(orderId: string | null) {
+  const start = useTripAction(orderId, "start");
+  return start?.status === "failed" && start.refusal.step === "handoff";
+}
+
 const TITLE: Record<TripActionStep, string> = {
   start: "Trip not started",
   arrived_packed: "Already packed: not recorded",

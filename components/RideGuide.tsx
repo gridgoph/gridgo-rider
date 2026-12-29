@@ -20,15 +20,16 @@ type GuideProps = {
   summary: string;
   held: boolean;
   starting: boolean;
+  missingHandoff: boolean;
   home: boolean;
 };
 
-export function RideGuide({ stop, step, remainingMetres, turns, summary, held, starting, home }: GuideProps) {
+export function RideGuide({ stop, step, remainingMetres, turns, summary, held, starting, missingHandoff, home }: GuideProps) {
   const atStop = step === "check" || step === "hand_over";
   const place = stop.kind === "office" ? "GRIDGO Office" : stop.kind === "shop" && home ? "the home printer" : `the ${stop.kind}`;
-  const title = held ? "Pickup on hold" : starting ? "Ready to set off" : atStop ? `You're at ${place}` :
+  const title = missingHandoff ? "Signature needed" : held ? "Pickup on hold" : starting ? "Ready to set off" : atStop ? `You're at ${place}` :
     remainingMetres != null ? `${formatDistanceMetres(remainingMetres)} to ${place}` : `Ride to ${place}`;
-  const detail = held ? "Wait for Operations" : starting ? "Start the delivery when you ride" :
+  const detail = missingHandoff ? "Check the handoff before you ride" : held ? "Wait for Operations" : starting ? "Start the delivery when you ride" :
     step === "check" ? "Finish the pickup steps below" :
     step === "hand_over" ? "Keep the package until handover is recorded" : turns[0] ?? summary;
   // The dots mark real trip stages, never simulated GPS progress.

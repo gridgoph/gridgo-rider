@@ -25,7 +25,7 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 import { RiderPayRows } from "@/components/RiderPayRows";
 import { StatusChip } from "@/components/StatusChip";
 import { TripMap } from "@/components/TripMap";
-import { TripActionNotice } from "@/components/TripActionNotice";
+import { TripActionNotice, useMissingHandoff } from "@/components/TripActionNotice";
 import { TripContacts } from "@/components/TripContacts";
 import { TripTimeline } from "@/components/TripTimeline";
 import { useOrderCalls } from "@/hooks/useOrderCalls";
@@ -191,7 +191,8 @@ export default function TripDetailsScreen() {
   const cta = officePickup && phase === "pickup_checks" ? "Start the pickup check"
     : officePickup && phase === "pickup_sign" ? "Get the handoff signature"
     : primaryActionLabel(phase, trip ? endsAtOffice(trip) : false);
-  const signOff = trip && owesSignOff(trip) ? signOffPrompt(trip) : null;
+  const missingHandoff = useMissingHandoff(phase === "start_delivery" ? trip?.id ?? null : null);
+  const signOff = trip && !missingHandoff && owesSignOff(trip) ? signOffPrompt(trip) : null;
   // Calls ride beside the conversations: the same two people, a narrower window.
   const clientCall = callWindow(trip, "client");
   const shopCall = callWindow(trip, "shop");

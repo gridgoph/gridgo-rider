@@ -36,6 +36,7 @@ type Props = {
   turns?: string[];
   controls?: ReactNode;
   phase: TripPhase;
+  missingHandoff?: boolean;
   step: TripStepKey | "done";
   action: TripStepAction;
   /** Map space below the measured rail and above the home indicator. */
@@ -70,6 +71,7 @@ export function TripPanel({
   phase,
   step,
   action,
+  missingHandoff = false,
   maxHeight,
   stop,
   routeSummary,
@@ -89,8 +91,8 @@ export function TripPanel({
   const { width, fontScale } = useWindowDimensions();
   const [actionBottom, setActionBottom] = useState(0);
   const colors = useThemeColors();
-  const note = tripStepNote(trip, phase, step, cash);
-  const signOff = owesSignOff(trip) ? signOffPrompt(trip) : null;
+  const note = missingHandoff ? null : tripStepNote(trip, phase, step, cash);
+  const signOff = !missingHandoff && owesSignOff(trip) ? signOffPrompt(trip) : null;
   const backup = useGroupBackup(step === "done" ? null : trip);
   const backupOpen = backup.load.status === "ready" && backup.load.backup.unlocked;
   // Set off, sent from its sheet: still recording after the sheet has gone.

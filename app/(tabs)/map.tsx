@@ -18,6 +18,7 @@ import { OnlinePanel } from "@/components/OnlinePanel";
 import { PlaceGroupList } from "@/components/PlaceGroupList";
 import { StarterBanner } from "@/components/StarterBanner";
 import { Screen } from "@/components/Screen";
+import { useMissingHandoff } from "@/components/TripActionNotice";
 import { StepRail } from "@/components/StepRail";
 import { TripMap } from "@/components/TripMap";
 import { TripPanel } from "@/components/TripPanel";
@@ -131,6 +132,7 @@ export default function MapHomeScreen() {
   const refreshTrip = useActiveTrip((s) => s.refresh);
   const setOrder = useActiveTrip((s) => s.setOrder);
   const { phase } = useRiderAction();
+  const missingHandoff = useMissingHandoff(phase === "start_delivery" ? trip?.id ?? null : null);
   const arrivalKey = trip?.activeTrip?.id ?? trip?.id;
   const local = useTripArrivals((s) => (arrivalKey ? s.byOrder[arrivalKey] : undefined));
   const markArrival = useTripArrivals((s) => s.mark);
@@ -704,7 +706,7 @@ export default function MapHomeScreen() {
         >
           {preview && heading && step && step !== "done" ? (
             <RideGuide home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} remainingMetres={remainingMetres} turns={turns}
-              summary={summary ?? "Waiting for your position…"} held={held} starting={phase === "start_delivery"} />
+              summary={summary ?? "Waiting for your position…"} held={held} missingHandoff={missingHandoff} starting={phase === "start_delivery"} />
           ) : controls}
           {!preview && inTrip && step !== "done" ? (
             <View className="rounded-card border border-outline bg-surface px-2 pb-2 pt-3" testID="trip-rail">
@@ -774,6 +776,7 @@ export default function MapHomeScreen() {
               <TripPanel
                 trip={trip}
                 phase={phase}
+                missingHandoff={missingHandoff}
                 step={step}
                 maxHeight={panelLimit}
                 action={action}
