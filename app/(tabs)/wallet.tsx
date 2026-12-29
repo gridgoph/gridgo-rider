@@ -190,7 +190,7 @@ export default function WalletScreen() {
   );
 
   const summary = useMemo(
-    () => summariseEarnings(orders ?? [], user?.id ?? null, Date.now(), wallet?.deliveries),
+    () => summariseEarnings(orders ?? [], user?.id ?? null, undefined, wallet?.deliveries),
     [orders, user?.id, wallet?.deliveries],
   );
   const freeCard = approval.canWork ? freeWeekCard(wallet?.wallet.commissionFree) : null;
