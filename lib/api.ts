@@ -49,6 +49,8 @@ export type RiderProfile = {
 };
 
 export type User = {
+  /** Optional on authenticated /auth/me only. Never restore from storage. */
+  designPreview?: { enabled: boolean; minimumBuilds?: { android: number; ios: number } };
   id: string;
   email: string;
   name: string;

@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useRouter } from "expo-router";
 import { Bell } from "lucide-react-native";
 import { Text, View } from "react-native";
@@ -18,6 +20,7 @@ import { useNotifications } from "@/store/notifications";
  */
 export function AlertsButton() {
   const router = useRouter();
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const unread = useNotifications((s) => s.unread);
   const badge = unread > 9 ? "9+" : String(unread);
@@ -32,7 +35,7 @@ export function AlertsButton() {
       style={({ pressed }) => (pressed ? { opacity: 0.6 } : undefined)}
     >
       <View accessibilityElementsHidden>
-        <Bell size={20} color={colors.textPrimary} strokeWidth={2} />
+        {preview ? <Sticker name="h-bell" size={28} /> : <Bell size={20} color={colors.textPrimary} strokeWidth={2} />}
         {unread > 0 ? (
           <View className="absolute -right-2.5 -top-1.5 min-h-4 min-w-4 items-center justify-center rounded-pill bg-error px-1">
             <Text

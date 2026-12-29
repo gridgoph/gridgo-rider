@@ -40,6 +40,18 @@ describe("authenticated app stream lifecycle", () => {
     await act(async () => {change("active");});
     expect(openAlertStream).toHaveBeenCalledTimes(2);
   });
+  it("reads preview access on start and revokes it on resume against an older API", async () => {
+    (api.me as jest.Mock).mockResolvedValueOnce({ ...user, designPreview: { enabled: true } });
+    await renderHook(() => useAlertStream());
+    await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+    expect(useSession.getState().user?.designPreview?.enabled).toBe(true);
+    await act(async () => {
+      change("background");
+      change("active");
+      await jest.advanceTimersByTimeAsync(100);
+    });
+    expect(useSession.getState().user?.designPreview).toBeUndefined();
+  });
   it("revokes idle permission as soon as a trip hint queues reconciliation", async () => {
     const previous = AppState.currentState;
     AppState.currentState = "active";
