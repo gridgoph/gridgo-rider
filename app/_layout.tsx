@@ -1,6 +1,7 @@
 import { useTripTracking } from "@/hooks/useTripTracking";
 import { useOnlineKeepAlive } from "@/hooks/useOnlineKeepAlive";
 import { useTripBubble } from "@/hooks/useTripBubble";
+import { DesignPreview, riderPreview } from "@/hooks/useDesignPreview";
 import { useAlertStream } from "@/hooks/useAlertStream";
 import { useRiderApplyLoader } from "@/hooks/useApplyGate";
 import { useIncomingCalls } from "@/hooks/useIncomingCalls";
@@ -109,6 +110,7 @@ function AppShell() {
   const scheme = useThemeName();
   const token = useThemeColors();
   const fontsReady = useAppFonts();
+  const preview = useSession((s) => !s.loading && riderPreview(s.user));
   const sessionHydrated = useSession((s) => s.hydrated);
   const hydrateSession = useSession((s) => s.hydrate);
   const identityReady = useClerkSessionBridge();
@@ -224,6 +226,7 @@ function AppShell() {
       <KeyboardProvider>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <ThemeProvider value={navigationTheme(scheme)}>
+        <DesignPreview.Provider value={identityReady && preview}>
         {launchReady ? (
         <AuthGate>
           <UpdateBlockedContent blocked={blocked}>
@@ -259,6 +262,7 @@ function AppShell() {
               }}
             />
           ) : null}
+        </DesignPreview.Provider>
         </ThemeProvider>
       </SafeAreaProvider>
       </KeyboardProvider>

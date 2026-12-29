@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -209,6 +210,7 @@ type Props = {
  * The whole lockup is one accessible image node.
  */
 export function GridgoLogo({ size = 20, role = "client", inverse = false }: Props) {
+  const preview = useDesignPreview();
   const meta = ROLE_META[role];
   const metrics = gridgoLogoMetrics(size);
 
@@ -244,7 +246,7 @@ export function GridgoLogo({ size = 20, role = "client", inverse = false }: Prop
             lineHeight: metrics.wordmarkLineHeight,
           }}
         >
-          GRID<Text className={inverse ? "text-inverse-label" : "text-brand"}>GO</Text>
+          GRID<Text className={inverse ? "text-inverse-label" : preview ? "text-go" : "text-brand"}>GO</Text>
         </Text>
         {meta.label ? (
           // Same ink as the wordmark, a lighter cut and ~0.6x the size. It is

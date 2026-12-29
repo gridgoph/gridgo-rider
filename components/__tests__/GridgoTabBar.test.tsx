@@ -22,6 +22,7 @@ import {
   tabBarHiddenOn,
   tabBarTopGap,
 } from "@/components/GridgoTabBar";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { TABS } from "@/constants/tabs";
 import type { VerificationStatus } from "@/lib/api";
 import { useActiveTrip } from "@/store/activeTrip";
@@ -111,6 +112,19 @@ describe("GridgoTabBar", () => {
 
   it("draws four destination tabs and no Find work disc", () => {
     expect(TABS.map((tab) => tab.name)).toEqual(["map", "jobs", "wallet", "account"]);
+  });
+
+  it("keeps the same tab actions with the trial stickers", async () => {
+    await renderInSafeArea(
+      <DesignPreview.Provider value>
+        <GridgoTabBar {...tabBarProps(0)} />
+      </DesignPreview.Provider>,
+    );
+    for (const name of ["map", "inbox", "wallet", "account"]) {
+      expect(screen.getByTestId(`sticker-n-${name}`, { includeHiddenElements: true })).toBeTruthy();
+    }
+    await fireEvent.press(screen.getByRole("tab", { name: "Jobs" }));
+    expect(navigate).toHaveBeenCalledWith("jobs");
   });
 
   it("labels every destination, so none is an icon alone", async () => {

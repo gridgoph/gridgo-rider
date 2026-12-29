@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import {
   ClipboardList,
@@ -332,6 +334,7 @@ type TabItemProps = {
 };
 
 function TabItem({ name, label, focused, onPress }: TabItemProps) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const Icon = ICONS[name];
 
@@ -363,11 +366,13 @@ function TabItem({ name, label, focused, onPress }: TabItemProps) {
             accessibilityElementsHidden
             className={pressed ? "opacity-60" : undefined}
           >
-            <Icon
+            {preview ? (
+              <Sticker name={name === "jobs" ? "n-inbox" : `n-${name}`} size={30} selected={focused} />
+            ) : <Icon
               size={TAB_ICON_SIZE}
               strokeWidth={2}
               color={focused ? colors.textPrimary : colors.textMuted}
-            />
+            />}
           </View>
           <Text
             numberOfLines={1}

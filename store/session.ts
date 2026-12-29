@@ -21,6 +21,7 @@ import { CLERK_JOIN_TIMEOUT_MS } from "@/lib/authGate";
 import {
   parseStoredSession,
   serialiseSession,
+  withoutPreview,
   SESSION_STORAGE_KEY,
   type StoredSession,
 } from "@/lib/sessionStorage";
@@ -147,6 +148,7 @@ type SessionState = {
  * the record it happened to capture before the change.
  */
 let sessionDecisionVersion = 0;
+let identityRequest = 0;
 let clerkOwnsSession = false;
 let clerkSignOut: (() => Promise<unknown>) | null = null;
 /**
@@ -377,7 +379,9 @@ export const useSession = create<SessionState>((set, get) => ({
     api.setTokenProvider(null);
     set({ loading: true, error: null, showErrorOnLogin: false });
     try {
-      const { token, user } = await api.login(email, password);
+      const login = await api.login(email, password);
+      const token = login.token;
+      const user = withoutPreview(login.user);
       if (user.role !== APP_ROLE) {
         await api.logout();
         set({
@@ -402,6 +406,7 @@ export const useSession = create<SessionState>((set, get) => ({
   },
   enrollRider: async (request, idempotencyKey) => {
     sessionDecisionVersion += 1;
+    const decisionAtStart = sessionDecisionVersion;
     // Clerk already owns this session; the screen installed its token provider
     // before calling, so nothing here may clear it or persist a local bearer.
     clerkOwnsSession = true;
@@ -410,6 +415,7 @@ export const useSession = create<SessionState>((set, get) => ({
     set({ loading: true, error: null, showErrorOnLogin: false });
     try {
       const user = await api.enrollRider(request, idempotencyKey);
+      if (decisionAtStart !== sessionDecisionVersion) return false;
       if (user.role !== APP_ROLE) {
         set({
           user: null,
@@ -423,6 +429,7 @@ export const useSession = create<SessionState>((set, get) => ({
       set({ user, authSource: "clerk", loading: false, needsApplication: false, sessionWait: null });
       return true;
     } catch (e) {
+      if (decisionAtStart !== sessionDecisionVersion) return false;
       /*
         "You already applied" is not a refusal, it is the answer the rider
         wanted. It happens whenever the application landed but the reply did
@@ -548,14 +555,25 @@ export const useSession = create<SessionState>((set, get) => ({
     }
   },
   refreshUser: async () => {
-    if (!get().user) return;
+    const owner = get().user;
+    if (!owner) return;
+    const session = sessionDecisionVersion;
+    const request = ++identityRequest;
+    const current = () => session === sessionDecisionVersion &&
+      request === identityRequest && owner.id === get().user?.id;
     try {
       const user = await api.me();
-      // A late answer must not resurrect a session that has since been ended.
+      if (!current()) return;
+      if (!user || user.id !== owner.id) {
+        set({ user: withoutPreview(owner) });
+        return;
+      }
       if (user.role !== APP_ROLE) {
         get().rejectClerkSession("This account no longer has rider access. Sign in with a rider account.");
-      } else if (get().user) set({ user });
+      } else set({ user });
     } catch (error) {
+      if (!current()) return;
+      if (owner.designPreview) set({ user: withoutPreview(owner) });
       if (error instanceof api.ApiError && error.status === 403) get().rejectClerkSession("This account no longer has rider access.");
       // A 401 already clears the session through the unauthorized handler;
       // anything else is a bad moment on the network, not a decision.

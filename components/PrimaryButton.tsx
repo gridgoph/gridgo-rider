@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import type { Ref } from "react";
 import { Pressable, Text, View, type PressableProps } from "react-native";
 
@@ -27,12 +28,18 @@ export function PrimaryButton({ label, onPress, disabled, size = "default", ref 
     slab with grey-on-cream text that fails contrast and still spends the
     screen's one loud element on something the rider cannot press.
   */
+  const preview = useDesignPreview();
   const large = size === "large";
   const box = disabled
     ? `${large ? "min-h-14" : "h-11 min-w-11"} flex-row items-center justify-center rounded-field border border-outline bg-surface-variant px-4`
     : large
       ? "min-h-14 flex-row items-center justify-center rounded-field bg-action-yellow px-4"
       : "gg-btn-primary";
+
+  const trialBox = [
+    large ? "min-h-14 min-w-11 flex-row items-center justify-center rounded-field px-4 py-1" : "gg-preview-button",
+    disabled ? "border border-outline bg-surface-variant" : "bg-action-yellow",
+  ].join(" ");
 
   return (
     <Pressable
@@ -41,11 +48,12 @@ export function PrimaryButton({ label, onPress, disabled, size = "default", ref 
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(disabled) }}
-      className={box}
+      className={preview ? trialBox : box}
     >
       {({ pressed }) => (
         <>
           <Text
+            style={preview ? { textAlign: "center", flexShrink: 1 } : undefined}
             className={[
               large ? "text-body-lg font-bold" : "text-button",
               disabled ? "text-text-muted" : "text-action-yellow-on",

@@ -23,9 +23,16 @@ export type StoredSession = {
   user: User;
 };
 
+/** Login and restored sessions must wait for an authenticated identity read. */
+export function withoutPreview(user: User): User {
+  const copy = { ...user };
+  delete copy.designPreview;
+  return copy;
+}
+
 /** Serialise a session for AsyncStorage. */
 export function serialiseSession(session: StoredSession): string {
-  return JSON.stringify({ token: session.token, user: session.user });
+  return JSON.stringify({ token: session.token, user: withoutPreview(session.user) });
 }
 
 /**
@@ -60,5 +67,5 @@ export function parseStoredSession(raw: string | null | undefined): StoredSessio
   if (typeof candidate.name !== "string" || !candidate.name) return null;
   if (candidate.role !== SESSION_ROLE) return null;
 
-  return { token, user: candidate as User };
+  return { token, user: withoutPreview(candidate as User) };
 }

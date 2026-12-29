@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -121,6 +122,7 @@ type Props = {
 };
 
 export function BrandIntro({ onDone }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const scheme = useThemeName();
   // Read through the context rather than `useSafeAreaInsets`, which throws
@@ -332,7 +334,7 @@ export function BrandIntro({ onDone }: Props) {
               width: fieldSize,
               height: fieldSize,
               borderRadius: fieldSize / 2,
-              backgroundColor: colors.brandLogo,
+              backgroundColor: preview ? colors.surface : colors.brandLogo,
             },
             fieldStyle,
           ]}
@@ -349,10 +351,10 @@ export function BrandIntro({ onDone }: Props) {
               mark this is the full-size version of.
             */}
             <Text
-              className="font-bold text-action-yellow-on"
+              className={preview ? "font-bold text-text-primary" : "font-bold text-action-yellow-on"}
               style={{ fontSize: 48, letterSpacing: 6 }}
             >
-              GRID<Text className="text-action-yellow-on-muted">GO</Text>
+              GRID<Text className={preview ? "text-go" : "text-action-yellow-on-muted"}>GO</Text>
             </Text>
             {/*
               Three apps share this opening, so the role is what tells a person
@@ -361,7 +363,7 @@ export function BrandIntro({ onDone }: Props) {
               sits under GRIDGO rather than next to it.
             */}
             <Text
-              className="text-overline text-action-yellow-on-muted"
+              className={preview ? "text-overline text-text-secondary" : "text-overline text-action-yellow-on-muted"}
               style={{ marginTop: 10 }}
             >
               RIDER
@@ -371,7 +373,7 @@ export function BrandIntro({ onDone }: Props) {
             className="absolute left-0 right-0 items-center"
             style={{ bottom: (insets?.bottom ?? 0) + 12 }}
           >
-            <Text className="text-overline text-action-yellow-on-muted">
+            <Text className={preview ? "text-overline text-text-secondary" : "text-overline text-action-yellow-on-muted"}>
               MAPPING THE FUTURE OF PRINTING
             </Text>
           </View>
