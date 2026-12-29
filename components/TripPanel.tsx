@@ -21,7 +21,7 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 import { TripActionNotice } from "@/components/TripActionNotice";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
-import type { LocationFreshness } from "@/lib/locationFreshness";
+import { positionLabel, type LocationFreshness } from "@/lib/locationFreshness";
 import { navigationHandoff } from "@/lib/mapsNavigation";
 import { signOffPrompt, owesSignOff, type TripPhase } from "@/lib/riderOrder";
 import { riderPay } from "@/lib/riderPay";
@@ -287,6 +287,7 @@ const POSITION_ICONS = {
  * warning hue fails contrast as small text on a Light surface.
  */
 function PositionAge({ position }: { position: LocationFreshness }) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const Icon = POSITION_ICONS[position.icon];
   const tint =
@@ -304,7 +305,7 @@ function PositionAge({ position }: { position: LocationFreshness }) {
       </View>
       <View className="min-w-0 flex-1">
         <Text className={degraded ? "text-body font-bold text-text-primary" : "text-body text-text-secondary"}>
-          {position.label}
+          {positionLabel(position, preview)}
         </Text>
         {degraded && position.detail ? (
           <Text className="text-body text-text-secondary">{position.detail}</Text>

@@ -1,8 +1,9 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { MapPinned, TriangleAlert } from "lucide-react-native";
 import { Text, View } from "react-native";
 
 import { useThemeColors } from "@/hooks/useTheme";
-import type { LocationFreshness } from "@/lib/locationFreshness";
+import { positionLabel, type LocationFreshness } from "@/lib/locationFreshness";
 
 type Props = {
   /** When true, location is being posted for the active trip. */
@@ -37,6 +38,7 @@ export function audienceLine(audience: "shop" | "client"): string {
  * only once a package is with them.
  */
 export function LocationSharingBanner({ sharing, freshness = null, audience = "client" }: Props) {
+  const preview = useDesignPreview();
   const watcher = audience === "shop" ? "shop" : "client";
   const colors = useThemeColors();
   const degraded = freshness?.level === "stale" || freshness?.level === "off";
@@ -84,7 +86,7 @@ export function LocationSharingBanner({ sharing, freshness = null, audience = "c
       <View className="min-w-0 flex-1 gap-1">
         <Text className="text-body font-bold text-text-primary">{title}</Text>
         {freshness && sharing && !degraded ? (
-          <Text className="text-body text-text-secondary">{freshness.label}</Text>
+          <Text className="text-body text-text-secondary">{positionLabel(freshness, preview)}</Text>
         ) : null}
         {freshness?.detail ? (
           <Text className="text-body text-text-secondary">{freshness.detail}</Text>

@@ -98,3 +98,9 @@ export function classifyLocation({
     icon: "circle-check",
   };
 }
+
+/** Keep a measurement together on narrow preview tickets, including large text. */
+export function positionLabel(position: LocationFreshness, preview: boolean): string {
+  if (!preview || position.level !== "live") return position.label;
+  return position.label.replace("Position is live — updated", "Live · updated").replace(/(\d) m$/, "$1\u00a0m");
+}
