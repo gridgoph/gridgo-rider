@@ -1,0 +1,106 @@
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { ScrollView, Text, View } from "react-native";
+
+import { InlineNotice } from "@/components/InlineNotice";
+import { PrimaryButton } from "@/components/PrimaryButton";
+import { Screen } from "@/components/Screen";
+import { SecondaryButton } from "@/components/SecondaryButton";
+import { Sticker } from "@/components/Sticker";
+import { StickyActionBar } from "@/components/StickyActionBar";
+import { useDoorWait, useDoorWaitRider } from "@/hooks/useDoorWait";
+import { deliveryChatOf, deliveryChatRoute } from "@/lib/deliveryChat";
+import { countdownLabel } from "@/lib/dispatchOffer";
+import { receiverWord } from "@/lib/groupOrder";
+
+export default function DoorWaitScreen() {
+  const riderId = useDoorWaitRider();
+  const { orderId, assignment } = useLocalSearchParams<{ orderId?: string; assignment?: string }>();
+  if (!riderId || typeof orderId !== "string" || !orderId || typeof assignment !== "string" || !assignment) {
+    return <Unavailable />;
+  }
+  return (
+    <DoorWait
+      key={JSON.stringify([orderId, riderId, assignment])}
+      orderId={orderId}
+      riderId={riderId}
+      assignment={assignment}
+    />
+  );
+}
+
+function Unavailable() {
+  const router = useRouter();
+  return (
+    <Screen edges={["bottom"]}>
+      <View className="gg-page gap-6 pt-6">
+        <InlineNotice tone="neutral" icon="info" title="This wait is no longer available" />
+        <SecondaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} />
+      </View>
+    </Screen>
+  );
+}
+
+function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: string; assignment: string }) {
+  const router = useRouter();
+  const { status, order, seconds, refresh } = useDoorWait(orderId, riderId, assignment);
+  if (status === "gone") return <Unavailable />;
+
+  const who = receiverWord(order);
+  const expired = seconds === 0;
+  const pending = order?.deliveryMilestones?.some((event) => event.code === "arrived" && event.status === "pending");
+  const contact = () => router.push("/chat");
+  const back = () => router.canGoBack() ? router.back() : router.replace("/(tabs)/map");
+
+  let guidance = "Keep the package with you. You can contact GRIDGO at any time.";
+  if (expired) guidance = "Keep the package with you. Ask GRIDGO in chat where to bring it.";
+  else if (seconds !== null) guidance = `Wait here and try to reach the ${who}. After 5 minutes from arrival, ask GRIDGO what to do.`;
+  else if (pending) guidance = "Go back to delivery proof to record your arrival. Keep the package with you.";
+
+  return (
+    <Screen edges={[]}>
+      <ScrollView className="flex-1" contentContainerClassName="gg-page gap-6 py-8">
+        <View className="items-center gap-3">
+          <Sticker name={expired ? "h-headset" : "clock"} size={72} />
+          {seconds === null ? (
+            <Text className="text-center text-body-lg font-bold text-text-primary" accessibilityLiveRegion="polite">
+              {status === "checking" ? "Checking your arrival…" : "Could not confirm the wait time"}
+            </Text>
+          ) : expired ? (
+            <Text className="text-center text-display text-text-primary" accessibilityRole="header" accessibilityLiveRegion="polite">
+              Time is up
+            </Text>
+          ) : (
+            <Text
+              className="text-display text-text-primary"
+              style={{ fontVariant: ["tabular-nums"] }}
+              accessibilityRole="timer"
+              accessibilityLabel={`${seconds} ${seconds === 1 ? "second" : "seconds"} left to wait at the door`}
+            >
+              {countdownLabel(seconds)}
+            </Text>
+          )}
+          <Text className="text-center text-body-lg text-text-secondary">{guidance}</Text>
+        </View>
+
+        {seconds === null && status !== "checking" ? (
+          <SecondaryButton label="Check again" onPress={() => void refresh()} />
+        ) : null}
+        {order && deliveryChatOf(order)?.status === "open" ? (
+          <SecondaryButton
+            sticker="h-chat"
+            label={`Message the ${who}`}
+            onPress={() => router.push(deliveryChatRoute(order.id))}
+          />
+        ) : null}
+      </ScrollView>
+      <StickyActionBar>
+        {expired ? (
+          <PrimaryButton label="Contact GRIDGO" size="large" onPress={contact} />
+        ) : (
+          <SecondaryButton sticker="h-headset" label="Contact GRIDGO" size="large" onPress={contact} />
+        )}
+        <SecondaryButton label={order && !pending ? `The ${who} came` : "Back to proof"} size="large" onPress={back} />
+      </StickyActionBar>
+    </Screen>
+  );
+}

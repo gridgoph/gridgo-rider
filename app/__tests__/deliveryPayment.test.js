@@ -5,7 +5,7 @@ const DeliveryProofScreen = require("../trip/delivery").default;
 const api = require("@/lib/api");
 const { useProofEvidence } = require("@/hooks/useProofEvidence");
 
-jest.mock("expo-router", () => ({ useLocalSearchParams: () => ({ orderId: "order-test" }), useRouter: () => ({ back: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(), useLocalSearchParams: () => ({ orderId: "order-test" }), useRouter: () => ({ back: jest.fn() }) }));
 jest.mock("react-native", () => ({
   ScrollView: "ScrollView",
   Text: "Text",
@@ -15,6 +15,7 @@ jest.mock("react-native", () => ({
   Platform: { OS: "android", select: (options) => options.android ?? options.default },
 }));
 jest.mock("@/hooks/useTripSignatureUpload", () => ({ useTripSignatureUpload: () => ({ reset: jest.fn(), stop: jest.fn() }) }));
+jest.mock("@/hooks/useDoorWait", () => ({ useDoorWaitRider: () => null }));
 jest.mock("@/hooks/useLiveRefresh", () => ({ useLiveRefresh: jest.fn() }));
 jest.mock("@/lib/live", () => ({ liveGeneration: () => 1, subscribeLiveOwner: () => () => undefined }));
 jest.mock("@/lib/api", () => ({

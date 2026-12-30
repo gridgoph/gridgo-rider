@@ -1,5 +1,4 @@
-import { useDesignPreview } from "@/hooks/useDesignPreview";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
@@ -30,6 +29,7 @@ import { TripStepHeader } from "@/components/TripStepHeader";
 import { UpdateRequiredPanel } from "@/components/UpdateRequired";
 import { tripDestination } from "@/lib/tripNav";
 import { useAcknowledgementReceipt } from "@/hooks/useAcknowledgementReceipt";
+import { useDoorWaitRider } from "@/hooks/useDoorWait";
 import { useHandoverCode } from "@/hooks/useHandoverCode";
 import { useNextStepScroll } from "@/hooks/useNextStepScroll";
 import { useGroupBackup } from "@/hooks/useGroupBackup";
@@ -41,6 +41,7 @@ import { useTripOrder } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import { receiptDeliveryHold, receiptStage } from "@/lib/acknowledgementReceipt";
 import * as api from "@/lib/api";
+import { doorAssignment } from "@/lib/doorWait";
 import { DELIVERY_TARGETS, PACKAGE_PHOTO_TARGETS, RECEIPT_SIGNATURE_TARGETS } from "@/lib/attachments";
 import {
   handoffReminderBlockReason,
@@ -146,7 +147,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
   trip: ReturnType<typeof useTripOrder>;
   orderCash: ReturnType<typeof useCashJourney>;
 }) {
-  const preview = useDesignPreview();
+  const waitRider = useDoorWaitRider();
   const router = useRouter();
   const { order, setOrder, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
@@ -254,6 +255,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
   // Proof requirements follow the stored mode. Directions also cover older jobs with no mode.
   const destination = order ? tripDestination(order) : null;
   const officeStop = destination?.kind === "office";
+  const assignment = order && order.id === id ? doorAssignment(order, waitRider) : null;
   const toOffice = order ? endsAtOffice(order) : false;
   const balanceHeld = order ? !toOffice && !isBalanceConfirmed(order) : false;
   const evidenceFileId = evidence.stored.delivery_photo ?? null;
@@ -276,15 +278,15 @@ function DeliveryProofForm({ id, trip, orderCash }: {
   }
   const promptShown = promptOpen && handover.load.status === "ready";
 
-  // Android's back closes the prompt rather than leaving the delivery step.
-  useEffect(() => {
+  // An arrival read can open the prompt under the wait. Only the top screen owns Android back.
+  useFocusEffect(useCallback(() => {
     if (!promptShown) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       setPromptOpen(false);
       return true;
     });
     return () => sub.remove();
-  }, [promptShown]);
+  }, [promptShown]));
 
   useEffect(() => {
     if (refusal?.kind !== "locked" || refusal.retryAtMs === null) return;
@@ -851,12 +853,12 @@ function DeliveryProofForm({ id, trip, orderCash }: {
 
               {cashJob && (noShowReported || receipt.stage === "at_door") ? null : evidenceCard}
 
-              {preview && !cashJob && !toOffice && order.state === "out_for_delivery" ? (
+              {assignment ? (
                 <SecondaryButton
-                  sticker="h-headset"
-                  label={group ? "Host is not here · Chat with GRIDGO" : "Client is not here · Chat with GRIDGO"}
-                  onPress={() => router.push("/chat")}
-                  disabled={busy || escalating}
+                  sticker="clock"
+                  label={group ? "Host is not here" : "Client is not here"}
+                  onPress={() => router.push({ pathname: "/trip/door-wait", params: { orderId: order.id, assignment } })}
+                  disabled={busy || escalating || receipt.arriving}
                 />
               ) : null}
 

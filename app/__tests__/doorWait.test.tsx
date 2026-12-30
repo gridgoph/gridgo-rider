@@ -1,0 +1,198 @@
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { AppState, type AppStateStatus } from "react-native";
+
+import DoorWaitScreen from "@/app/trip/door-wait";
+import { DesignPreview } from "@/hooks/useDesignPreview";
+import type { Order, User } from "@/lib/api";
+import { doorAssignment } from "@/lib/doorWait";
+import { invalidate } from "@/lib/live";
+import { useActiveTrip } from "@/store/activeTrip";
+import { useSession } from "@/store/session";
+import { redelivery } from "@/test/redelivery";
+
+const mockRouter = { back: jest.fn(), push: jest.fn(), canGoBack: () => true };
+const mockParams = { orderId: "job", assignment: "" };
+jest.mock("expo-router", () => ({
+  useFocusEffect(callback: () => void) {
+    jest.requireActual<typeof import("react")>("react").useEffect(callback, [callback]);
+  },
+  useLocalSearchParams: () => mockParams,
+  useRouter: () => mockRouter,
+}));
+
+const rider: User = {
+  id: "rider", role: "rider", name: "Rider", email: "", verificationStatus: "approved", designPreview: { enabled: true },
+};
+const arrived = "2026-12-12T08:00:00Z";
+const job = {
+  id: "job", state: "out_for_delivery", fulfillmentMode: "delivery", riderId: rider.id,
+  riderAssignedAt: "2026-12-12T07:00:00Z",
+  deliveryMilestones: [{ code: "arrived", status: "completed", at: arrived, label: "Arrived" }],
+  deliveryChat: { status: "open", closesAt: null, retentionHours: 24 },
+} as Order;
+
+const originalState = AppState.currentState;
+const originalFetch = global.fetch;
+const fetchMock = jest.fn();
+let change: (state: AppStateStatus) => void;
+
+function response(order: Order, seconds: number | null = 0) {
+  const date = seconds === null ? null : new Date(Date.parse(arrived) + seconds * 1000).toUTCString();
+  return {
+    ok: true, status: 200, text: async () => JSON.stringify({ order }),
+    headers: { get: (name: string) => name === "Date" ? date : null },
+  };
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
+  jest.clearAllMocks();
+  useSession.setState({ user: rider });
+  useActiveTrip.getState().clear();
+  mockParams.assignment = doorAssignment(job, rider.id)!;
+  global.fetch = fetchMock;
+  fetchMock.mockReset().mockResolvedValue(response(job));
+  jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
+    change = callback as typeof change;
+    return { remove: () => undefined } as ReturnType<typeof AppState.addEventListener>;
+  });
+});
+
+afterEach(() => {
+  Object.defineProperty(AppState, "currentState", { value: originalState, configurable: true });
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+  global.fetch = originalFetch;
+});
+
+const view = (preview = true) => <DesignPreview.Provider value={preview}><DoorWaitScreen /></DesignPreview.Provider>;
+const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+
+it("uses the server clock, keeps urgent help and client contact open, and only reads this job", async () => {
+  await render(view());
+  expect(screen.getByText("5:00")).toBeTruthy();
+  expect(screen.getByRole("timer", { name: "300 seconds left to wait at the door" })).toBeTruthy();
+  await press("Contact GRIDGO");
+  expect(mockRouter.push).toHaveBeenLastCalledWith("/chat");
+  await press("Message the client");
+  expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/trip/messages", params: { orderId: "job" } });
+  jest.setSystemTime(new Date("2031-01-01"));
+  await act(async () => { jest.advanceTimersByTime(299_000); });
+  expect(screen.getByText("0:01")).toBeTruthy();
+  await act(async () => { jest.advanceTimersByTime(1_000); });
+  expect(screen.getByText("Time is up")).toBeTruthy();
+  expect(mockRouter.push).toHaveBeenCalledTimes(2);
+  await press("Contact GRIDGO");
+  expect(mockRouter.push).toHaveBeenLastCalledWith("/chat");
+  await press("The client came");
+  expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(url).toMatch(/\/orders\/job$/);
+  expect(init.method ?? "GET").toBe("GET");
+  expect(init.body).toBeUndefined();
+});
+
+it("rechecks on resume and cannot resurrect a replaced assignment from a late read", async () => {
+  fetchMock.mockResolvedValueOnce(response(job, 100));
+  await render(view());
+  expect(screen.getByText("3:20")).toBeTruthy();
+  await act(async () => change("background"));
+  expect(screen.queryByText("Message the client")).toBeNull();
+  let resolve!: (answer: ReturnType<typeof response>) => void;
+  fetchMock.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  await act(async () => change("active"));
+  expect(screen.queryByRole("timer")).toBeNull();
+  fetchMock.mockResolvedValue(response({ ...job, riderAssignedAt: "2026-12-12T08:03:00Z" }));
+  await act(async () => { invalidate("orders"); jest.advanceTimersByTime(100); });
+  await act(async () => resolve(response(job)));
+  expect(screen.getByText("This wait is no longer available")).toBeTruthy();
+  expect(screen.queryByText("Message the client")).toBeNull();
+});
+
+it("recovers a lost arrival via a fresh read and shows an already elapsed wait on resume", async () => {
+  fetchMock.mockResolvedValueOnce(response({ ...job, deliveryMilestones: [
+    { code: "arrived", label: "Arrived", status: "pending", at: null },
+  ] }));
+  await render(view());
+  expect(screen.queryByRole("timer")).toBeNull();
+  await press("Check again");
+  expect(screen.getByText("5:00")).toBeTruthy();
+  await act(async () => change("background"));
+  fetchMock.mockResolvedValue(response(job, 1800));
+  await act(async () => change("active"));
+  expect(screen.getByText("Time is up")).toBeTruthy();
+  await press("Message the client");
+  await press("The client came");
+  expect(mockRouter.back).toHaveBeenCalledTimes(1);
+});
+
+it("never substitutes phone time or opens a closed chat, even when retrying a failed read", async () => {
+  fetchMock.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(response({ ...job, deliveryChat: null }, null));
+  await render(view());
+  await press("Contact GRIDGO");
+  await press("Check again");
+  expect(screen.getByText("Could not confirm the wait time")).toBeTruthy();
+  expect(screen.queryByRole("timer")).toBeNull();
+  expect(screen.queryByText("Message the client")).toBeNull();
+  await press("Contact GRIDGO");
+  expect(mockRouter.push).toHaveBeenLastCalledWith("/chat");
+});
+
+it("keeps a direct link closed without enrollment or dispatch approval", async () => {
+  const tree = await render(view(false));
+  await act(async () => useSession.setState({ user: { ...rider, verificationStatus: "suspended" } }));
+  await tree.rerender(view());
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(screen.queryByRole("timer")).toBeNull();
+});
+
+it.each([
+  { id: "another" }, { riderId: null }, { riderId: "another" }, { fulfillmentMode: "pickup" },
+  { state: "picked_up" }, { state: "issue_window_open" }, { cash: redelivery.cash }, redelivery,
+])("rejects a changed order, rider, state, destination, cash job or leg %#", async (change) => {
+  fetchMock.mockResolvedValue(response({ ...job, ...change } as Order));
+  await render(view());
+  expect(screen.getByText("This wait is no longer available")).toBeTruthy();
+  expect(screen.queryByRole("timer")).toBeNull();
+  expect(screen.queryByText("Message the client")).toBeNull();
+});
+
+it("addresses only the host on a group delivery", async () => {
+  const next = { ...job, groupOrder: { id: "group", memberCount: 3, hostName: "Host" } };
+  mockParams.assignment = doorAssignment(next, rider.id)!;
+  fetchMock.mockResolvedValue(response(next, 301));
+  await render(view());
+  expect(screen.getByText("Time is up")).toBeTruthy();
+  await press("Message the host");
+  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/trip/messages", params: { orderId: "job" } });
+  expect(screen.getByText("The host came")).toBeTruthy();
+});
+
+it("uses the prepaid leg and closes when the active trip is replaced", async () => {
+  const next = { ...job, ...redelivery };
+  mockParams.assignment = doorAssignment(next, rider.id)!;
+  fetchMock.mockResolvedValue(response(next, 30));
+  await render(view());
+  expect(screen.getByText("4:30")).toBeTruthy();
+  await act(async () => useActiveTrip.getState().setOrder({ ...next, activeTrip: { ...next.activeTrip, id: "changed" } }));
+  expect(screen.queryByRole("timer")).toBeNull();
+});
+
+it.each([
+  { riderAssignedAt: null },
+  { riderAssignedAt: "2026-12-12T08:02:00Z" },
+  { deliveryMilestones: [] },
+  { deliveryMilestones: [{ code: "arrived", status: "completed", at: "invalid" }] },
+  { deliveryMilestones: [{ code: "arrived", status: "passed", at: arrived }] },
+])("does not give an unverified arrival a countdown or report %#", async (change) => {
+  const legacy = { ...job, ...change } as Order;
+  mockParams.assignment = doorAssignment(legacy, rider.id)!;
+  fetchMock.mockResolvedValue(response(legacy, 600));
+  await render(view());
+  expect(screen.queryByRole("timer")).toBeNull();
+  expect(screen.queryByText("Time is up")).toBeNull();
+  await press("Contact GRIDGO");
+  expect(mockRouter.push).toHaveBeenCalledWith("/chat");
+});

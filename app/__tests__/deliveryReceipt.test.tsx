@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { DesignPreview } from "@/hooks/useDesignPreview";
+import { useSession } from "@/store/session";
 import type { Order } from "@/lib/api";
 import type { AcknowledgementReceipt } from "@/lib/acknowledgementReceipt";
 
@@ -286,6 +288,30 @@ describe("the acknowledgement receipt at the door", () => {
       result: Promise.resolve({ acknowledgement_signature: "fil_sig" }),
       cancel: () => undefined,
     }));
+  });
+
+  it("opens the preview wait from proof after a lost arrival reply without a second write", async () => {
+    const assigned = { ...onTheWay, riderAssignedAt: "2026-10-21T00:30:00Z" };
+    api.getOrder.mockResolvedValue(assigned);
+    api.recordArrival.mockRejectedValue(new Error("offline"));
+    useSession.setState({
+      user: { id: "user_rider", role: "rider", name: "Rider", email: "", designPreview: { enabled: true } },
+    });
+    const tree = await render(<DeliveryProofScreen />);
+    expect(screen.queryByText("Client is not here")).toBeNull();
+    await tree.rerender(<DesignPreview.Provider value><DeliveryProofScreen /></DesignPreview.Provider>);
+    await fireEvent.press(arrive());
+    await screen.findByText("Arrival not recorded");
+    await fireEvent.press(screen.getByText("Client is not here"));
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      pathname: "/trip/door-wait",
+      params: { orderId: assigned.id, assignment: expect.stringContaining(assigned.riderAssignedAt) },
+    });
+    expect(api.recordArrival).toHaveBeenCalledTimes(1);
+    expect(api.prepareAcknowledgementReceipt).not.toHaveBeenCalled();
+    expect(api.recordDelivery).not.toHaveBeenCalled();
+    await tree.unmount();
+    useSession.setState({ user: null });
   });
 
   describe("before arrival", () => {
