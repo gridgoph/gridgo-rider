@@ -45,9 +45,10 @@ jest.mock("@/lib/api", () => ({
   getGroupBackup: jest.fn(),
 }));
 
+let mockCamera = false;
 /** Evidence already stored, so the only thing left on the screen is the receipt. */
 jest.mock("@/hooks/useProofEvidence", () => ({
-  useProofEvidence: () => ({
+  useProofEvidence: (args: unknown) => mockCamera ? jest.requireActual("@/hooks/useProofEvidence").useProofEvidence(args) : ({
     evidence: {
       kind: "photo",
       uri: "file:///cache/door.jpg",
@@ -76,7 +77,10 @@ jest.mock("@/hooks/useLiveRefresh", () => ({
 }));
 
 // The camera surface is covered by its own tests; here it only has to exist.
-jest.mock("@/components/EvidenceCapture", () => ({ EvidenceCapture: () => null }));
+jest.mock("@/components/EvidenceCapture", () => ({ EvidenceCapture: ({ onTakePhoto }: { onTakePhoto: () => void }) => {
+  const { Button } = jest.requireActual("react-native");
+  return <Button title="Take door photo" onPress={onTakePhoto} />;
+} }));
 
 // The reminder card has its own suite (deliveryReminder); here it is ticked so
 // the gate under test is the only one left.
@@ -123,6 +127,13 @@ jest.mock("@/lib/attachments", () => ({
 }));
 jest.mock("@/lib/proofPhoto", () => ({
   ...jest.requireActual("@/lib/proofPhoto"),
+  captureProofPhoto: async () => ({
+    ok: true,
+    evidence: {
+      kind: "photo", uri: "file:///door.jpg", fileName: "door.jpg",
+      mimeType: "image/jpeg", capturedAt: "2026-10-08T09:00:00.000Z", sizeBytes: 2048,
+    },
+  }),
   receiptSignatureEvidence: async (uri: string) => ({
     kind: "signature",
     uri,
@@ -242,6 +253,7 @@ async function liveRefresh() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockFocused = true;
+  mockCamera = false;
   jest.spyOn(AppState, "addEventListener").mockImplementation(
     () => ({ remove: () => undefined }) as ReturnType<typeof AppState.addEventListener>,
   );
@@ -370,6 +382,45 @@ describe("a no-show report Operations rejected (cash review P1-2)", () => {
     expect(screen.getByLabelText("Navigate in your maps app").props.accessibilityHint).toMatch(/GRIDGO Office/);
     expect(screen.getByText("Back to the map")).toBeTruthy();
     expect(useCashNoShow.getState().byOrder.ord_1?.reportedAtMs).toBe(Date.parse(REPORTED));
+  });
+
+  it("requires a new photo and cash confirmation after a report on a still-mounted delivery", async () => {
+    mockCamera = true;
+    useCashNoShow.setState({ byOrder: {} });
+    for (const fileId of ["fil_first", "fil_fresh"]) {
+      mockUploadEvidence.mockImplementationOnce(({ onPhase }) => {
+        onPhase({ phase: "stored", fileId });
+        return { cancel: jest.fn(), result: Promise.resolve({ delivery_photo: fileId }) };
+      });
+    }
+    await render(<DeliveryProofScreen />);
+    const record = () => screen.getByRole("button", { name: RECORD });
+    const takePhoto = () => fireEvent.press(screen.getByText("Take door photo"));
+    await screen.findByRole("button", { name: RECORD });
+    await takePhoto();
+    await fireEvent.press(received());
+    expect(record()).toBeEnabled();
+    await fireEvent.press(screen.getByText("Client not here or won't pay"));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/trip/no-show", params: { orderId: "ord_1" } });
+
+    server = { ...server, order: cashAtDoor(5), cash: cashRecord(5, { noShowStartedAt: STARTED, noShowReportedAt: REPORTED }) };
+    await liveRefresh();
+    await screen.findByText("Back to the map");
+    server = { ...server, order: cashAtDoor(6), cash: cashRecord(6, { noShowStartedAt: null, noShowReportedAt: null }) };
+    await liveRefresh();
+    await screen.findByRole("button", { name: RECORD });
+    expect(record()).toBeDisabled();
+    expect(received()).toBeDisabled();
+    expect(received().props.accessibilityState.checked).toBe(false);
+    await fireEvent.press(record());
+    expect(api.collectCashAtDoor).not.toHaveBeenCalled();
+    await takePhoto();
+    expect(record()).toBeDisabled();
+    await fireEvent.press(received());
+    api.collectCashAtDoor.mockResolvedValueOnce({ cash: { version: 7, status: "collected" }, receipt: cashReceipt });
+    await fireEvent.press(record());
+    expect(api.collectCashAtDoor).toHaveBeenCalledTimes(1);
+    expect(api.collectCashAtDoor.mock.calls[0][1]).toMatchObject({ evidenceFileId: "fil_fresh", expectedVersion: 6 });
   });
 
   it("after the rejection the phone forgets its report and the rider can collect", async () => {

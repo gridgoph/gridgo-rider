@@ -125,11 +125,32 @@ const HIDDEN = { display: "none" } as const;
  * no-show screen takes over (`/trip/no-show`).
  */
 export default function DeliveryProofScreen() {
-  const preview = useDesignPreview();
-  const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
-  const { order, setOrder, loading, error: loadError, reload } = useTripOrder(id);
+  const trip = useTripOrder(id);
+  const orderCash = useCashJourney(trip.order);
+  // A confirmed report ends this handover even if Operations later rejects it.
+  // A routine cash refresh must preserve the proof and any lost-reply retry key.
+  const reported = Boolean(orderCash.record?.reportedAtMs)
+    || orderCash.stage === "returning" || orderCash.stage === "returned";
+  return (
+    <DeliveryProofForm
+      key={JSON.stringify([id, trip.order?.activeTrip?.id, reported])}
+      id={id}
+      trip={trip}
+      orderCash={orderCash}
+    />
+  );
+}
+
+function DeliveryProofForm({ id, trip, orderCash }: {
+  id: string | null;
+  trip: ReturnType<typeof useTripOrder>;
+  orderCash: ReturnType<typeof useCashJourney>;
+}) {
+  const preview = useDesignPreview();
+  const router = useRouter();
+  const { order, setOrder, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
   const needsUpdate = useCustodyNeedsUpdate(order);
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
@@ -290,7 +311,6 @@ export default function DeliveryProofScreen() {
   const receiptCard = Boolean(order && owesAcknowledgementReceipt(order) && !balanceHeld && !codeHeld);
   const cashJob = isCashTrip(order);
   const amounts = cashAmountsOf(order);
-  const orderCash = useCashJourney(order);
   const noShowReported = orderCash.hold;
   // Nothing is read for the receipt while the step shows the update instead.
   const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported && !needsUpdate ? order : null, {
@@ -304,33 +324,6 @@ export default function DeliveryProofScreen() {
   // the receipt it issued is read back instead (`cashMark`).
   const collectedOnServer = Boolean(orderCash.detail?.collectedAt) || order?.cash?.status === "collected";
   const cashDue = cashJob && receipt.load.status === "cash_due" && !collectedOnServer;
-
-  const [previousId, setPreviousId] = useState(id);
-  if (previousId !== id) {
-    setPreviousId(id);
-    resetCode();
-    setRefusal(null);
-    setEscalated(false);
-    setEscalateError(null);
-    setSubmitError(null);
-    setReminded(false);
-    setPhotoConsent(false);
-    setPromptOpen(false);
-    setNameProblem(signerNameProblem(""));
-    setSigned(false);
-    setInked(false);
-    setSignatureUpload(UPLOAD_IDLE);
-    setSignatureFileId(null);
-    setCashReceived(false);
-    setCollectAttempt(null);
-    setDeliveryKey(null);
-  }
-
-  useEffect(() => {
-    signatureUploadRef.current = UPLOAD_IDLE;
-    signerNameRef.current = "";
-    receiptInkRef.current = null;
-  }, [id]);
 
   // The card follows the door photo: by then the package is in the client's
   // hands, which is when the lines are said.
@@ -425,7 +418,7 @@ export default function DeliveryProofScreen() {
           : null;
 
   async function collectCash() {
-    if (!order || !amounts || !orderCash.detail || !evidenceFileId || collectBlocked || busy) return;
+    if (!cashDue || noShowReported || !order || !amounts || !orderCash.detail || !evidenceFileId || collectBlocked || busy) return;
     // The same door photo is the same intent: resend the first request exactly.
     const attempt =
       collectAttempt?.body.evidenceFileId === evidenceFileId
