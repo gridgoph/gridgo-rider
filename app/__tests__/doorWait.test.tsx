@@ -3,6 +3,7 @@ import { AppState, type AppStateStatus } from "react-native";
 
 import DoorWaitScreen from "@/app/trip/door-wait";
 import { DesignPreview } from "@/hooks/useDesignPreview";
+import * as api from "@/lib/api";
 import type { Order, User } from "@/lib/api";
 import { doorAssignment } from "@/lib/doorWait";
 import { invalidate } from "@/lib/live";
@@ -31,6 +32,10 @@ const job = {
   deliveryChat: { status: "open", closesAt: null, retentionHours: 24 },
 } as Order;
 
+const draft = { thread: {
+  id: "draft", partyUserId: rider.id, partyRole: "rider", unreadCount: 0, createdAt: arrived, updatedAt: arrived,
+} } satisfies Awaited<ReturnType<typeof api.openSupportChatThread>>;
+const composer = { pathname: "/chat/[thread]", params: { thread: "draft" } };
 const originalState = AppState.currentState;
 const originalFetch = global.fetch;
 const fetchMock = jest.fn();
@@ -51,6 +56,7 @@ beforeEach(() => {
   useSession.setState({ user: rider });
   useActiveTrip.getState().clear();
   mockParams.assignment = doorAssignment(job, rider.id)!;
+  jest.spyOn(api, "openSupportChatThread").mockResolvedValue(draft);
   global.fetch = fetchMock;
   fetchMock.mockReset().mockResolvedValue(response(job));
   jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
@@ -74,7 +80,7 @@ it("uses the server clock, keeps urgent help and client contact open, and only r
   expect(screen.getByText("5:00")).toBeTruthy();
   expect(screen.getByRole("timer", { name: "300 seconds left to wait at the door" })).toBeTruthy();
   await press("Contact GRIDGO");
-  expect(mockRouter.push).toHaveBeenLastCalledWith("/chat");
+  expect(mockRouter.push).toHaveBeenLastCalledWith(composer);
   await press("Message the client");
   expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/trip/messages", params: { orderId: "job" } });
   jest.setSystemTime(new Date("2031-01-01"));
@@ -84,7 +90,7 @@ it("uses the server clock, keeps urgent help and client contact open, and only r
   expect(screen.getByText("Time is up")).toBeTruthy();
   expect(mockRouter.push).toHaveBeenCalledTimes(2);
   await press("Contact GRIDGO");
-  expect(mockRouter.push).toHaveBeenLastCalledWith("/chat");
+  expect(mockRouter.push).toHaveBeenLastCalledWith(composer);
   await press("The client came");
   expect(mockRouter.back).toHaveBeenCalledTimes(1);
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -137,7 +143,7 @@ it("never substitutes phone time or opens a closed chat, even when retrying a fa
   expect(screen.queryByRole("timer")).toBeNull();
   expect(screen.queryByText("Message the client")).toBeNull();
   await press("Contact GRIDGO");
-  expect(mockRouter.push).toHaveBeenLastCalledWith("/chat");
+  expect(mockRouter.push).toHaveBeenLastCalledWith(composer);
 });
 
 it("keeps a direct link closed without enrollment or dispatch approval", async () => {
@@ -194,7 +200,7 @@ it.each([
   expect(screen.queryByRole("timer")).toBeNull();
   expect(screen.queryByText("Time is up")).toBeNull();
   await press("Contact GRIDGO");
-  expect(mockRouter.push).toHaveBeenCalledWith("/chat");
+  expect(mockRouter.push).toHaveBeenCalledWith(composer);
 });
 
 it.each([true, false])("lets the rider retry arrival while final payment is held, lost reply %s", async (lost) => {
@@ -221,4 +227,33 @@ it.each([true, false])("lets the rider retry arrival while final payment is held
   expect(JSON.parse(writes[0][1].body)).toEqual({ milestone: "arrived" });
   await press("The client came");
   expect(mockRouter.back).toHaveBeenCalled();
+});
+
+it("opens a draft directly on the first contact, retries a failed open and never sends a message", async () => {
+  await render(view());
+  jest.mocked(api.openSupportChatThread).mockRestore();
+  fetchMock.mockRejectedValueOnce(new Error("offline"));
+  await press("Contact GRIDGO");
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify(draft),
+    headers: { get: () => null } });
+  await press("Try contacting GRIDGO again");
+  expect(mockRouter.push).toHaveBeenCalledWith(composer);
+  const writes = fetchMock.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(writes).toHaveLength(2);
+  for (const [url, init] of writes) {
+    expect(url).toMatch(/\/support-chat\/me\/threads$/);
+    expect(JSON.parse(init.body)).toEqual({});
+  }
+});
+
+it("ignores a delayed chat once the rider leaves the wait", async () => {
+  let resolve!: (value: typeof draft) => void;
+  jest.mocked(api.openSupportChatThread).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const tree = await render(view());
+  await press("Contact GRIDGO");
+  expect(screen.getByRole("button", { name: "Opening chat…" })).toBeDisabled();
+  await tree.rerender(view(false));
+  await act(async () => resolve(draft));
+  expect(mockRouter.push).not.toHaveBeenCalled();
 });

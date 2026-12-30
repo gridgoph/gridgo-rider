@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, Text, View } from "react-native";
 
+import { DoorSupportButton } from "@/components/DoorSupportButton";
 import { InlineNotice } from "@/components/InlineNotice";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
@@ -52,7 +53,6 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
   const checking = status === "checking" || status === "arriving";
   const statusLabel = status === "arriving" ? "Recording arrival…" : status === "checking" ? "Checking your arrival…"
     : arrive ? "Arrival not recorded" : "Could not confirm the wait time";
-  const contact = () => router.push("/chat");
   const back = () => router.canGoBack() ? router.back() : router.replace("/(tabs)/map");
 
   let guidance = "Keep the package with you. You can contact GRIDGO at any time.";
@@ -96,15 +96,13 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
             onPress={() => router.push(deliveryChatRoute(order.id))}
           />
         ) : null}
-        {arrive ? <SecondaryButton sticker="h-headset" label="Contact GRIDGO" onPress={contact} /> : null}
+        {arrive ? <DoorSupportButton /> : null}
       </ScrollView>
       <StickyActionBar>
         {arrive ? (
           <PrimaryButton label={`I'm at the ${who}'s door`} size="large" onPress={() => void arrive()} />
-        ) : expired ? (
-          <PrimaryButton label="Contact GRIDGO" size="large" onPress={contact} />
         ) : (
-          <SecondaryButton sticker="h-headset" label="Contact GRIDGO" size="large" onPress={contact} />
+          <DoorSupportButton primary={expired} large />
         )}
         <SecondaryButton label={order && !arrive ? `The ${who} came` : "Back to proof"} size="large" onPress={back} />
       </StickyActionBar>

@@ -7,6 +7,7 @@ import { BlockingOverlay } from "@/components/BlockingOverlay";
 import { ExactCash } from "@/components/CashSlip";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { DeliveryPinDetails } from "@/components/DeliveryPinDetails";
+import { DoorSupportButton } from "@/components/DoorSupportButton";
 import { EvidenceCapture } from "@/components/EvidenceCapture";
 import { NavigateButton } from "@/components/NavigateButton";
 import { FormScroll } from "@/components/FormScroll";
@@ -740,7 +741,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
             <>
               <InlineNotice tone="warning" icon="clock" title="Could not check this delivery" body="Keep the package with you." />
               <SecondaryButton label="Check again" onPress={checkAfterWait} />
-              <SecondaryButton label="Contact GRIDGO" sticker="h-headset" onPress={() => router.push("/chat")} />
+              <DoorSupportButton />
             </>
           )}
         </View>
