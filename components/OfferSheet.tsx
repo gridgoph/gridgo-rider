@@ -223,7 +223,9 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
                   <Text className="min-w-0 flex-1 text-body text-text-secondary" numberOfLines={1}>
                     {line.description}
                   </Text>
-                  <Text className="text-body text-text-primary">{`× ${line.quantity}`}</Text>
+                  <Text className="text-body text-text-primary">
+                    {line.quantity != null ? `× ${line.quantity}` : "Qty unavailable"}
+                  </Text>
                 </View>
               ))}
               {cargo.length > 3 ? (

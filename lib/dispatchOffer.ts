@@ -130,42 +130,58 @@ export function offerDistanceLabel(order: Order): string | null {
   return `${amount} from shop to drop-off`;
 }
 
-export type CargoLine = { key: string; description: string; quantity: number };
+export type CargoLine = { key: string; description: string; quantity: number | null };
 
-/** What the rider will carry, line by line, with the order title as the fallback. */
+function positiveSafeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/** What the rider will carry, line by line, with the order title as the fallback on legacy offers. */
 export function cargoLines(order: Order): CargoLine[] {
-  const lines = order.cargoSummary?.lines ?? [];
-  const named = lines
-    .filter((line) => Number.isFinite(line.quantity) && line.quantity > 0)
-    .map((line) => ({
-      key: line.lineItemId,
-      description: line.description?.trim() || order.title,
-      quantity: line.quantity,
-    }));
-  if (named.length) return named;
-  return order.quantity > 0 ? [{ key: order.id, description: order.title, quantity: order.quantity }] : [];
+  const summary = order.cargoSummary;
+  if (summary != null) {
+    const named: CargoLine[] = [];
+    for (const line of summary.lines ?? []) {
+      if (line.quantity === 0) continue;
+      const qty = positiveSafeInt(line.quantity);
+      named.push({
+        key: line.lineItemId,
+        description: line.description?.trim() || order.title,
+        quantity: qty,
+      });
+    }
+    return named;
+  }
+  const fallback = positiveSafeInt(order.quantity);
+  return fallback != null ? [{ key: order.id, description: order.title, quantity: fallback }] : [];
 }
 
 function validCargoQuantity(order: Pick<Order, "quantity" | "cargoSummary">): number | null {
   const summary = order.cargoSummary;
-  if (summary) {
-    if (typeof summary.totalQuantity === "number" && Number.isFinite(summary.totalQuantity) && summary.totalQuantity > 0) {
-      return summary.totalQuantity;
+  if (summary != null) {
+    const lines = summary.lines ?? [];
+    if (summary.totalQuantity === null) return null;
+    if (lines.some((line) => line.quantity === null || (line.quantity !== 0 && positiveSafeInt(line.quantity) == null))) {
+      return null;
     }
-    const summed = (summary.lines ?? []).reduce(
-      (sum, line) => sum + (typeof line.quantity === "number" && Number.isFinite(line.quantity) && line.quantity > 0 ? line.quantity : 0),
-      0,
-    );
-    if (summed > 0) return summed;
+    if (summary.totalQuantity !== undefined) return positiveSafeInt(summary.totalQuantity);
+    let sum = 0;
+    for (const line of lines) {
+      const qty = positiveSafeInt(line.quantity);
+      if (qty == null) continue;
+      if (sum + qty > Number.MAX_SAFE_INTEGER) return null;
+      sum += qty;
+    }
+    return sum > 0 ? sum : null;
   }
-  return typeof order.quantity === "number" && Number.isFinite(order.quantity) && order.quantity > 0 ? order.quantity : null;
+  return positiveSafeInt(order.quantity);
 }
 
 function isPackLine(item: Pick<ProductionItem, "pricingUnit" | "packageQty">): boolean {
   return (
     item.pricingUnit === "per_package"
     || item.pricingUnit === "per_pack"
-    || (typeof item.packageQty === "number" && Number.isFinite(item.packageQty) && item.packageQty > 0)
+    || positiveSafeInt(item.packageQty) != null
   );
 }
 
@@ -174,7 +190,7 @@ function cargoUnit(order: Partial<Pick<Order, "cargoSummary" | "productionItems"
   if (!items.length) return "piece";
   const summaryIds = new Set(
     (order.cargoSummary?.lines ?? [])
-      .filter((line) => typeof line.quantity === "number" && Number.isFinite(line.quantity) && line.quantity > 0)
+      .filter((line) => positiveSafeInt(line.quantity) != null)
       .map((line) => line.lineItemId),
   );
   const relevant = summaryIds.size ? items.filter((item) => summaryIds.has(item.id)) : items;
@@ -186,11 +202,12 @@ function cargoUnit(order: Partial<Pick<Order, "cargoSummary" | "productionItems"
 }
 
 function formatCargoCount(quantity: number | null | undefined, unit: "pack" | "piece" | "item" = "piece"): string | null {
-  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0) return null;
-  const formatted = quantity.toLocaleString("en-PH");
-  if (unit === "pack") return quantity === 1 ? "1 pack" : `${formatted} packs`;
-  if (unit === "item") return quantity === 1 ? "1 item" : `${formatted} items`;
-  return quantity === 1 ? "1 piece" : `${formatted} pieces`;
+  const safe = positiveSafeInt(quantity);
+  if (safe == null) return null;
+  const formatted = safe.toLocaleString("en-PH");
+  if (unit === "pack") return safe === 1 ? "1 pack" : `${formatted} packs`;
+  if (unit === "item") return safe === 1 ? "1 item" : `${formatted} items`;
+  return safe === 1 ? "1 piece" : `${formatted} pieces`;
 }
 
 /** "12 pieces" or "3 packs" across every line, or null when nothing is counted. */
