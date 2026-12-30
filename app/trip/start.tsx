@@ -8,7 +8,7 @@ import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
-import { dropoffLabel } from "@/lib/riderOrder";
+import { isOfficePickup, tripDestination } from "@/lib/tripNav";
 import { clearTripActionFailure, runTripAction, useTripAction } from "@/store/tripActions";
 
 /**
@@ -28,7 +28,7 @@ export default function StartDeliverySheet() {
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
   const busy = action?.status === "pending";
-  const office = order?.activeTrip?.kind === "redelivery";
+  const office = order != null && isOfficePickup(order);
   const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function start() {
@@ -67,10 +67,14 @@ export default function StartDeliverySheet() {
     );
   }
 
+  const destination = tripDestination(order);
+  const toOffice = destination.kind === "office";
   return (
     <ConfirmSheetBody
-      question="Set off for the client?"
-      body={`GRIDGO starts sharing your position with the client and tells them you are on the way to ${dropoffLabel(order)}.`}
+      question={toOffice ? "Set off for GRIDGO Office?" : "Set off for the client?"}
+      body={toOffice
+        ? "Take the package to the GRIDGO counter. The client will collect it there."
+        : `GRIDGO starts sharing your position with the client and tells them you are on the way to ${destination.label}.`}
       confirmLabel="Yes, I am leaving now"
       cancelLabel="Not yet"
       busy={busy}

@@ -1023,6 +1023,7 @@ describe("on a job", () => {
     checkClient();
     expect(screen.getByLabelText(/To client/)).toBeTruthy();
     expect(screen.getByText("North gate")).toBeTruthy();
+    expect(screen.getByLabelText(preview ? "Turns to the client" : "Navigate to the client in your maps app")).toBeTruthy();
     api.recordArrival.mockResolvedValueOnce(onRoad);
     await fireEvent.press(screen.getByText(preview ? "I am at the client" : "I'm at the client"));
     expect(api.recordArrival).toHaveBeenCalledWith(job.id);
@@ -1041,9 +1042,12 @@ describe("on a job", () => {
       expect(mockTripMapProps).toMatchObject({ pickupKind: "shop", dropoffKind: "office" });
     };
     checkHub();
+    expect(screen.getByLabelText(preview ? "Turns to the shop" : "Navigate to the shop in your maps app")).toBeTruthy();
     expect(screen.getByLabelText(/To shop/)).toBeTruthy();
     await act(async () => useActiveTrip.getState().setOrder({ ...job, state: "out_for_delivery" }));
     checkHub();
+    expect(screen.getByLabelText(preview ? "Turns to GRIDGO Office" : "Navigate to GRIDGO Office in your maps app")).toBeTruthy();
+    expect(screen.getByLabelText("Call the client")).toBeTruthy();
     expect(screen.getByLabelText(/To office/)).toBeTruthy();
     await fireEvent.press(screen.getByText(preview ? "I am at GRIDGO Office" : "I'm at GRIDGO Office"));
     expect(screen.getByText("Drop it off")).toBeTruthy();

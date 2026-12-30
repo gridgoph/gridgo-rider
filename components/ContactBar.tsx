@@ -14,12 +14,13 @@ import { isHomePrinter } from "@/lib/homePrinter";
 import { callWindow, pairOfParty } from "@/lib/orderCalls";
 import { openNavigation, type NavigationHandoff } from "@/lib/mapsNavigation";
 import { pickupChatOf, pickupChatRoute } from "@/lib/pickupChat";
+import { isOfficeDestination, isOfficePickup, type TripStopFields } from "@/lib/tripNav";
 import type { TripChatParty } from "@/lib/tripChat";
 import { useCall } from "@/store/call";
 
 type Props = {
-  trip: Pick<Order, "activeTrip" | "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & Partial<Pick<Order, "printerType" | "supplierContact">>;
-  /** Who is at the stop: the shop until pick-up, the client after. */
+  trip: Pick<Order, "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & TripStopFields;
+  /** The contact can be different from the destination, especially on hub jobs. */
   party: TripChatParty;
   /** The hand-off to the rider's maps app; omit to leave Navigate off the bar. */
   directions?: NavigationHandoff | null;
@@ -41,7 +42,8 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions, wr
   const router = useRouter();
   // A group order is handed to its host, the only member calls and chat reach.
   const who = party === "shop" ? (isHomePrinter(trip) ? "the home printer" : "the shop") : `the ${receiverWord(trip)}`;
-  const destination = party === "shop" && trip.activeTrip?.kind === "redelivery" ? "GRIDGO Office" : who;
+  const office = party === "shop" ? isOfficePickup(trip) : isOfficeDestination(trip);
+  const destination = office ? "GRIDGO Office" : who;
   const chatOpen = party === "shop" ? Boolean(pickupChatOf(trip)) : Boolean(deliveryChatOf(trip));
   const callOpen = callWindow(trip, party).open;
 

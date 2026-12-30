@@ -27,7 +27,7 @@ export function useRiderAction(): RiderActionState {
     return {
       phase,
       orderId: order?.id ?? null,
-      action: riderAction(phase, order?.id ?? null, canWork),
+      action: riderAction(phase, order, canWork),
     };
   }, [order, canWork]);
 }

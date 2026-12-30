@@ -1,3 +1,5 @@
+import type { Order } from "@/lib/api";
+import { isOfficeDestination, isOfficePickup, type TripStopFields } from "@/lib/tripNav";
 import type { TripPhase } from "@/lib/riderOrder";
 
 /**
@@ -78,11 +80,13 @@ const FIND_WORK: RiderAction = {
  */
 export function riderAction(
   phase: TripPhase,
-  orderId: string | null,
+  order: (Pick<Order, "id"> & TripStopFields) | null,
   canWork = true,
 ): RiderAction | null {
   if (!canWork) return null;
-  if (!orderId) return FIND_WORK;
+  if (!order?.id) return FIND_WORK;
+  const pickup = isOfficePickup(order);
+  const dropoff = isOfficeDestination(order);
 
   switch (phase) {
     case "pickup_checks":
@@ -90,7 +94,9 @@ export function riderAction(
         kind: "pickup-checks",
         glyph: "checklist",
         label: "Check it",
-        spoken: "At the shop, run the six pickup checks together with the supplier before carrying the package.",
+        spoken: pickup
+          ? "At GRIDGO Office, run all six pickup checks with office staff."
+          : "At the shop, run the six pickup checks together with the supplier before carrying the package.",
         route: "/trip/pickup",
         needsOrderId: true,
       };
@@ -99,7 +105,9 @@ export function riderAction(
         kind: "packed-photo",
         glyph: "camera",
         label: "Pack it",
-        spoken: "Watch the shop pack the items you checked, then photograph the packed job.",
+        spoken: pickup
+          ? "Watch office staff pack the items you checked, then photograph the packed job."
+          : "Watch the shop pack the items you checked, then photograph the packed job.",
         route: "/trip/pack",
         needsOrderId: true,
       };
@@ -108,7 +116,9 @@ export function riderAction(
         kind: "shop-signs",
         glyph: "checklist",
         label: "Sign",
-        spoken: "The shop signs the handoff on your phone, and the package becomes yours to carry.",
+        spoken: pickup
+          ? "Ask office staff to sign the handoff on your phone."
+          : "The shop signs the handoff on your phone, and the package becomes yours to carry.",
         route: "/trip/handoff",
         needsOrderId: true,
       };
@@ -131,7 +141,9 @@ export function riderAction(
         kind: "start-delivery",
         glyph: "navigate",
         label: "Set off",
-        spoken: "Set off for the client. Asks you to confirm first.",
+        spoken: dropoff
+          ? "Set off for GRIDGO Office. Asks you to confirm first."
+          : "Set off for the client. Asks you to confirm first.",
         route: "/trip/start",
         needsOrderId: true,
       };
@@ -139,8 +151,10 @@ export function riderAction(
       return {
         kind: "delivery-proof",
         glyph: "camera",
-        label: "Hand over",
-        spoken: "Hand the package over. Opens delivery proof.",
+        label: dropoff ? "Drop off" : "Hand over",
+        spoken: dropoff
+          ? "Drop off the package at GRIDGO Office. Opens delivery proof."
+          : "Hand the package over. Opens delivery proof.",
         route: "/trip/delivery",
         needsOrderId: true,
       };
