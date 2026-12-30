@@ -525,8 +525,8 @@ export type DispatchOffer = {
 };
 
 export type CargoSummary = {
-  lines: { lineItemId: string; description: string | null; quantity: number }[];
-  totalQuantity: number;
+  lines: { lineItemId: string; description: string | null; quantity: number | null; packageQty?: number | null }[];
+  totalQuantity: number | null;
 };
 
 export type TravelEstimate = {
