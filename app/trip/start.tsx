@@ -92,7 +92,9 @@ export default function StartDeliverySheet() {
         />
       ) : (
         <Text className="text-caption text-text-muted">
-          Sharing stops the moment the delivery is closed. Nothing is kept on this phone.
+          {toOffice
+            ? "GRIDGO receives your location until drop-off. Nothing is kept on this phone."
+            : "Sharing stops the moment the delivery is closed. Nothing is kept on this phone."}
         </Text>
       )}
     </ConfirmSheetBody>

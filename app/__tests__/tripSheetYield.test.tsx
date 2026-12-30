@@ -136,6 +136,7 @@ it("confirms departure for the counter without promising client tracking on a hu
   await render(<StartDeliverySheet />);
   expect(screen.getByText("Set off for GRIDGO Office?")).toBeTruthy();
   expect(screen.getByText(/client will collect it there/)).toBeTruthy();
+  expect(screen.getByText(/GRIDGO receives your location until drop-off/)).toBeTruthy();
   expect(screen.queryByText(/sharing your position with the client|Bajada/)).toBeNull();
   expect(setOff()).toBeTruthy();
 });
