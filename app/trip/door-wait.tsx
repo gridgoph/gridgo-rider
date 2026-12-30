@@ -6,7 +6,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { Sticker } from "@/components/Sticker";
-import { StickyActionBar } from "@/components/StickyActionBar";
+import { StickyActionBar, StickyActionFallback } from "@/components/StickyActionBar";
 import { useDoorWait, useDoorWaitRider } from "@/hooks/useDoorWait";
 import { deliveryChatOf, deliveryChatRoute } from "@/lib/deliveryChat";
 import { countdownLabel } from "@/lib/dispatchOffer";
@@ -31,11 +31,13 @@ export default function DoorWaitScreen() {
 function Unavailable() {
   const router = useRouter();
   return (
-    <Screen edges={["bottom"]}>
-      <View className="gg-page gap-6 pt-6">
+    <Screen edges={[]}>
+      <ScrollView className="flex-1" contentContainerClassName="gg-page gap-6 py-6">
         <InlineNotice tone="neutral" icon="info" title="This wait is no longer available" />
-        <SecondaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} />
-      </View>
+      </ScrollView>
+      <StickyActionBar>
+        <StickyActionFallback loading={false} label="Back to the map" onBack={() => router.dismissTo("/map")} />
+      </StickyActionBar>
     </Screen>
   );
 }
@@ -84,9 +86,6 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
           <Text className="text-center text-body-lg text-text-secondary">{guidance}</Text>
         </View>
 
-        {arrive ? (
-          <PrimaryButton label={`I'm at the ${who}'s door`} size="large" onPress={() => void arrive()} />
-        ) : null}
         {seconds === null && !checking ? (
           <SecondaryButton label="Check again" onPress={() => void refresh()} />
         ) : null}
@@ -97,9 +96,12 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
             onPress={() => router.push(deliveryChatRoute(order.id))}
           />
         ) : null}
+        {arrive ? <SecondaryButton sticker="h-headset" label="Contact GRIDGO" onPress={contact} /> : null}
       </ScrollView>
       <StickyActionBar>
-        {expired ? (
+        {arrive ? (
+          <PrimaryButton label={`I'm at the ${who}'s door`} size="large" onPress={() => void arrive()} />
+        ) : expired ? (
           <PrimaryButton label="Contact GRIDGO" size="large" onPress={contact} />
         ) : (
           <SecondaryButton sticker="h-headset" label="Contact GRIDGO" size="large" onPress={contact} />

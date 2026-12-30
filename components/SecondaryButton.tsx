@@ -28,7 +28,7 @@ export function SecondaryButton({ label, sticker, onPress, disabled, size = "def
       : "gg-btn-secondary";
 
   const trialBox = [
-    large ? "min-h-14 min-w-11 flex-row items-center justify-center rounded-field px-4 py-1" : "gg-preview-button",
+    large ? "min-h-14 min-w-11 flex-row items-center justify-center gap-2 rounded-field px-4 py-1" : "gg-preview-button",
     disabled ? "border border-outline bg-surface-variant" : "border border-outline bg-surface",
   ].join(" ");
 

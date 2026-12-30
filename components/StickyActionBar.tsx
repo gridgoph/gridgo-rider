@@ -80,13 +80,15 @@ export function StickyActionBar({ onHeight, note, children }: Props) {
 export function StickyActionFallback({
   loading,
   onBack,
+  label = "Back to the trip",
 }: {
   loading: boolean;
   onBack: () => void;
+  label?: string;
 }) {
   return loading ? (
     <SkeletonButton />
   ) : (
-    <SecondaryButton label="Back to the trip" onPress={onBack} size="large" />
+    <SecondaryButton label={label} onPress={onBack} size="large" />
   );
 }

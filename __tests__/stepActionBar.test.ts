@@ -32,6 +32,7 @@ describe("every delivery step pins its action to the bottom", () => {
     // If this drops, the rest of the file passes vacuously.
     expect(steps.sort()).toEqual([
       "delivery.tsx",
+      "door-wait.tsx",
       "handoff.tsx",
       "no-show.tsx",
       "pack.tsx",
