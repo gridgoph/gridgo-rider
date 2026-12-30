@@ -1021,6 +1021,7 @@ describe("on a job", () => {
     const onRoad = { ...job, state: "out_for_delivery" };
     await act(async () => useActiveTrip.getState().setOrder(onRoad));
     checkClient();
+    expect(screen.getByLabelText(/To client/)).toBeTruthy();
     expect(screen.getByText("North gate")).toBeTruthy();
     api.recordArrival.mockResolvedValueOnce(onRoad);
     await fireEvent.press(screen.getByText(preview ? "I am at the client" : "I'm at the client"));
@@ -1028,13 +1029,25 @@ describe("on a job", () => {
     expect(screen.getByText("Hand over and sign")).toBeTruthy();
   });
 
-  it("names the office destination before collecting a hub order at the shop", async () => {
-    useActiveTrip.setState({ order: { ...assigned, fulfillmentMode: "pickup" } });
-    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
-    const rail = await screen.findByTestId("trip-rail");
-    expect(rail).toHaveTextContent(/To shop/);
-    expect(rail).toHaveTextContent(/To office/);
-    expect(rail).not.toHaveTextContent(/To client/);
+  it.each([true, false])("shows the hub as the destination on both legs, preview %s", async (preview) => {
+    const job: Order = { ...assigned, fulfillmentMode: "pickup" };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    const checkHub = () => {
+      const rail = screen.getByTestId("trip-rail");
+      expect(rail).toHaveTextContent(/To shop/);
+      expect(rail).toHaveTextContent(/To office/);
+      expect(rail).not.toHaveTextContent(/To client/);
+      expect(mockTripMapProps).toMatchObject({ pickupKind: "shop", dropoffKind: "office" });
+    };
+    checkHub();
+    expect(screen.getByLabelText(/To shop/)).toBeTruthy();
+    await act(async () => useActiveTrip.getState().setOrder({ ...job, state: "out_for_delivery" }));
+    checkHub();
+    expect(screen.getByLabelText(/To office/)).toBeTruthy();
+    await fireEvent.press(screen.getByText(preview ? "I am at GRIDGO Office" : "I'm at GRIDGO Office"));
+    expect(screen.getByText("Drop it off")).toBeTruthy();
+    expect(api.recordArrival).not.toHaveBeenCalled();
   });
 
   it("keeps an office arrival local to this leg despite an older shop milestone", async () => {

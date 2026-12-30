@@ -50,12 +50,19 @@ export function RideGuide({ stop, step, remainingMetres, turns, summary, held, s
   );
 }
 
-export function TicketSteps({ step, held, office, officePickup }: { step: TripStepKey; held: boolean; office: boolean; officePickup?: boolean }) {
-  const steps = tripRail(step, held, officePickup);
+export function TicketSteps({ step, held, officePickup, officeDropoff }: {
+  step: TripStepKey;
+  held: boolean;
+  officePickup: boolean;
+  officeDropoff: boolean;
+}) {
+  const steps = tripRail(step, held, officePickup, officeDropoff);
+  const current = steps.findIndex(({ key }) => key === step);
+  const currentLabel = step === "check" ? "Pick up" : steps[current]?.label;
   return (
     <View className="gap-3" testID="trip-rail" accessible accessibilityRole="progressbar"
-      accessibilityValue={{ min: 1, max: steps.length, now: steps.findIndex(({ key }) => key === step) + 1 }}
-      accessibilityLabel={held ? "Pickup on hold" : "Trip progress"}>
+      accessibilityValue={{ min: 1, max: steps.length, now: current + 1 }}
+      accessibilityLabel={held ? "Pickup on hold" : `Trip progress, ${currentLabel}`}>
       <View className="-mx-4 border-t-2 border-dashed border-accent" />
       <View className="flex-row gap-2">
         {steps.map(({ key, label, status }) => (
@@ -63,7 +70,7 @@ export function TicketSteps({ step, held, office, officePickup }: { step: TripSt
             <View className={status === "upcoming" ? "h-1 rounded-pill bg-outline" : status === "held" ? "h-1 rounded-pill bg-error" : "h-1 rounded-pill bg-action-yellow"} />
             <Text accessibilityState={{ selected: status === "now" }}
               className={status === "now" || status === "held" ? "text-caption font-bold text-text-primary" : "text-caption text-text-secondary"}>
-              {key === "check" ? "Pick up" : key === "to_client" && office ? "To office" : label}
+              {key === "check" ? "Pick up" : label}
             </Text>
           </View>
         ))}

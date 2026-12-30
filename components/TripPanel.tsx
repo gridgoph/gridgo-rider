@@ -169,7 +169,7 @@ export function TripPanel({
           ) : null}
         </View>
       </View>
-      {preview ? <TicketSteps step={step} held={held} office={tripDestination(trip).kind === "office"} officePickup={officePickup} /> : null}
+      {preview ? <TicketSteps step={step} held={held} officePickup={officePickup} officeDropoff={tripDestination(trip).kind === "office"} /> : null}
 
       {/* A home printer's door: the pin is on the map, and this says it is someone's home. */}
       {stop?.kind === "shop" ? <HomePickupNote order={trip} /> : null}

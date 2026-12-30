@@ -604,8 +604,8 @@ export default function MapHomeScreen() {
   const application = useOwnApplication();
   const starter = standing === "pending" ? starterBanner(application, inTrip) : null;
   const held = phase === "pickup_blocked";
-  const office = trip?.activeTrip?.kind === "redelivery";
-  const railSteps = tripRail(step, held, office);
+  const officePickup = shop?.kind === "office";
+  const railSteps = tripRail(step, held, officePickup, destination?.kind === "office");
   const railCurrent = railSteps.findIndex((s) => s.key === step);
   // With the tab bar gone, the panel itself has to clear the home indicator.
   const bottomInset = inTrip && step !== "done" ? insets.bottom : 0;
@@ -714,7 +714,7 @@ export default function MapHomeScreen() {
                 steps={railSteps}
                 accessibilityLabel={
                   held
-                    ? office ? "Trip on hold at the office check." : "Trip on hold at the shop check."
+                    ? officePickup ? "Trip on hold at the office check." : "Trip on hold at the shop check."
                     : `Trip step ${railCurrent + 1} of ${railSteps.length}: ${railSteps[railCurrent]?.label ?? ""}.`
                 }
               />
