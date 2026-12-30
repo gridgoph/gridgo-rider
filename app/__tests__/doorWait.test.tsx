@@ -33,9 +33,9 @@ const job = {
 } as Order;
 
 const draft = { thread: {
-  id: "draft", partyUserId: rider.id, partyRole: "rider", unreadCount: 0, createdAt: arrived, updatedAt: arrived,
+  id: "480ceeff-dd31-4c37-9f49-402b9ae96d02", partyUserId: rider.id, partyRole: "rider", unreadCount: 0, createdAt: arrived, updatedAt: arrived,
 } } satisfies Awaited<ReturnType<typeof api.openSupportChatThread>>;
-const composer = { pathname: "/chat/[thread]", params: { thread: "draft" } };
+const composer = { pathname: "/chat/[thread]", params: { thread: draft.thread.id } };
 const originalState = AppState.currentState;
 const originalFetch = global.fetch;
 const fetchMock = jest.fn();
@@ -176,6 +176,36 @@ it("addresses only the host on a group delivery", async () => {
   expect(screen.getByText("The host came")).toBeTruthy();
 });
 
+it("reconciles a previous assignment of the same job before reopening the wait", async () => {
+  useActiveTrip.getState().setOrder({ ...job, riderAssignedAt: "2026-12-12T06:00:00Z" });
+  const list = jest.spyOn(api, "listOrders").mockResolvedValue([job]);
+  await render(view());
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("5:00")).toBeTruthy();
+});
+
+it("keeps the wait closed when the latest trip read disagrees with the door", async () => {
+  const changed = { ...job, riderAssignedAt: "2026-12-12T08:01:00Z" };
+  useActiveTrip.getState().setOrder(changed);
+  const list = jest.spyOn(api, "listOrders").mockResolvedValue([changed]);
+  await render(view());
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("timer")).toBeNull();
+  expect(screen.queryByText("Message the client")).toBeNull();
+});
+
+it("does not overwrite a trip replaced while reading the door", async () => {
+  useActiveTrip.getState().setOrder({ ...job, riderAssignedAt: "2026-12-12T06:00:00Z" });
+  const list = jest.spyOn(api, "listOrders");
+  let resolve!: (answer: ReturnType<typeof response>) => void;
+  fetchMock.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  await render(view());
+  await act(async () => useActiveTrip.getState().setOrder({ ...job, id: "new-trip" }));
+  await act(async () => resolve(response(job)));
+  expect(list).not.toHaveBeenCalled();
+  expect(screen.queryByRole("timer")).toBeNull();
+});
+
 it("uses the prepaid leg and closes when the active trip is replaced", async () => {
   const next = { ...job, ...redelivery };
   mockParams.assignment = doorAssignment(next, rider.id)!;
@@ -227,6 +257,15 @@ it.each([true, false])("lets the rider retry arrival while final payment is held
   expect(JSON.parse(writes[0][1].body)).toEqual({ milestone: "arrived" });
   await press("The client came");
   expect(mockRouter.back).toHaveBeenCalled();
+});
+
+it("offers a retry when the draft cannot open a real conversation", async () => {
+  jest.mocked(api.openSupportChatThread).mockResolvedValueOnce({ thread: { ...draft.thread, id: "draft" } });
+  await render(view());
+  await press("Contact GRIDGO");
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  await press("Try contacting GRIDGO again");
+  expect(mockRouter.push).toHaveBeenCalledWith(composer);
 });
 
 it("opens a draft directly on the first contact, retries a failed open and never sends a message", async () => {

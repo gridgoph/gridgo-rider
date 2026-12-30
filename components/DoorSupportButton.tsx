@@ -5,7 +5,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { openSupportChatThread } from "@/lib/api";
-import { chatThreadRoute } from "@/lib/chatThreads";
+import { chatThreadRoute, isChatThreadId } from "@/lib/chatThreads";
 import { useSession } from "@/store/session";
 
 /** Open the rider's unsent Operations draft. A tap never posts a message. */
@@ -31,7 +31,7 @@ export function DoorSupportButton({ primary = false, large = false }: { primary?
     try {
       const { thread } = await openSupportChatThread();
       if (!current()) return;
-      if (!thread?.id || thread.partyUserId !== riderId || thread.partyRole !== "rider") {
+      if (!isChatThreadId(thread?.id) || thread.partyUserId !== riderId || thread.partyRole !== "rider") {
         set("failed");
         return;
       }

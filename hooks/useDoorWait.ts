@@ -32,6 +32,7 @@ export function useDoorWait(orderId: string, riderId: string, assignment: string
 
   const refresh = useCallback(async () => {
     const current = nextRead();
+    const cached = useActiveTrip.getState().order;
     try {
       // The authenticated order's Date travels with the milestone. Polling
       // dispatch for its clock would also signal availability for new offers.
@@ -41,6 +42,15 @@ export function useDoorWait(orderId: string, riderId: string, assignment: string
       if (order.id !== orderId || doorAssignment(order, riderId) !== assignment) {
         setCheck({ status: "gone" });
         return;
+      }
+      // A new leg can reach proof before the shell replaces the previous
+      // assignment. Reconcile against the live jobs list, never copy the
+      // route's answer over a trip that changed during this read.
+      const trip = useActiveTrip.getState();
+      if (cached?.id === orderId && cached.riderId === riderId &&
+          cached === trip.order && doorAssignment(cached, riderId) !== assignment &&
+          !trip.reconciling && !trip.acceptingOffer) {
+        void trip.refresh(riderId, "refresh");
       }
       setCheck({ status: "ready", order, serverMs, receivedAt: performance.now() });
     } catch (error) {

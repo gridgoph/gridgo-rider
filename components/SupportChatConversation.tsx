@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { useRouter } from "expo-router";
@@ -38,6 +39,7 @@ import { askConfirm } from "@/store/sheets";
  * the keyboard came up over the newest messages and nothing brought them back.
  */
 export function SupportChatConversation({ threadId }: { threadId?: string }) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const router = useRouter();
   const setUnreadCount = useSupportChatStore((s) => s.setUnreadCount);
@@ -404,7 +406,7 @@ export function SupportChatConversation({ threadId }: { threadId?: string }) {
               maxLength={4000}
               editable={!sending}
               className="min-h-12 min-w-0 flex-1 rounded-field border border-outline bg-surface px-3 py-2 text-body text-text-primary"
-              placeholderTextColor={colors.textMuted}
+              placeholderTextColor={preview ? colors.textSecondary : colors.textMuted}
             />
             <Pressable
               onPress={() => void send()}

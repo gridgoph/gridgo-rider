@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { TextInput, View, type TextInputProps } from "react-native";
 
 import { fieldInputStyle } from "@/constants/theme";
@@ -33,6 +34,7 @@ export function TextField({
   editable = true,
   autoCapitalize,
 }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
 
   return (
@@ -42,7 +44,7 @@ export function TextField({
         onChangeText={onChange}
         editable={editable}
         placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
+        placeholderTextColor={preview ? colors.textSecondary : colors.textMuted}
         accessibilityLabel={accessibilityLabel}
         onSubmitEditing={onSubmit}
         returnKeyType={returnKeyType}
