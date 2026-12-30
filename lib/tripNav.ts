@@ -38,11 +38,20 @@ export function isGridgoOfficePoint(point: LatLng | null | undefined): boolean {
   return haversineMetres(point, GRIDGO_OFFICE) <= OFFICE_MATCH_METRES;
 }
 
+/** Stop identity for guidance only. Proof and money follow the server's stored terms. */
+export type TripStopFields = Pick<
+  Order, "activeTrip" | "printerType" | "supplierContact" | "fulfillmentMode" | "deliveryPin" | "dropoffConfirmation" | "dropoff"
+>;
+
+export function isOfficePickup(order: Pick<Order, "activeTrip">): order is { activeTrip: NonNullable<Order["activeTrip"]> } {
+  return order.activeTrip?.kind === "redelivery";
+}
+
 /** Only orders predating both the fulfillment mode and pin records need a proximity fallback. */
 export function isOfficeDestination(
   order: Pick<Order, "activeTrip" | "fulfillmentMode" | "deliveryPin" | "dropoffConfirmation" | "dropoff">,
 ): boolean {
-  if (order.activeTrip?.kind === "redelivery") return false;
+  if (isOfficePickup(order)) return false;
   if (order.fulfillmentMode != null) return order.fulfillmentMode === "pickup";
   if (order.deliveryPin || order.dropoffConfirmation) return false;
   return isGridgoOfficePoint(stopLatLng(order.dropoff));
@@ -72,7 +81,7 @@ export function tripDestination(
       navTitle: "TO GRIDGO OFFICE",
     };
   }
-  const leg = order.activeTrip?.kind === "redelivery" ? order.activeTrip : null;
+  const leg = isOfficePickup(order) ? order.activeTrip : null;
   const pin = order.deliveryPin;
   const pinPoint = leg ? null : stopLatLng(pin?.point);
   const point = leg ? stopLatLng(leg.dropoff) : pinPoint ?? stopLatLng(order.dropoff);
@@ -96,7 +105,7 @@ export function tripDestination(
 export function tripShop(
   order: Pick<Order, "pickup" | "zone" | "activeTrip"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
 ): NextStop {
-  if (order.activeTrip?.kind === "redelivery") {
+  if (isOfficePickup(order)) {
     return {
       kind: "office",
       cardKind: "pickup",

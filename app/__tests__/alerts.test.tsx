@@ -63,6 +63,18 @@ describe("AlertsScreen", () => {
     (askConfirm as jest.Mock).mockResolvedValue(false);
   });
 
+  it.each([
+    [{ state: "rider_assigned", activeTrip: { kind: "redelivery" } }, "Go to GRIDGO Office for joint pickup checks"],
+    [{ state: "rider_assigned", activeTrip: { kind: "redelivery" }, pickupChecklist: { status: "failed_escalated" } }, "Held at GRIDGO Office after a failed check"],
+    [{ state: "out_for_delivery", fulfillmentMode: "pickup" }, "On the way to GRIDGO Office"],
+    [{ state: "out_for_delivery", activeTrip: { kind: "redelivery" } }, "On the way to the client"],
+  ] as const)("shows and announces the current stop for %j", async (order, summary) => {
+    api.listOrders.mockResolvedValue([{ id: dispatch.orderId, ...order }]);
+    await render(<AlertsScreen />);
+    expect(await screen.findByText(summary)).toBeTruthy();
+    expect(screen.getByRole("button", { name: new RegExp(summary) })).toBeTruthy();
+  });
+
   it("offers Clear notifications when the list has alerts", async () => {
     await render(<AlertsScreen />);
 
