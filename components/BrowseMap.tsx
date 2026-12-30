@@ -37,6 +37,7 @@ type Props = {
     pickupLabel: string;
     pickupKind?: "office" | "shop";
     dropoffLabel: string;
+    dropoffKind?: "office" | "client";
     /** The shop the pickup marker stands for: drawn under it as always, never counted in a group. */
     pickupId?: string | null;
   } | null;
@@ -100,7 +101,7 @@ export function BrowseMap({
       pickupLabel: stops?.pickupLabel ?? "",
       dropoffLabel: stops?.dropoffLabel ?? "",
       pickupKind: stops?.pickupKind ?? "shop",
-      dropoffKind: "client",
+      dropoffKind: stops?.dropoffKind ?? "client",
       stopSizes: stops ? stopSizes(stops.pickupLabel, stops.dropoffLabel, textScale) : null,
       routeCoordinates: offerRoad ?? [],
       routeColor: colors.actionYellow,

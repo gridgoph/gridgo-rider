@@ -69,7 +69,7 @@ jest.mock("@/components/BrowseMap", () => {
       stops,
     }: {
       places: { id: string; badge?: number }[];
-      stops?: { pickupId?: string | null } | null;
+      stops?: { pickupId?: string | null; pickupKind: string; dropoffKind: string } | null;
       onSelectPlace?: (id: string) => void;
       onGroup?: (ids: string[]) => void;
       fanInsetBottom?: number;
@@ -81,6 +81,7 @@ jest.mock("@/components/BrowseMap", () => {
         <Pressable testID="browse-map-group" onPress={() => onGroup?.(["user_lovis_printshop", "user_same_building"])} />
         <Text testID="map-bottom">{String(safeBottom)}</Text>
         <Text testID="map-fan-foot">{String(fanInsetBottom ?? "")}</Text>
+        <Text testID="offer-pins">{stops ? `${stops.pickupKind} to ${stops.dropoffKind}` : ""}</Text>
         <Text testID="map-pickup-shop">{String(stops?.pickupId ?? "")}</Text>
         <Text testID="map-pins">{places.map(place => place.id).join(",")}</Text>
         <Text testID="map-badges">
@@ -716,6 +717,16 @@ describe("the map home", () => {
     });
   });
 
+  it.each([true, false])("pins the counter on a hub offer, preview %s", async (preview) => {
+    const offer = { ...offered, fulfillmentMode: "pickup", dropoff: null };
+    api.listDispatchOffers.mockResolvedValue({ offers: [offer], serverTime: SERVER_NOW });
+    setRiderOnline(rider.id, true);
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    const sheet = within(await screen.findByTestId("offer-sheet"));
+    expect(sheet.getByText(GRIDGO_OFFICE.label)).toBeTruthy();
+    expect(screen.getByTestId("offer-pins")).toHaveTextContent("shop to office");
+  });
+
   it("offers prepaid redelivery from the office and keeps custody separate from the original cash return", async () => {
     const offer = { ...offered, ...redelivery };
     const accepted: Order = {
@@ -738,6 +749,7 @@ describe("the map home", () => {
     expect(sheet.queryByTestId("cash-offer-have-cash")).toBeNull();
     expect(sheet.queryByText(/from shop to drop-off/)).toBeNull();
     expect(screen.getByTestId("map-badges")).toHaveTextContent("gridgo-office:1");
+    expect(screen.getByTestId("offer-pins")).toHaveTextContent("office to client");
     await fireEvent.press(sheet.getByText("Accept"));
     expect(api.acceptOffer).toHaveBeenCalledWith(offer.id, "dof_1", { idempotencyKey: "rider-accept-dof_1" });
     const { lat, lng } = redelivery.activeTrip.pickup;

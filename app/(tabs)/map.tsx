@@ -689,6 +689,7 @@ export default function MapHomeScreen() {
                     pickup: offerPickup.point,
                     pickupKind: offerPickup.kind === "office" ? "office" : "shop",
                     dropoff: offerDropoff.point,
+                    dropoffKind: offerDropoff.kind === "office" ? "office" : "client",
                     pickupLabel: offerPickup.label,
                     dropoffLabel: offerDropoff.label,
                     pickupId: pickupPlaceId(offer) ?? null,
