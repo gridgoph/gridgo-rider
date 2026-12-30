@@ -2,7 +2,7 @@ import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { ArtworkPanel } from "@/components/ArtworkPanel";
 import { ProductionSpecifications } from "@/components/ProductionSpecifications";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { BlockingOverlay } from "@/components/BlockingOverlay";
@@ -26,7 +26,7 @@ import { useOrderCash } from "@/hooks/useOrderCash";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useThemeColors } from "@/hooks/useTheme";
-import { useTripOrder } from "@/hooks/useTripOrder";
+import { usePickupOrder } from "@/hooks/usePickupOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import * as api from "@/lib/api";
 import type { PickupCountItem } from "@/lib/api";
@@ -95,12 +95,17 @@ import { useTripProof } from "@/store/tripProof";
  * checks.
  */
 export default function PickupChecklistScreen() {
+  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
+  const id = typeof orderId === "string" ? orderId : null;
+  const trip = usePickupOrder(id);
+  return <PickupChecklistForm key={trip.draftKey} trip={trip} />;
+}
+
+function PickupChecklistForm({ trip }: { trip: ReturnType<typeof usePickupOrder> }) {
   const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
-  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
-  const id = typeof orderId === "string" ? orderId : null;
-  const { order, setOrder, loading, error: loadError, reload } = useTripOrder(id);
+  const { id, draftKey, order, setOrder, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
   const needsUpdate = useCustodyNeedsUpdate(order);
   // A cash job pays the shop before the checks; the server refuses them until then.
@@ -117,24 +122,17 @@ export default function PickupChecklistScreen() {
   const saveCount = useTripProof((s) => s.saveCount);
   const markChecked = useTripProof((s) => s.markChecked);
   const clearChecklist = useTripProof((s) => s.clearChecklist);
-  const hydrated = useTripProof((s) => s.hydrated);
-  const hydrate = useTripProof((s) => s.hydrate);
-
-  const [answers, setAnswers] = useState<ChecklistAnswers>(() => ({ ...EMPTY_ANSWERS }));
-  const [counts, setCounts] = useState<CountDraft>({});
-  const [failureNote, setFailureNote] = useState("");
+  const [draft] = useState(() => draftKey ? getChecklist(draftKey) : null);
+  const [answers, setAnswers] = useState<ChecklistAnswers>(() => draft?.answers ?? { ...EMPTY_ANSWERS });
+  const [counts, setCounts] = useState<CountDraft>(() => draft?.counts ?? {});
+  const [failureNote, setFailureNote] = useState(draft?.failureNote ?? "");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
   const refusalAction = useRefusalAction(id, "pickup", office);
-  const [restoredFor, setRestoredFor] = useState<string | null>(null);
   // The action bar rides above the keyboard, so the escalation note has to
   // clear the bar as well as the keyboard to stay readable while it is typed.
   const [actionBarHeight, setActionBarHeight] = useState(0);
-
-  useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
 
   // Back from the "already packed" sheet, read the job again so the mark it
   // recorded shows here. The first focus is the load itself.
@@ -145,20 +143,6 @@ export default function PickupChecklistScreen() {
       focusedOnce.current = true;
     }, [reload]),
   );
-
-  // Six answers half-given survive the app being killed at the counter.
-  // Restored on render, once per job, so the first frame after hydration
-  // already shows them rather than a blank list that fills in a beat later.
-  const restored = Boolean(id) && restoredFor === id;
-  if (hydrated && id && !restored) {
-    const draft = getChecklist(id);
-    if (draft) {
-      setAnswers(draft.answers);
-      setFailureNote(draft.failureNote);
-      setCounts(draft.counts ?? {});
-    }
-    setRestoredFor(id);
-  }
 
   const evidence = useProofEvidence({
     orderId: id ?? "",
@@ -188,7 +172,7 @@ export default function PickupChecklistScreen() {
     ? "Loading the job."
     : !canRunPickupChecks(order)
       ? "Pickup checks are unavailable. Return to the trip for the current step or Operations update."
-      : !restored
+      : !draftKey
         ? "Restoring your pickup checks…"
         : (countBlockReason(mode, counts, office) ??
           checklistBlockReason(
@@ -210,18 +194,18 @@ export default function PickupChecklistScreen() {
   const answer = useCallback(
     (code: (typeof checks)[number]["code"], passed: boolean) => {
       setAnswers((current) => ({ ...current, [code]: passed }));
-      if (id) answerCheck(id, code, passed);
+      if (draftKey) answerCheck(draftKey, code, passed);
     },
-    [id, answerCheck],
+    [draftKey, answerCheck],
   );
 
   const count = useCallback(
     (item: PickupCountItem, counted: number | null) => {
       const key = countKey(item.lineItemId);
       setCounts((current) => ({ ...current, [key]: counted }));
-      if (id) saveCount(id, key, counted);
+      if (draftKey) saveCount(draftKey, key, counted);
     },
-    [id, saveCount],
+    [draftKey, saveCount],
   );
 
   const countCheck = useMemo(() => {
@@ -241,9 +225,9 @@ export default function PickupChecklistScreen() {
   }, [checks, order, office]);
 
   async function submit() {
-    if (!order || blocked || submitting.current) return;
+    if (!order || !draftKey || blocked || submitting.current) return;
     if (passing && !packs) {
-      markChecked(order.id);
+      markChecked(draftKey);
       /*
         Six passes are not sent from here. The supplier still has to sign on
         this phone, and the server records the checks and the signature in
@@ -269,7 +253,7 @@ export default function PickupChecklistScreen() {
           : undefined,
       );
       setActiveOrder(result.order);
-      clearChecklist(order.id);
+      clearChecklist(draftKey);
       if (passing && result.order.pickupChecklist?.status === "inspected") {
         // Recorded, and still at the shop. Packing is the next step, not a
         // confirmation of this one, so it replaces this screen.
@@ -526,7 +510,7 @@ export default function PickupChecklistScreen() {
                     value={failureNote}
                     onChangeText={(next) => {
                       setFailureNote(next);
-                      if (id) saveFailureNote(id, next);
+                      if (draftKey) saveFailureNote(draftKey, next);
                     }}
                     editable={!busy}
                     multiline

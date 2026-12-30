@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import type { Order } from "@/lib/api";
 import type { SignatureStroke } from "@/lib/signature";
 import { useActiveTrip } from "@/store/activeTrip";
-import { useTripProof } from "@/store/tripProof";
+import { pickupDraftKey, useTripProof } from "@/store/tripProof";
 
 const mockRouter = {
   back: jest.fn(),
@@ -141,6 +141,7 @@ const atShop: Order = {
   clientId: "user_client",
   supplierId: "user_supplier",
   riderId: "user_rider",
+  riderAssignedAt: "2026-09-19T07:00:00.000Z",
   state: "rider_assigned",
   productId: "prod",
   title: "Tarpaulin 3×6 ft",
@@ -177,11 +178,11 @@ const allSix = {
   supplier_sign_off: true,
 };
 
-function draftAllPassed() {
+function draftAllPassed(key = "ord_1") {
   useTripProof.setState({
     hydrated: true,
     checklists: {
-      ord_1: {
+      [key]: {
         answers: { ...allSix },
         failureNote: "",
         updatedAt: "2026-09-19T07:24:00.000Z",
@@ -213,7 +214,25 @@ describe("the supplier signs on the rider's phone", () => {
     storedUpload();
   });
 
+  it("does not migrate original checks predating a new assignment", async () => {
+    api.getOrder.mockResolvedValue({ ...atShop, riderAssignedAt: "2026-09-19T08:00:00.000Z" });
+    await render(<HandoffSignatureScreen />);
+    await screen.findByText("The six checks come first");
+    expect(screen.queryByText("Supplier signs here")).toBeNull();
+  });
+
+  it.each([true, false])("cannot use original checks or an attached signature for office handoff, preview %s", async (preview) => {
+    useTripProof.getState().saveSignature("ord_1", { signerName: "Counter", storedFileId: "fil_shop" });
+    api.getOrder.mockResolvedValue({ ...atShop, ...redelivery });
+    await render(<DesignPreview.Provider value={preview}><HandoffSignatureScreen /></DesignPreview.Provider>);
+    await screen.findByText("The six checks come first");
+    expect(screen.queryByText("Office staff sign here")).toBeNull();
+    expect(api.confirmPickup).not.toHaveBeenCalled();
+    expect(api.submitPickupChecklist).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("asks office staff to sign a legacy redelivery without suggesting the shop contact, preview %s", async (preview) => {
+    draftAllPassed(pickupDraftKey({ ...atShop, ...redelivery }, atShop.riderId)!);
     api.getOrder.mockResolvedValue({ ...atShop, ...redelivery });
     await render(<DesignPreview.Provider value={preview}><HandoffSignatureScreen /></DesignPreview.Provider>);
     await screen.findByText("Office staff sign here");
@@ -372,7 +391,7 @@ describe("the supplier signs on the rider's phone", () => {
     // Custody moved: the trip adopts the order, the draft is gone, and the
     // screen steps back to the trip.
     expect(useActiveTrip.getState().order?.state).toBe("picked_up");
-    expect(useTripProof.getState().getChecklist("ord_1")).toBeNull();
+    expect(useTripProof.getState().getChecklist(pickupDraftKey(atShop, atShop.riderId)!)).toBeNull();
     expect(mockRouter.back).toHaveBeenCalled();
   });
 
@@ -390,10 +409,10 @@ describe("the supplier signs on the rider's phone", () => {
     await screen.findByText("Handoff not recorded");
     expect(screen.queryByText(/pickup_checklist_not_available/)).toBeNull();
     expect(useActiveTrip.getState().order?.state).toBe("rider_assigned");
-    expect(useTripProof.getState().getChecklist("ord_1")?.answers).toEqual(allSix);
+    expect(useTripProof.getState().getChecklist(pickupDraftKey(atShop, atShop.riderId)!)?.answers).toEqual(allSix);
     // The server confirmed the file, so a retry names it instead of asking
     // the supplier to sign twice.
-    expect(useTripProof.getState().getChecklist("ord_1")?.signature?.storedFileId).toBe("fil_sig");
+    expect(useTripProof.getState().getChecklist(pickupDraftKey(atShop, atShop.riderId)!)?.signature?.storedFileId).toBe("fil_sig");
     expect(mockRouter.back).not.toHaveBeenCalled();
   });
 

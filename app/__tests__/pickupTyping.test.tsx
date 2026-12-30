@@ -3,6 +3,7 @@ import { Profiler } from "react";
 
 import type { Order } from "@/lib/api";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useSession } from "@/store/session";
 import { useTripProof } from "@/store/tripProof";
 
 /*
@@ -143,6 +144,7 @@ async function settle() {
 }
 
 beforeEach(() => {
+  useSession.setState({ user: { id: "user_rider", role: "rider" } } as never);
   jest.clearAllMocks();
   api.getOrder.mockResolvedValue(atShop);
   useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });

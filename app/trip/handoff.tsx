@@ -2,7 +2,7 @@ import { Sticker } from "@/components/Sticker";
 import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Eraser, Undo2 } from "lucide-react-native";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
 
@@ -23,7 +23,7 @@ import { TripStepHeader } from "@/components/TripStepHeader";
 import { UpdateRequiredPanel } from "@/components/UpdateRequired";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useThemeColors } from "@/hooks/useTheme";
-import { useTripOrder } from "@/hooks/useTripOrder";
+import { usePickupOrder } from "@/hooks/usePickupOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import * as api from "@/lib/api";
 import { HANDOFF_SIGNATURE_TARGETS } from "@/lib/attachments";
@@ -88,35 +88,36 @@ import { useTripProof } from "@/store/tripProof";
  * signature saving and the checks being sent.
  */
 export default function HandoffSignatureScreen() {
+  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
+  const id = typeof orderId === "string" ? orderId : null;
+  const trip = usePickupOrder(id);
+  return <HandoffSignatureForm key={trip.draftKey} trip={trip} />;
+}
+
+function HandoffSignatureForm({ trip }: { trip: ReturnType<typeof usePickupOrder> }) {
   const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const { width: windowWidth } = useWindowDimensions();
-  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
-  const id = typeof orderId === "string" ? orderId : null;
-  const { order, loading, error: loadError, reload } = useTripOrder(id);
+  const { id, draftKey, order, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
   const needsUpdate = useCustodyNeedsUpdate(order);
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
   const rider = useSession((s) => s.user);
 
-  const { getChecklist, saveSignature, clearChecklist, hydrated, hydrate } = useTripProof();
-  const draft = id ? getChecklist(id) : null;
+  const { getChecklist, saveSignature, clearChecklist } = useTripProof();
+  const draft = draftKey ? getChecklist(draftKey) : null;
+  const signature = draft?.signature;
 
   const padRef = useRef<SignaturePadHandle>(null);
-  const [signerName, setSignerName] = useState("");
+  const [signerName, setSignerName] = useState(() => signature?.signerName || (order ? defaultSignerName(order) : ""));
   const [signed, setSigned] = useState(false);
   // Any ink at all, which is less than a signature: a stray dot can still be
   // taken back.
-  const [inked, setInked] = useState(false);
+  const [inked, setInked] = useState(() => Boolean(signature?.strokes?.length));
   // A finger is on the paper; the page holds still under it.
   const [drawing, setDrawing] = useState(false);
-  // Which job the draft was restored for; the pad's starting strokes with it.
-  const [restoredFor, setRestoredFor] = useState<string | null>(null);
-  const [initial, setInitial] = useState<{ strokes: SignatureStroke[]; width: number }>({
-    strokes: [],
-    width: 0,
-  });
+  const [initial] = useState(() => ({ strokes: signature?.strokes ?? [], width: signature?.padWidth ?? 0 }));
   // The clock the attestation reads "today" against, fixed when the screen opens.
   const [openedAtMs] = useState(() => Date.now());
   const signatureUpload = useTripSignatureUpload(id, "pickup", HANDOFF_SIGNATURE_TARGETS);
@@ -129,24 +130,6 @@ export default function HandoffSignatureScreen() {
   const office = order?.activeTrip?.kind === "redelivery";
   const refusalAction = useRefusalAction(id, "handoff", office);
   const [actionBarHeight, setActionBarHeight] = useState(0);
-
-  useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
-
-  // The name and the paper come back after a restart, once per job, as soon
-  // as both the draft and the order are in. Derived on render rather than in
-  // an effect so the first frame with the order already carries them. The
-  // name prefers what was typed, then whoever the shop profile says is at the
-  // counter.
-  const restored = Boolean(id) && restoredFor === id;
-  if (hydrated && order && id && !restored) {
-    const signature = getChecklist(id)?.signature;
-    setInitial({ strokes: signature?.strokes ?? [], width: signature?.padWidth ?? 0 });
-    setInked(Boolean(signature?.strokes?.length));
-    setSignerName(signature?.signerName || defaultSignerName(order));
-    setRestoredFor(id);
-  }
 
   const mode = order ? countMode(order) : ({ kind: "legacy" } as const);
   // A home printer has no name on file for the rider, so the field asks who handed it over.
@@ -188,13 +171,13 @@ export default function HandoffSignatureScreen() {
     ? "Loading the job."
     : !canRunPickupChecks(order)
       ? "This job is not waiting for a signature. Return to the trip for its current step."
-      : !restored
+      : !draftKey
         ? "Restoring the signature…"
         : handoffBlockReason({ answers, signerName, signed, upload, storedFileId, office, missingName: signer.missingName });
 
   function changeName(next: string) {
     setSignerName(next);
-    if (id) saveSignature(id, { signerName: next });
+    if (draftKey) saveSignature(draftKey, { signerName: next });
   }
 
   function strokesChanged(strokes: SignatureStroke[], padWidth: number) {
@@ -203,7 +186,7 @@ export default function HandoffSignatureScreen() {
     setInked(strokes.length > 0);
     // New ink means a new signature: a file stored for the old one no longer
     // stands for what is on the paper.
-    if (id) saveSignature(id, { strokes, padWidth, storedFileId: null });
+    if (draftKey) saveSignature(draftKey, { strokes, padWidth, storedFileId: null });
   }
 
   function reportUpload(phase: EvidenceUpload) {
@@ -233,12 +216,12 @@ export default function HandoffSignatureScreen() {
     }, reportUpload);
     const fileId = stored.handoff_signature;
     if (!fileId) throw new Error("signature_not_stored");
-    saveSignature(orderIdToAttach, { storedFileId: fileId });
+    if (draftKey) saveSignature(draftKey, { storedFileId: fileId });
     return fileId;
   }
 
   async function submit() {
-    if (!order || !answers || blocked || submitting.current) return;
+    if (!order || !draftKey || !answers || blocked || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setSubmitError(null);
@@ -258,7 +241,7 @@ export default function HandoffSignatureScreen() {
         // A 200 is not custody. If the server recorded a failure instead, the
         // pickup screen is where the blocked receipt lives.
         if (result.order.pickupChecklist?.status === "failed_escalated") {
-          clearChecklist(order.id);
+          clearChecklist(draftKey);
           router.replace({ pathname: "/trip/pickup", params: { orderId: order.id } });
           return;
         }
@@ -269,7 +252,7 @@ export default function HandoffSignatureScreen() {
         });
         return;
       }
-      clearChecklist(order.id);
+      clearChecklist(draftKey);
       // Custody has moved. The trip screen carries the spoken line for as long
       // as it is owed, so this screen has nothing left to say.
       router.back();
@@ -280,7 +263,7 @@ export default function HandoffSignatureScreen() {
       );
       if (api.apiErrorCode(e) === "invalid_handoff_signature" && order) {
         signatureUpload.reset();
-        saveSignature(order.id, { storedFileId: null });
+        saveSignature(draftKey, { storedFileId: null });
       }
       // A step the server says is missing: read the job again so the screen
       // shows which one, with the way back to it in the bar.
@@ -330,7 +313,7 @@ export default function HandoffSignatureScreen() {
           />
         ) : null}
 
-        {order && restored && !ready && missingStep === "pack" ? (
+        {order && !ready && missingStep === "pack" ? (
           <InlineNotice
             tone="warning"
             icon="triangle-alert"
@@ -338,7 +321,7 @@ export default function HandoffSignatureScreen() {
             body={office ? "Save the packed photo before office staff sign."
               : "The shop signs once the job is packed in front of you and the photo is saved. Take the packed photo, then come back here."}
           />
-        ) : order && restored && !ready && missingStep === "check" ? (
+        ) : order && !ready && missingStep === "check" ? (
           <InlineNotice
             tone="warning"
             icon="triangle-alert"
@@ -346,7 +329,7 @@ export default function HandoffSignatureScreen() {
             body={office ? "Run all six checks with office staff, then watch them pack the job and take a photo."
               : "The shop signs for items you checked unpacked and watched being packed. Run all six checks together at the counter first."}
           />
-        ) : order && restored && !ready ? (
+        ) : order && !ready ? (
           <InlineNotice
             tone="warning"
             icon="triangle-alert"
@@ -489,13 +472,13 @@ export default function HandoffSignatureScreen() {
             disabled={busy || Boolean(blocked)}
             size="large"
           />
-        ) : order && restored && missingStep === "pack" ? (
+        ) : order && missingStep === "pack" ? (
           <PrimaryButton
             label="Take the packed photo"
             onPress={() => router.replace({ pathname: "/trip/pack", params: { orderId: order.id } })}
             size="large"
           />
-        ) : order && restored ? (
+        ) : order ? (
           <PrimaryButton
             label="Open the pickup checks"
             onPress={() =>

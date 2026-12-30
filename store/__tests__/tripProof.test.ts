@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-import { useTripProof } from "@/store/tripProof";
+import type { Order } from "@/lib/api";
+import { redelivery } from "@/test/redelivery";
+import { pickupDraftKey, useTripProof } from "@/store/tripProof";
 
 const ORDER = "ord_1";
 
@@ -16,6 +18,33 @@ beforeEach(async () => {
 });
 
 describe("the pickup checklist draft", () => {
+  it("migrates an original draft once and keeps the office signature separate on disk", async () => {
+    const store = useTripProof.getState();
+    const shop = {
+      id: ORDER, riderId: "rider", riderAssignedAt: "2020-01-01T00:00:00Z", state: "rider_assigned",
+    } as Order;
+    const office = { ...shop, ...redelivery };
+    const shopKey = pickupDraftKey(shop, "rider")!;
+    const officeKey = pickupDraftKey(office, "rider")!;
+    expect(pickupDraftKey(shop, null)).toBeNull();
+    expect(pickupDraftKey(office, "other")).toBeNull();
+    expect(pickupDraftKey({ ...office, activeTrip: { ...office.activeTrip, id: "" } }, "rider")).toBeNull();
+
+    store.saveCount(ORDER, "pieces", 193);
+    store.saveSignature(ORDER, { storedFileId: "shop_file" });
+    store.migrateOriginal(office, "rider");
+    expect(store.getChecklist(officeKey)).toBeNull();
+    store.saveSignature(officeKey, { storedFileId: "office_file" });
+    store.migrateOriginal(shop, "rider");
+    await flush();
+    useTripProof.setState({ checklists: {}, hydrated: false });
+    await store.hydrate();
+    expect(store.getChecklist(ORDER)).toBeNull();
+    expect(store.getChecklist(shopKey)).toMatchObject({ counts: { pieces: 193 }, signature: { storedFileId: "shop_file" } });
+    expect(store.getChecklist(officeKey)?.counts).toBeUndefined();
+    expect(store.getChecklist(officeKey)?.signature?.storedFileId).toBe("office_file");
+  });
+
   it("keeps answers per order", () => {
     const store = useTripProof.getState();
     store.answerCheck(ORDER, "quantity_match", true);
