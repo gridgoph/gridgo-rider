@@ -24,7 +24,6 @@ import type { Order } from "@/lib/api";
 import { positionLabel, type LocationFreshness } from "@/lib/locationFreshness";
 import { navigationHandoff } from "@/lib/mapsNavigation";
 import { signOffPrompt, owesSignOff, type TripPhase } from "@/lib/riderOrder";
-import { riderPay } from "@/lib/riderPay";
 import type { TripChatParty } from "@/lib/tripChat";
 import { tripDestination, type NextStop } from "@/lib/tripNav";
 import type { CashStage } from "@/lib/cash";
@@ -92,8 +91,9 @@ export function TripPanel({
   const [actionBottom, setActionBottom] = useState(0);
   const colors = useThemeColors();
   const note = missingHandoff ? null : tripStepNote(trip, phase, step, cash);
-  const signOff = !missingHandoff && owesSignOff(trip) ? signOffPrompt(trip) : null;
-  const backup = useGroupBackup(step === "done" ? null : trip);
+  const reviewing = action.kind === "refresh";
+  const signOff = !reviewing && !missingHandoff && owesSignOff(trip) ? signOffPrompt(trip) : null;
+  const backup = useGroupBackup(reviewing || step === "done" ? null : trip);
   const backupOpen = backup.load.status === "ready" && backup.load.backup.unlocked;
   // Set off, sent from its sheet: still recording after the sheet has gone.
   const setOff = useTripAction(trip.id, "start");
@@ -103,7 +103,8 @@ export function TripPanel({
     ? "gap-3 rounded-t-xl border border-b-0 border-outline bg-surface p-4"
     : "gap-4 rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-4";
   if (step === "done") {
-    if (preview) return <DeliveryTicket summary={deliverySummary(trip, cash)} onDone={onDone} />;
+    const summary = deliverySummary(trip, cash);
+    if (preview) return <DeliveryTicket summary={summary} onDone={onDone} />;
     return (
       <View className={sheet} testID="trip-panel">
         <View className="flex-row items-center gap-2" accessibilityRole="alert">
@@ -111,10 +112,10 @@ export function TripPanel({
           <Text className="text-h3 text-text-primary">{note}</Text>
         </View>
         {/* A cash no-show earns nothing yet: the fare follows the client's repayment. */}
-        {cash === "returned" ? null : (
+        {summary.earnedMinor == null ? null : (
           <View className="gap-1">
             <Text className="text-caption text-text-secondary">You earned</Text>
-            <EarningAmount minor={riderPay(trip).earnedMinor} size="h1" className="self-start" />
+            <EarningAmount minor={summary.earnedMinor} size="h1" className="self-start" />
           </View>
         )}
         <PrimaryButton label="Back to the map" onPress={onDone} size="large" />
@@ -150,7 +151,7 @@ export function TripPanel({
                     ? "Pick up at a home printer"
                     : "Pick up at"
                   : stop.kind === "office"
-                    ? "Drop off at"
+                    ? stop.returning ? "Return to" : "Drop off at"
                     : "Deliver to"}
               </Text>
               <Text className={preview ? "text-body-lg font-bold text-text-primary" : "text-h3 text-text-primary"} numberOfLines={2}>
@@ -169,14 +170,14 @@ export function TripPanel({
           ) : null}
         </View>
       </View>
-      {preview ? <TicketSteps step={step} held={held} officePickup={officePickup} officeDropoff={tripDestination(trip).kind === "office"} /> : null}
+      {preview && !reviewing ? <TicketSteps step={step} held={held} officePickup={officePickup} officeDropoff={tripDestination(trip).kind === "office"} /> : null}
 
       {/* A home printer's door: the pin is on the map, and this says it is someone's home. */}
       {stop?.kind === "shop" ? <HomePickupNote order={trip} /> : null}
 
       {/* Group order only. On the way: one tap tells the group. At the door, or once open: the backup. */}
-      {step === "to_client" ? <GroupArrivalEstimate order={trip} routeSeconds={routeSeconds} /> : null}
-      {step === "hand_over" || backupOpen ? (
+      {!reviewing && step === "to_client" ? <GroupArrivalEstimate order={trip} routeSeconds={routeSeconds} /> : null}
+      {!reviewing && (step === "hand_over" || backupOpen) ? (
         <BackupReceiverRow order={trip} load={backup.load} onRetry={() => void backup.refresh()} />
       ) : null}
 
@@ -190,13 +191,14 @@ export function TripPanel({
       <ContactBar
         trip={trip}
         party={party}
-        directions={phase === "pickup_blocked" ? undefined : directions}
+        returning={stop?.returning}
+        directions={phase === "pickup_blocked" || (reviewing && !stop) ? undefined : directions}
         onTurns={preview && !held ? () => setTurnKey(routeKey) : undefined}
         onDetails={preview ? details : undefined}
         wrap={columnWidth < 56 * fontScale}
       />
 
-      {phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" office={officePickup} onRetry={onAction} /> : null}
+      {!reviewing && phase === "start_delivery" ? <TripActionNotice orderId={trip.id} step="start" office={officePickup} onRetry={onAction} /> : null}
 
       {error ? (
         <View className="flex-row items-start gap-2" accessibilityRole="alert">
@@ -215,7 +217,7 @@ export function TripPanel({
         {action.kind === "none" ? (
           <SecondaryButton label="Open my alerts" onPress={() => router.push("/alerts")} size="large" />
         ) : (
-          <PrimaryButton label={saving ? "Saving…" : label} onPress={onAction} disabled={saving} size="large" />
+          <PrimaryButton label={saving ? reviewing ? "Checking…" : "Saving…" : label} onPress={onAction} disabled={saving} size="large" />
         )}
       </View>
 

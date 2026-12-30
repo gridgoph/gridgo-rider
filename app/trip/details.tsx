@@ -12,6 +12,7 @@ import { DeliveryPart } from "@/components/DeliveryPart";
 import { DeliveryPinDetails } from "@/components/DeliveryPinDetails";
 import { EmptyState } from "@/components/EmptyState";
 import { ForcedByGridgo } from "@/components/ForcedByGridgo";
+import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { GroupOrderTag } from "@/components/GroupOrderTag";
 import { JobHeader } from "@/components/JobHeader";
@@ -48,7 +49,7 @@ import {
   zoneLabel,
 } from "@/lib/riderOrder";
 import { ridersPack } from "@/lib/shopHandover";
-import { nextStop, tripDestination, tripLocationAudience, tripShop } from "@/lib/tripNav";
+import { tripLocationAudience, tripShop } from "@/lib/tripNav";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useCall } from "@/store/call";
 import { useSession } from "@/store/session";
@@ -100,10 +101,9 @@ export default function TripDetailsScreen() {
   const [issueWindowHours, setIssueWindowHours] = useState<number | null>(null);
 
   const approval = useApproval();
-  const { phase } = useRiderAction();
+  const { phase, heading, destination, cash, returnReview, reloadCash, cashError } = useRiderAction();
+  const returning = returnReview || cash === "returned";
   const shop = trip ? tripShop(trip) : null;
-  const destination = trip ? tripDestination(trip) : null;
-  const heading = trip ? nextStop(trip, phase) : null;
 
   const needsGps = focused && Boolean(trip) && phase !== "complete" && phase !== "idle";
   const { map, freshness, sharing, statusLabel } = useTripMapGuidance(trip, heading?.point ?? null, needsGps);
@@ -258,7 +258,14 @@ export default function TripDetailsScreen() {
               refused is the step refused with it: no move is offered while a
               failed check is with Operations.
             */}
-            <JobHeader
+            {returning ? (
+              <CashReturnNotice
+                order={trip}
+                stage={cash}
+                error={cashError}
+                onRefresh={() => { void reloadCash(); void reload("refresh"); }}
+              />
+            ) : <JobHeader
               pickup={shop?.label ?? "Shop"}
               officePickup={officePickup}
               dropoff={destination?.label ?? "Client"}
@@ -348,7 +355,7 @@ export default function TripDetailsScreen() {
                   />
                 </View>
               ) : null}
-            </JobHeader>
+            </JobHeader>}
 
             <GroupOrderTag order={trip} />
 
@@ -380,7 +387,7 @@ export default function TripDetailsScreen() {
                 address={heading.label}
                 overline={heading.overline}
                 routeSummary={map.navSummary}
-                zone={zoneLabel(trip.zone)}
+                zone={heading.returning ? null : zoneLabel(trip.zone)}
               >
                 {/* A home printer: someone's home, with the printer's own landmark. */}
                 {heading.kind === "shop" && homeExactPickup(trip) ? <HomePickupNote order={trip} /> : null}
@@ -392,12 +399,12 @@ export default function TripDetailsScreen() {
                 ) : null}
                 {/* Held at the counter, the rider is already where Maps would send them. */}
                 {phase !== "pickup_blocked" ? (
-                  <NavigateButton order={trip} stopKind={heading.cardKind} />
+                  <NavigateButton order={trip} stopKind={heading.cardKind} returning={heading.returning} />
                 ) : null}
               </NextStopCard>
             ) : null}
 
-            <TripContacts trip={trip} onCall={call} />
+            {!returning ? <TripContacts trip={trip} onCall={call} /> : null}
 
             {/* Still at the shop: the drop-off details wait here until that leg. */}
             {heading?.kind !== "client" && destination?.kind === "client" ? (
@@ -448,7 +455,7 @@ export default function TripDetailsScreen() {
             <View className="gap-3">
               <View className="flex-row items-start justify-between gap-3">
                 <Text className="min-w-0 flex-1 text-h3 text-text-primary">{trip.title}</Text>
-                {chip ? <StatusChip tone={chip.tone} label={chip.label} icon={chip.icon} /> : null}
+                {chip && !returning ? <StatusChip tone={chip.tone} label={chip.label} icon={chip.icon} /> : null}
               </View>
 
               <DeliveryPart order={trip} />
@@ -457,7 +464,7 @@ export default function TripDetailsScreen() {
 
               <View className="gap-3">
                 <ProductionSpecifications order={trip} />
-                <RiderPayRows order={trip} label="You earn" last />
+                {!returning ? <RiderPayRows order={trip} label="You earn" last /> : null}
               </View>
             </View>
 

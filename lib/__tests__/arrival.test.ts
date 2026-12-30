@@ -8,7 +8,7 @@ import {
   shouldAnnounceArrival,
 } from "@/lib/arrival";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
-import type { NextStop } from "@/lib/tripNav";
+import { tripDestination, type NextStop } from "@/lib/tripNav";
 import { haversineMetres, type LatLng } from "@/lib/geo";
 
 const shopPoint: LatLng = { lat: 7.064, lng: 125.6085 };
@@ -197,6 +197,15 @@ describe("shouldAnnounceArrival", () => {
 });
 
 describe("arrivalCopy", () => {
+  it("gives the sheet and local notification the return instruction instead of a counter pickup or client handover", () => {
+    const stop = tripDestination({ fulfillmentMode: "delivery", address: "Client gate" }, "returning");
+    expect(stop.point).toEqual({ lat: GRIDGO_OFFICE.lat, lng: GRIDGO_OFFICE.lng });
+    const copy = arrivalCopy(stop);
+    expect(copy.question).toContain("GRIDGO Office");
+    expect(copy.consequence).toContain("Return the package to Operations");
+    expect(copy.consequence).not.toMatch(/client|prepaid|finished job/i);
+  });
+
   it("names the shop and what to do at the counter", () => {
     const copy = arrivalCopy(shopStop());
     expect(copy.question).toBe("You've arrived at the shop");

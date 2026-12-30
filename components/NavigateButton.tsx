@@ -12,13 +12,13 @@ import { isActiveTripState } from "@/lib/riderOrder";
 import { tripDestination, tripShop } from "@/lib/tripNav";
 import { useSession } from "@/store/session";
 
-type Props = { order: Order; stopKind: "pickup" | "dropoff" };
+type Props = { order: Order; stopKind: "pickup" | "dropoff"; returning?: boolean };
 
 /** Assignment gates the whole control, including any failed-open recovery. */
-export function NavigateButton({ order, stopKind }: Props) {
+export function NavigateButton({ order, stopKind, returning }: Props) {
   const riderId = useSession((s) => s.user?.id);
   if (!riderId || order.riderId !== riderId || !isActiveTripState(order.state)) return null;
-  const stop = stopKind === "pickup" ? tripShop(order) : tripDestination(order);
+  const stop = stopKind === "pickup" ? tripShop(order) : tripDestination(order, returning ? "returning" : undefined);
   const url = navigationHandoff(stop.point);
   return <NavigateAction key={`${order.id}:${stopKind}:${url?.primary}:${stop.label}`} url={url} address={stop.label} />;
 }

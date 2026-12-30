@@ -9,6 +9,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { MapStatusStrip } from "@/components/MapStatusStrip";
 import MapScreen from "@/app/(tabs)/map";
+import { useCashNoShow } from "@/store/cashNoShow";
+import CashNoShowScreen from "@/app/trip/no-show";
 import ApprovedScreen from "@/app/apply/approved";
 import type { Order } from "@/lib/api";
 import type { RiderApplication } from "@/lib/riderOnboarding";
@@ -30,7 +32,7 @@ let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
-  router: { push: jest.fn(), replace: jest.fn() },
+  router: { push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn() },
   useRouter: () => jest.requireMock("expo-router").router,
   useFocusEffect: (callback: () => void) => {
     const { useEffect } = jest.requireActual<typeof import("react")>("react");
@@ -53,8 +55,15 @@ jest.mock("@/lib/api", () => ({
   getOperatingStatus: jest.fn(),
   getActiveOrder: jest.fn(),
   getOrderCash: jest.fn(),
+  getOrder: jest.fn(),
+  reportCashNoShow: jest.fn(),
   getRiderApplication: jest.fn(),
   getRiderCommissionFree: jest.fn(),
+}));
+
+jest.mock("@/components/CashPhotoField", () => ({ CashPhotoField: () => null }));
+jest.mock("@/hooks/useCashPhoto", () => ({
+  useCashPhoto: () => ({ phase: "stored", fileId: "fil_wait", forget: jest.fn() }),
 }));
 
 jest.mock("@/components/BrowseMap", () => {
@@ -918,6 +927,75 @@ describe("on a job", () => {
   beforeEach(() => {
     useActiveTrip.setState({ order: assigned } as never);
     setRiderOnline(rider.id, true);
+  });
+
+  const atDoor = (version: number, status: "due" | "online_repayment_required" | "no_show_repaid" = "due"): Order => ({
+    ...assigned, state: status === "due" ? "out_for_delivery" : "awaiting_collection",
+    fulfillmentMode: "delivery", dropoff: { lat: 7.07, lng: 125.61, label: "North gate" },
+    deliveryMilestones: [{ code: "arrived", status: "completed", at: SERVER_NOW, label: "Arrived" }],
+    cash: { method: "cash", version, status, noShowWaitSeconds: 60 },
+    cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 },
+  });
+
+  it.each([true, false])("follows a report back to Map and restores the client after rejection, preview %s", async preview => {
+    const job = atDoor(5);
+    mockParams = { orderId: job.id };
+    useActiveTrip.setState({ order: job });
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    const waiting = { version: 5, shopPaidAt: SERVER_NOW, noShowStartedAt: "2026-11-18T02:55:00Z", noShowReportedAt: null };
+    api.getOrder.mockResolvedValue(job);
+    api.getOrderCash.mockResolvedValue(waiting);
+    api.reportCashNoShow.mockResolvedValue({ cash: { version: 6, status: "due" } });
+    const view = await renderMap(<DesignPreview.Provider value={preview}><CashNoShowScreen /></DesignPreview.Provider>);
+    await fireEvent.changeText(await screen.findByLabelText("What happened at the door"), "No answer after two calls");
+    await fireEvent.press(screen.getByText("Report no-show"));
+    await fireEvent.press(await screen.findByText("Back to the map"));
+    expect(jest.requireMock("expo-router").router.dismissTo).toHaveBeenCalledWith("/map");
+    // The previous GET predates the successful POST. Never let it reopen collection.
+    await view.rerender(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    expect(screen.queryByText("Collect cash and sign")).toBeNull();
+    expect(screen.getByText(/client may still see your location/)).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "office", dropoffLabel: GRIDGO_OFFICE.label });
+    expect(screen.getByLabelText(preview ? "Turns to GRIDGO Office" : "Navigate to GRIDGO Office in your maps app")).toBeTruthy();
+    expect(screen.getByText("Check return status")).toBeTruthy();
+    api.getOrderCash.mockResolvedValue({ ...waiting, version: 7, noShowStartedAt: null });
+    await fireEvent.press(screen.getByText("Check return status"));
+    expect(mockRefreshTrip).toHaveBeenCalledWith(rider.id, "refresh");
+    expect(await screen.findByText("Collect cash and sign")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "client", dropoffLabel: "North gate" });
+    await fireEvent.press(screen.getByText("Collect cash and sign"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/delivery", params: { orderId: job.id } });
+    expect(api.recordArrival).not.toHaveBeenCalled();
+  });
+
+  it("offers a retry without client directions when the current cash record is missing", async () => {
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    useActiveTrip.setState({ order: atDoor(6) });
+    api.getOrderCash.mockRejectedValueOnce(new Error("Offline"));
+    await renderMap(<MapScreen />);
+    expect(await screen.findByText("Check trip status")).toBeTruthy();
+    expect(screen.queryByText("Collect cash and sign")).toBeNull();
+    expect(mockTripMapProps?.dropoff).toBeNull();
+    api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW, noShowReportedAt: SERVER_NOW });
+    await fireEvent.press(screen.getByText("Check trip status"));
+    expect(await screen.findByText("Check return status")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "office" });
+  });
+
+  it.each([true, false])("recovers a server report then shows approved and repaid returns, preview %s", async preview => {
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    useActiveTrip.setState({ order: atDoor(6) });
+    api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW,
+      noShowStartedAt: "2026-11-18T02:55:00Z", noShowReportedAt: SERVER_NOW });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    expect(await screen.findByText("Check return status")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "office" });
+    await act(async () => useActiveTrip.getState().setOrder(atDoor(7, "online_repayment_required")));
+    expect(screen.getByText(/Fare pending/)).toBeTruthy();
+    expect(screen.queryByText("You earned")).toBeNull();
+    await act(async () => useActiveTrip.getState().setOrder(atDoor(9, "no_show_repaid")));
+    expect(screen.getByText(/Fare credited/)).toBeTruthy();
+    expect(screen.getByText("₱96.00")).toBeTruthy();
   });
 
   it.each([320, 360])("keeps the rail above a scrollable cash pickup at %i dp and 2×", async (width) => {

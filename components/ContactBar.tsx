@@ -22,6 +22,7 @@ type Props = {
   trip: Pick<Order, "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & TripStopFields;
   /** The contact can be different from the destination, especially on hub jobs. */
   party: TripChatParty;
+  returning?: boolean;
   /** The hand-off to the rider's maps app; omit to leave Navigate off the bar. */
   directions?: NavigationHandoff | null;
   /** Give the trip actions two rows at large text sizes. */
@@ -38,12 +39,12 @@ type Props = {
  *
  * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
-export const ContactBar = memo(function ContactBar({ trip, party, directions, wrap, onTurns, onDetails }: Props) {
+export const ContactBar = memo(function ContactBar({ trip, party, returning, directions, wrap, onTurns, onDetails }: Props) {
   const router = useRouter();
   // A group order is handed to its host, the only member calls and chat reach.
   const who = party === "shop" ? (isHomePrinter(trip) ? "the home printer" : "the shop") : `the ${receiverWord(trip)}`;
   const office = party === "shop" ? isOfficePickup(trip) : isOfficeDestination(trip);
-  const destination = office ? "GRIDGO Office" : who;
+  const destination = returning || office ? "GRIDGO Office" : who;
   const chatOpen = party === "shop" ? Boolean(pickupChatOf(trip)) : Boolean(deliveryChatOf(trip));
   const callOpen = callWindow(trip, party).open;
 

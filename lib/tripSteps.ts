@@ -1,6 +1,6 @@
 import type { DeliveryMilestone, Order } from "@/lib/api";
 import { formatPhp } from "@/lib/api";
-import { cashAmountsOf, type CashStage } from "@/lib/cash";
+import { cashAmountsOf, returnFare, returnInstruction, type CashStage } from "@/lib/cash";
 import { endsAtOffice, isPickupCleared, type TripPhase } from "@/lib/riderOrder";
 import { isOfficeDestination, isOfficePickup } from "@/lib/tripNav";
 import { receiverWord } from "@/lib/groupOrder";
@@ -112,6 +112,7 @@ export function tripRail(
  * `none` is a hold: nothing the rider can tap moves this job.
  */
 export type TripStepAction =
+  | { kind: "refresh"; label: string }
   | { kind: "arrive_shop"; label: string }
   | { kind: "arrive_destination"; label: string; then: "/trip/delivery" }
   | {
@@ -127,6 +128,9 @@ export function tripStepAction(
   step: TripStepKey | "done" | null,
   cash: CashStage = "none",
 ): TripStepAction {
+  if (step !== "done" && (cash === "returning" || cash === "checking" || cash === "returned")) {
+    return { kind: "refresh", label: cash === "returning" ? "Check return status" : "Check trip status" };
+  }
   const office = isOfficeDestination(order);
   const redelivery = isOfficePickup(order);
   // A home printer is someone's home, not a shop: the same steps, said as such.
@@ -182,7 +186,9 @@ export function tripStepNote(
       return "Count and check every piece at GRIDGO Office before pickup.";
     }
   }
-  if (cash === "returned") return "Back at GRIDGO Office. Your shop payment is back in your wallet.";
+  if (cash === "returning") return `No-show reported. ${returnInstruction(order)}`;
+  if (cash === "checking") return "Checking the cash record. Keep the package with you.";
+  if (cash === "returned") return `Returned to GRIDGO Office. Your shop payment is back in your wallet. ${returnFare(order)?.label ?? "Check Wallet"}.`;
   if (cash === "pay_shop" && step === "check" && phase === "pickup_checks") {
     return amounts
       ? `Pay the shop exactly ${formatPhp(amounts.shopMinor)} in cash and photograph its receipt. Then check the job.`

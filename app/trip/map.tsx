@@ -10,7 +10,7 @@ import { TripMap } from "@/components/TripMap";
 import { useRiderAction } from "@/hooks/useRiderAction";
 import { useTripMapGuidance } from "@/hooks/useTripMapGuidance";
 import { useThemeColors } from "@/hooks/useTheme";
-import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
+import { tripShop } from "@/lib/tripNav";
 import { useActiveTrip } from "@/store/activeTrip";
 
 /**
@@ -40,10 +40,8 @@ export default function TripMapScreen() {
   const insets = useSafeAreaInsets();
 
   const trip = useActiveTrip((s) => s.order);
-  const { phase } = useRiderAction();
+  const { destination, heading } = useRiderAction();
   const shop = trip ? tripShop(trip) : null;
-  const destination = trip ? tripDestination(trip) : null;
-  const heading = trip ? nextStop(trip, phase) : null;
 
   const { map } = useTripMapGuidance(trip, heading?.point ?? null);
 

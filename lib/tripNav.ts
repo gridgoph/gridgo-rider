@@ -10,6 +10,7 @@
  * origin: the destination still pins, and the route waits for a fix.
  */
 import { isHomePrinter } from "@/lib/homePrinter";
+import type { CashStage } from "@/lib/cash";
 import type { Order } from "@/lib/api";
 import { haversineMetres, isValidLatLng, type LatLng } from "@/lib/geo";
 import { GRIDGO_OFFICE, GRIDGO_OFFICE_LABEL } from "@/lib/gridgoOffice";
@@ -31,6 +32,7 @@ export type NextStop = {
   overline: string;
   heading: string;
   navTitle: string;
+  returning?: boolean;
 };
 
 export function isGridgoOfficePoint(point: LatLng | null | undefined): boolean {
@@ -77,15 +79,18 @@ export function tripDestination(
     Order,
     "activeTrip" | "dropoff" | "address" | "fulfillmentMode" | "dropoffConfirmation" | "deliveryPin"
   >,
+  cash?: CashStage,
 ): NextStop {
-  if (isOfficeDestination(order)) {
+  const returning = cash === "returning";
+  if (returning || cash === "returned" || isOfficeDestination(order)) {
     return {
       kind: "office",
       cardKind: "dropoff",
       point: { lat: GRIDGO_OFFICE.lat, lng: GRIDGO_OFFICE.lng },
       label: GRIDGO_OFFICE_LABEL,
-      overline: "NEXT STOP · GRIDGO OFFICE",
-      heading: "Leave the finished job at the GRIDGO counter",
+      ...(returning ? { returning } : {}),
+      overline: returning ? "RETURN · GRIDGO OFFICE" : "NEXT STOP · GRIDGO OFFICE",
+      heading: returning ? "Return the package to Operations. Wait for confirmation." : "Leave the finished job at the GRIDGO counter",
       navTitle: "TO GRIDGO OFFICE",
     };
   }
@@ -147,7 +152,9 @@ export function tripShop(
 }
 
 /** The stop the rider is riding toward right now. */
-export function nextStop(order: Order, phase: TripPhase): NextStop | null {
+export function nextStop(order: Order, phase: TripPhase, cash?: CashStage): NextStop | null {
+  if (cash === "checking" || cash === "returned") return null;
+  if (cash === "returning") return tripDestination(order, cash);
   const heading = activeStopKind(phase);
   if (heading === "pickup") return tripShop(order);
   if (heading === "dropoff") return tripDestination(order);

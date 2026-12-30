@@ -3,8 +3,10 @@ import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 
 import { ConfirmSheetBody } from "@/components/ConfirmSheetBody";
+import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
+import { useCashJourney } from "@/hooks/useCashJourney";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
@@ -24,6 +26,7 @@ export default function StartDeliverySheet() {
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
   // The request is the job's, not this sheet's (`store/tripActions.ts`).
+  const cash = useCashJourney(order);
   const action = useTripAction(id, "start");
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
@@ -63,6 +66,14 @@ export default function StartDeliverySheet() {
           actionLabel="Back to the trip"
           onAction={close}
         />
+      </View>
+    );
+  }
+
+  if (cash.hold) {
+    return (
+      <View className="px-4 pt-4">
+        <CashReturnNotice order={order} stage={cash.stage} error={cash.error} onRefresh={() => void cash.reload()} />
       </View>
     );
   }

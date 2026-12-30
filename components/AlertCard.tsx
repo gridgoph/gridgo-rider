@@ -9,6 +9,8 @@ import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeabl
 import { OrderStageBar } from "@/components/OrderStageBar";
 import { useThemeColors } from "@/hooks/useTheme";
 import { notificationImageUrl, type Notification, type Order } from "@/lib/api";
+import { isCashTrip, returnFare } from "@/lib/cash";
+import { useCashNoShow } from "@/store/cashNoShow";
 import { orderStage } from "@/lib/orderStage";
 import { formatAlertAt } from "@/lib/riderOrder";
 
@@ -43,7 +45,16 @@ type Props = {
  */
 export function AlertCard({ alert, order, read, onMarkRead, onOpen }: Props) {
   const colors = useThemeColors();
-  const progress = order ? orderStage(order) : null;
+  // Alerts carry only the order summary. The active map reads the cash
+  // record, so avoid guessing a client destination from "due" alone.
+  const reported = useCashNoShow(s => Boolean(order && s.byOrder[order.id]?.reportedAtMs));
+  const fare = order && returnFare(order);
+  const riding = isCashTrip(order) && (order?.state === "out_for_delivery" || order?.state === "picked_up");
+  const guidance = fare ? `Returned to GRIDGO Office. ${fare.label}.`
+    : riding && reported ? "Return the package to GRIDGO Office."
+    : riding && order?.cash?.status !== "collected" ? "Check the map for your next stop."
+    : null;
+  const progress = order && !guidance ? orderStage(order) : null;
   const preview = useDesignPreview();
   const picture = notificationImageUrl(alert.imageUrl);
 
@@ -51,7 +62,7 @@ export function AlertCard({ alert, order, read, onMarkRead, onOpen }: Props) {
     read ? null : "Unread.",
     alert.title,
     alert.body,
-    progress?.summary,
+    guidance ?? progress?.summary,
     formatAlertAt(alert.at),
   ]
     .filter(Boolean)
@@ -134,6 +145,7 @@ export function AlertCard({ alert, order, read, onMarkRead, onOpen }: Props) {
           />
         ) : null}
 
+        {guidance ? <Text className="text-body font-bold text-text-primary">{guidance}</Text> : null}
         {progress && progress.index >= 0 ? (
           <View className="gap-2 border-t border-outline-subtle pt-4">
             <OrderStageBar progress={progress} />

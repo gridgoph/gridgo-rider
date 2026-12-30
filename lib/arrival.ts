@@ -141,7 +141,7 @@ export function arrivalCopy(stop: NextStop): ArrivalCopy {
   if (stop.kind === "office") {
     return {
       question: "You've arrived at GRIDGO Office",
-      consequence: stop.cardKind === "pickup"
+      consequence: stop.returning ? stop.heading : stop.cardKind === "pickup"
         ? `${stop.label}. Pick up the prepaid job at the GRIDGO counter.`
         : `${stop.label}. Leave the finished job at the GRIDGO counter.`,
       confirmLabel: "Got it",

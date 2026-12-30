@@ -24,8 +24,8 @@ export function useCashNoShowRecord(orderId: string | null, order: api.Order | n
   const riderId = useSession((s) => s.user?.id ?? null);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    if (orderId) void hydrate();
+  }, [hydrate, orderId]);
 
   const current = Boolean(detail) && (applied == null || (detail?.version ?? -1) >= applied);
   const verdict = hydrated && orderId && order?.id === orderId && current ? noShowFromServer(record, order, detail, riderId) : null;

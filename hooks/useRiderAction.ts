@@ -1,16 +1,11 @@
-import { useMemo } from "react";
+import { useCashJourney } from "@/hooks/useCashJourney";
+import { nextStop, tripDestination } from "@/lib/tripNav";
+import { useSession } from "@/store/session";
 
-import { riderAction, type RiderAction } from "@/lib/riderAction";
+import { riderAction } from "@/lib/riderAction";
 import { useApproval } from "@/hooks/useApproval";
-import { tripPhase, type TripPhase } from "@/lib/riderOrder";
+import { tripPhase } from "@/lib/riderOrder";
 import { useActiveTrip } from "@/store/activeTrip";
-
-export type RiderActionState = {
-  /** `null` while Operations is still deciding: there is no next step to offer. */
-  action: RiderAction | null;
-  phase: TripPhase;
-  orderId: string | null;
-};
 
 /**
  * The next step of the job in hand, wherever the rider is in the app.
@@ -18,16 +13,27 @@ export type RiderActionState = {
  * Active reads this so the trip's next-step button and the status chip stay
  * on the same phase. Finding work is Offers, not a tab-bar action.
  */
-export function useRiderAction(): RiderActionState {
+export function useRiderAction() {
   const order = useActiveTrip((s) => s.order);
   const { canWork } = useApproval();
-
-  return useMemo(() => {
-    const phase = tripPhase(order);
-    return {
-      phase,
-      orderId: order?.id ?? null,
-      action: riderAction(phase, order, canWork),
-    };
-  }, [order, canWork]);
+  const riderId = useSession(s => s.user?.id);
+  const assigned = canWork && riderId && order?.riderId === riderId ? order : null;
+  const journey = useCashJourney(assigned);
+  const cash = journey.stage;
+  const phase = tripPhase(order);
+  const returnReview = journey.hold && phase !== "complete";
+  return {
+    phase,
+    orderId: order?.id ?? null,
+    action: returnReview ? null : riderAction(phase, order, canWork),
+    cash,
+    returnReview,
+    reloadCash: journey.reload,
+    cashError: journey.error,
+    cashVersion: journey.version,
+    heading: assigned ? nextStop(assigned, phase, cash) : null,
+    destination: assigned && cash !== "checking" ? tripDestination(assigned, cash) : null,
+  };
 }
+
+export type RiderActionState = ReturnType<typeof useRiderAction>;

@@ -11,7 +11,6 @@ import {
 } from "@/lib/arrival";
 import { presentArrivalNotification } from "@/lib/arrivalNotify";
 import { classifyLocation } from "@/lib/locationFreshness";
-import { nextStop } from "@/lib/tripNav";
 import { useActiveTrip } from "@/store/activeTrip";
 import { askConfirm, useSheets } from "@/store/sheets";
 
@@ -32,8 +31,7 @@ const FRESHNESS_TICK_MS = 5_000;
  */
 export function useArrivalAlert(): void {
   const trip = useActiveTrip((s) => s.order);
-  const { phase } = useRiderAction();
-  const heading = trip ? nextStop(trip, phase) : null;
+  const { phase, heading, cashVersion } = useRiderAction();
 
   const needsGps = Boolean(trip) && phase !== "complete" && phase !== "idle";
   const riderLocation = useTripLocation();
@@ -77,7 +75,7 @@ export function useArrivalAlert(): void {
 
     const verdict = shouldAnnounceArrival({
       orderId: trip.id,
-      legId: trip.activeTrip?.id,
+      legId: heading.returning ? `return-${cashVersion}` : trip.activeTrip?.id,
       stop: heading,
       rider: riderLocation.coords,
       accuracyMetres: riderLocation.accuracy,
@@ -111,6 +109,7 @@ export function useArrivalAlert(): void {
     });
   }, [
     appState,
+    cashVersion,
     confirmBusy,
     freshness.level,
     heading,

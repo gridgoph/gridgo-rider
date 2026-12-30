@@ -366,6 +366,9 @@ describe("a no-show report Operations rejected (cash review P1-2)", () => {
     await render(<DeliveryProofScreen />);
     await waitFor(() => expect(api.getOrderCash).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: RECORD })).toBeNull();
+    expect(await screen.findByText("No-show reported")).toBeTruthy();
+    expect(screen.getByLabelText("Navigate in your maps app").props.accessibilityHint).toMatch(/GRIDGO Office/);
+    expect(screen.getByText("Back to the map")).toBeTruthy();
     expect(useCashNoShow.getState().byOrder.ord_1?.reportedAtMs).toBe(Date.parse(REPORTED));
   });
 
@@ -394,6 +397,9 @@ describe("a no-show report Operations rejected (cash review P1-2)", () => {
     await render(<DeliveryProofScreen />);
     await waitFor(() => expect(api.getOrderCash).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: RECORD })).toBeNull();
+    expect(await screen.findByText("No-show reported")).toBeTruthy();
+    expect(screen.getByLabelText("Navigate in your maps app").props.accessibilityHint).toMatch(/GRIDGO Office/);
+    expect(screen.getByText("Back to the map")).toBeTruthy();
     expect(useCashNoShow.getState().byOrder.ord_1?.reportedAtMs).toBe(Date.parse(REPORTED));
   });
 });

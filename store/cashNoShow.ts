@@ -83,6 +83,7 @@ export const useCashNoShow = create<State>((set, get) => ({
     }
   },
   started: (orderId, contactMethod, atMs, version) => {
+    if (version != null && (get().serverVersion[orderId] ?? -1) > version) return;
     const byOrder = { ...get().byOrder, [orderId]: { startedAtMs: atMs, contactMethod, reportedAtMs: null } };
     set({ byOrder, serverVersion: stamp(get().serverVersion, orderId, version) });
     save(byOrder);
@@ -101,6 +102,7 @@ export const useCashNoShow = create<State>((set, get) => ({
     save(byOrder);
   },
   reported: (orderId, atMs, version) => {
+    if (version != null && (get().serverVersion[orderId] ?? -1) > version) return;
     const current = get().byOrder[orderId];
     if (!current) return;
     const byOrder = { ...get().byOrder, [orderId]: { ...current, reportedAtMs: atMs } };

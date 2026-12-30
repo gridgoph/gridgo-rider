@@ -3,7 +3,7 @@ import { EarningAmount } from "@/components/EarningAmount";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Sticker } from "@/components/Sticker";
 import type { Order } from "@/lib/api";
-import type { CashStage } from "@/lib/cash";
+import { returnFare, type CashStage } from "@/lib/cash";
 import { riderPay } from "@/lib/riderPay";
 import { tripStepNote } from "@/lib/tripSteps";
 
@@ -14,7 +14,7 @@ export function deliverySummary(order: Order, cash: CashStage) {
     owner: order.riderId,
     title: order.title,
     heading: note === "Delivered." ? "Delivered" : note,
-    earnedMinor: cash === "returned" ? null : riderPay(order).earnedMinor,
+    earnedMinor: cash === "returned" ? returnFare(order)?.minor ?? null : riderPay(order).earnedMinor,
   };
 }
 

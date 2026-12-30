@@ -9,12 +9,14 @@ import { ExactCash } from "@/components/CashSlip";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { DeliveryPinDetails } from "@/components/DeliveryPinDetails";
 import { EvidenceCapture } from "@/components/EvidenceCapture";
+import { NavigateButton } from "@/components/NavigateButton";
 import { FormScroll } from "@/components/FormScroll";
 import { BackupReceiverRow } from "@/components/BackupReceiverRow";
 import { GroupOrderTag } from "@/components/GroupOrderTag";
 import { HandoffReminderCard } from "@/components/HandoffReminderCard";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { HandoverCodePrompt, HandoverCodeRow } from "@/components/HandoverCodePrompt";
+import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ReceiptReminder } from "@/components/ReceiptReminder";
@@ -31,8 +33,7 @@ import { useAcknowledgementReceipt } from "@/hooks/useAcknowledgementReceipt";
 import { useHandoverCode } from "@/hooks/useHandoverCode";
 import { useNextStepScroll } from "@/hooks/useNextStepScroll";
 import { useGroupBackup } from "@/hooks/useGroupBackup";
-import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
-import { useOrderCash } from "@/hooks/useOrderCash";
+import { useCashJourney } from "@/hooks/useCashJourney";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
@@ -289,9 +290,8 @@ export default function DeliveryProofScreen() {
   const receiptCard = Boolean(order && owesAcknowledgementReceipt(order) && !balanceHeld && !codeHeld);
   const cashJob = isCashTrip(order);
   const amounts = cashAmountsOf(order);
-  const orderCash = useOrderCash(cashJob ? order : null);
-  const noShow = useCashNoShowRecord(cashJob ? id : null, order, orderCash.detail);
-  const noShowReported = Boolean(cashJob && noShow?.reportedAtMs);
+  const orderCash = useCashJourney(order);
+  const noShowReported = orderCash.hold;
   // Nothing is read for the receipt while the step shows the update instead.
   const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported && !needsUpdate ? order : null, {
     onOrder: adoptOrder,
@@ -697,6 +697,23 @@ export default function DeliveryProofScreen() {
     );
   }
 
+  if (order && noShowReported) {
+    return (
+      <Screen edges={[]}>
+        <FormScroll contentClassName="gg-page gap-4 py-6">
+          <CashReturnNotice
+            order={order}
+            stage={orderCash.stage}
+            error={orderCash.error}
+            onRefresh={() => { void orderCash.reload(); reopenOrder(); }}
+          />
+          {orderCash.stage === "returning" ? <NavigateButton order={order} stopKind="dropoff" returning /> : null}
+          <PrimaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} />
+        </FormScroll>
+      </Screen>
+    );
+  }
+
   return (
     <Screen edges={[]}>
       {promptShown ? (
@@ -761,15 +778,6 @@ export default function DeliveryProofScreen() {
                   body="GRIDGO cannot close a delivery with a balance due until Operations has confirmed it. Do not hand the package over — call Operations, and check again once they have."
                   actionLabel="Check again"
                   onAction={() => void reload()}
-                />
-              ) : null}
-
-              {noShowReported ? (
-                <InlineNotice
-                  tone="warning"
-                  icon="clock"
-                  title="No-show reported"
-                  body="Operations has your report. Take the package to GRIDGO Office. When they confirm it is back, the shop payment returns to your wallet."
                 />
               ) : null}
 

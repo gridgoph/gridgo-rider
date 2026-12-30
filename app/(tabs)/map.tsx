@@ -27,7 +27,6 @@ import { FRESHNESS_TICK_MS, locationNeedsAttention, useTripFixFreshness } from "
 import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
-import { useOrderCash } from "@/hooks/useOrderCash";
 import { useNewestRead, useReadVersion } from "@/hooks/useReadVersion";
 import { useRiderAction } from "@/hooks/useRiderAction";
 import { useRiderLocation } from "@/hooks/useRiderLocation";
@@ -53,9 +52,8 @@ import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
 import { currentApproval, useApproval, useOwnApplication } from "@/hooks/useApproval";
-import { cashStage } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
-import { nextStop, tripDestination, tripLocationAudience, tripShop } from "@/lib/tripNav";
+import { tripDestination, tripLocationAudience, tripShop } from "@/lib/tripNav";
 import { currentTripStep, tripRail, tripStepAction } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
@@ -130,12 +128,12 @@ export default function MapHomeScreen() {
   const trip = useActiveTrip((s) => s.order);
   const refreshTrip = useActiveTrip((s) => s.refresh);
   const setOrder = useActiveTrip((s) => s.setOrder);
-  const { phase } = useRiderAction();
-  const missingHandoff = useMissingHandoff(phase === "start_delivery" ? trip?.id ?? null : null);
+  const { phase, cash, heading, destination, returnReview, reloadCash, cashError } = useRiderAction();
+  const missingHandoff = useMissingHandoff(!returnReview && phase === "start_delivery" ? trip?.id ?? null : null);
   const arrivalKey = trip?.activeTrip?.id ?? trip?.id;
   const local = useTripArrivals((s) => (arrivalKey ? s.byOrder[arrivalKey] : undefined));
   const markArrival = useTripArrivals((s) => s.mark);
-  const step = approval.canWork ? currentTripStep(trip, phase, local) : null;
+  const step = approval.canWork ? returnReview ? "to_client" : currentTripStep(trip, phase, local) : null;
   const inTrip = step !== null;
 
   const [focused, setFocused] = useState(true);
@@ -406,7 +404,6 @@ export default function MapHomeScreen() {
   const liveFix = tripFreshness?.level === "live";
   const idleFresh = idleLocation.fixAtMs != null && now - idleLocation.fixAtMs < STALE_FIX_MS;
   const here = inTrip ? tripLocation.coords : idleLocation.coords;
-  const heading = trip && step && step !== "done" ? nextStop(trip, phase) : null;
   const { from: routeFrom, route: shownRoute, progress, offRoute } = useTripRoad(
     inTrip && liveFix ? tripLocation.coords : null,
     heading?.point ?? null,
@@ -535,8 +532,6 @@ export default function MapHomeScreen() {
     setOfferBusy(null);
   }
 
-  const tripCash = useOrderCash(inTrip ? trip : null);
-  const cash = trip ? cashStage(trip, tripCash.detail) : "none";
   // A successful delivery leaves the active list on focus. Keep only its
   // receipt until dismissed. A real offer or assignment always takes priority.
   const [finished, setFinished] = useState<ReturnType<typeof deliverySummary> | "dismissed" | null>(null);
@@ -559,6 +554,15 @@ export default function MapHomeScreen() {
   async function runStep() {
     if (!trip || !action || stepBusy) return;
     setStepError(null);
+    if (action.kind === "refresh") {
+      setStepBusy(true);
+      try {
+        await Promise.all([reloadCash(), refreshTrip(userId, "refresh")]);
+      } finally {
+        setStepBusy(false);
+      }
+      return;
+    }
     if (action.kind === "open") {
       router.push({ pathname: action.route, params: { orderId: trip.id } });
       return;
@@ -598,7 +602,6 @@ export default function MapHomeScreen() {
   }
 
   const shop = trip ? tripShop(trip) : null;
-  const destination = trip ? tripDestination(trip) : null;
   const status = !approval.canWork ? "review" : online ? "online" : "offline";
   const application = useOwnApplication();
   const starter = standing === "pending" ? starterBanner(application, inTrip) : null;
@@ -706,9 +709,9 @@ export default function MapHomeScreen() {
         >
           {preview && heading && step && step !== "done" ? (
             <RideGuide home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} remainingMetres={remainingMetres} turns={turns}
-              summary={summary ?? "Waiting for your position…"} held={held} missingHandoff={missingHandoff} starting={phase === "start_delivery"} />
+              summary={summary ?? "Waiting for your position…"} held={held} missingHandoff={missingHandoff} starting={!returnReview && phase === "start_delivery"} />
           ) : controls}
-          {!preview && inTrip && step !== "done" ? (
+          {!preview && inTrip && !returnReview && step !== "done" ? (
             <View className="rounded-card border border-outline bg-surface px-2 pb-2 pt-3" testID="trip-rail">
               <StepRail
                 steps={railSteps}
@@ -786,7 +789,7 @@ export default function MapHomeScreen() {
                 controls={preview && step !== "done" ? controls : null}
                 position={tripFreshness}
                 busy={stepBusy}
-                error={stepError}
+                error={returnReview ? cashError : stepError}
                 onAction={() => void runStep()}
                 onDone={() => {
                   if (preview) setFinished("dismissed");
