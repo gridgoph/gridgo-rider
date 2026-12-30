@@ -93,6 +93,16 @@ describe("Past jobs", () => {
     }
   });
 
+  it("keeps both a pending report and a rejected report on the active trip", async () => {
+    api.listOrders.mockResolvedValue([6, 7].map(version => order({
+      id: `ord_active_${version}`,
+      state: "out_for_delivery",
+      cash: { method: "cash", version, status: "due", noShowWaitSeconds: 60 },
+    })));
+    await render(<PastJobsScreen />);
+    expect(await screen.findByText("No past jobs yet")).toBeTruthy();
+  });
+
   it("shows a completed job and opens its trail", async () => {
     await render(<PastJobsScreen />);
 

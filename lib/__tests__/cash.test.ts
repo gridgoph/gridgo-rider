@@ -6,6 +6,7 @@ import {
   cashEnabled,
   cashSlipRows,
   cashStage,
+  returnFare,
   chipPesos,
   deltaLabel,
   isCashOrder,
@@ -35,6 +36,16 @@ function cashOrder(patch: Partial<Order> = {}): Pick<Order, "cash" | "cashAmount
     ...patch,
   } as Pick<Order, "cash" | "cashAmounts" | "state">;
 }
+
+describe("returned cash jobs", () => {
+  it("keeps an unknown credit amount blank and never applies a return to the next prepaid ride", () => {
+    const job = cashOrder({ state: "awaiting_collection", cashAmounts: null });
+    expect(returnFare(job)).toEqual({ label: "Check Wallet", minor: null });
+    const paid = { ...job, cash: { ...job.cash!, status: "no_show_repaid" as const } };
+    expect(returnFare(paid)).toEqual({ label: "Fare credited", minor: null });
+    expect(returnFare({ ...redelivery, state: "delivered" })).toBeNull();
+  });
+});
 
 describe("a cash job's amounts", () => {
   it("are the server's centavos, untouched", () => {
