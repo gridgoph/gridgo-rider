@@ -1,5 +1,5 @@
 import { isHomePrinter } from "@/lib/homePrinter";
-import type { Order } from "@/lib/api";
+import type { Order, ProductionItem } from "@/lib/api";
 
 /**
  * The one offer a rider is looking at, and how long it has left.
@@ -146,26 +146,74 @@ export function cargoLines(order: Order): CargoLine[] {
   return order.quantity > 0 ? [{ key: order.id, description: order.title, quantity: order.quantity }] : [];
 }
 
-/** "12 pieces" across every line, or null when nothing is counted. */
+function validCargoQuantity(order: Pick<Order, "quantity" | "cargoSummary">): number | null {
+  const summary = order.cargoSummary;
+  if (summary) {
+    if (typeof summary.totalQuantity === "number" && Number.isFinite(summary.totalQuantity) && summary.totalQuantity > 0) {
+      return summary.totalQuantity;
+    }
+    const summed = (summary.lines ?? []).reduce(
+      (sum, line) => sum + (typeof line.quantity === "number" && Number.isFinite(line.quantity) && line.quantity > 0 ? line.quantity : 0),
+      0,
+    );
+    if (summed > 0) return summed;
+  }
+  return typeof order.quantity === "number" && Number.isFinite(order.quantity) && order.quantity > 0 ? order.quantity : null;
+}
+
+function isPackLine(item: Pick<ProductionItem, "pricingUnit" | "packageQty">): boolean {
+  return (
+    item.pricingUnit === "per_package"
+    || item.pricingUnit === "per_pack"
+    || (typeof item.packageQty === "number" && Number.isFinite(item.packageQty) && item.packageQty > 0)
+  );
+}
+
+function cargoUnit(order: Partial<Pick<Order, "cargoSummary" | "productionItems">>): "pack" | "piece" | "item" {
+  const items = order.productionItems ?? [];
+  if (!items.length) return "piece";
+  const summaryIds = new Set(
+    (order.cargoSummary?.lines ?? [])
+      .filter((line) => typeof line.quantity === "number" && Number.isFinite(line.quantity) && line.quantity > 0)
+      .map((line) => line.lineItemId),
+  );
+  const relevant = summaryIds.size ? items.filter((item) => summaryIds.has(item.id)) : items;
+  if (!relevant.length) return "piece";
+  const packCount = relevant.filter(isPackLine).length;
+  if (packCount === 0) return "piece";
+  if (packCount === relevant.length) return "pack";
+  return "item";
+}
+
+function formatCargoCount(quantity: number | null | undefined, unit: "pack" | "piece" | "item" = "piece"): string | null {
+  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0) return null;
+  const formatted = quantity.toLocaleString("en-PH");
+  if (unit === "pack") return quantity === 1 ? "1 pack" : `${formatted} packs`;
+  if (unit === "item") return quantity === 1 ? "1 item" : `${formatted} items`;
+  return quantity === 1 ? "1 piece" : `${formatted} pieces`;
+}
+
+/** "12 pieces" or "3 packs" across every line, or null when nothing is counted. */
 export function cargoTotalLabel(order: Order): string | null {
-  const total = order.cargoSummary?.totalQuantity ?? cargoLines(order).reduce((sum, line) => sum + line.quantity, 0);
-  if (!Number.isFinite(total) || total <= 0) return null;
-  return total === 1 ? "1 piece" : `${total} pieces`;
+  return formatCargoCount(validCargoQuantity(order), cargoUnit(order));
 }
 
 /** "1 piece", "12 pieces", or null for no usable count. */
 export function piecesLabel(quantity: number | null | undefined): string | null {
-  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0) return null;
-  return quantity === 1 ? "1 piece" : `${quantity.toLocaleString("en-PH")} pieces`;
+  return formatCargoCount(quantity, "piece");
 }
 
 /**
  * The offer card's spec line: size, material and how many, with only the
- * parts the order has. An empty size or material left orphan separators,
- * and one print read "1 pcs" (" · · 1 pcs", QA on rider 71f6d09).
+ * parts the order has. Prefers a valid `cargoSummary` count over placeholder
+ * `order.quantity` (e.g. whole-job `1`), labels packs when existing line metadata
+ * marks pack units, and falls back to `order.quantity` on older offers.
  */
-export function offerSpecLine(order: Pick<Order, "size" | "material" | "quantity">): string | null {
-  const parts = [order.size?.trim(), order.material?.trim(), piecesLabel(order.quantity)].filter(Boolean);
+export function offerSpecLine(
+  order: Pick<Order, "size" | "material" | "quantity"> & Partial<Pick<Order, "cargoSummary" | "productionItems">>,
+): string | null {
+  const count = formatCargoCount(validCargoQuantity(order), cargoUnit(order));
+  const parts = [order.size?.trim(), order.material?.trim(), count].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
 

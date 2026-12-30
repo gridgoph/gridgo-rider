@@ -159,4 +159,98 @@ describe("offerSpecLine", () => {
     expect(piecesLabel(2)).toBe("2 pieces");
     expect(piecesLabel(null)).toBeNull();
   });
+
+  it("prefers valid cargoSummary over whole-job placeholder quantity and labels packs vs pieces", () => {
+    const shirts = job({
+      id: "ord_shirts",
+      title: "Shirts",
+      size: "",
+      material: "",
+      quantity: 1,
+      cargoSummary: {
+        lines: [{ lineItemId: "oli_1", description: "Shirts", quantity: 25 }],
+        totalQuantity: 25,
+      },
+      productionItems: [{
+        id: "oli_1",
+        itemName: "Shirts",
+        quantity: 1,
+        pricingUnit: "whole_job",
+        packageQty: null,
+        measurement: null,
+        structuredSpec: {},
+        options: [],
+        artworkFileId: null,
+        mockupFileId: null,
+      }],
+    });
+    expect(offerSpecLine(shirts)).toBe("25 pieces");
+    expect(cargoTotalLabel(shirts)).toBe("25 pieces");
+
+    const packs = job({
+      id: "ord_packs",
+      title: "Stickers",
+      size: "",
+      material: "",
+      quantity: 1,
+      cargoSummary: {
+        lines: [{ lineItemId: "oli_pack", description: "Stickers", quantity: 3 }],
+        totalQuantity: 3,
+      },
+      productionItems: [{
+        id: "oli_pack",
+        itemName: "Stickers",
+        quantity: 1,
+        pricingUnit: "whole_job",
+        packageQty: 100,
+        measurement: null,
+        structuredSpec: {},
+        options: [],
+        artworkFileId: null,
+        mockupFileId: null,
+      }],
+    });
+    expect(offerSpecLine(packs)).toBe("3 packs");
+    expect(cargoTotalLabel(packs)).toBe("3 packs");
+
+    const onePack = job({
+      ...packs,
+      id: "ord_one_pack",
+      cargoSummary: {
+        lines: [{ lineItemId: "oli_pack", description: "Stickers", quantity: 1 }],
+        totalQuantity: 1,
+      },
+    });
+    expect(offerSpecLine(onePack)).toBe("1 pack");
+    expect(cargoTotalLabel(onePack)).toBe("1 pack");
+
+    const mixed = job({
+      id: "ord_mixed",
+      size: "",
+      material: "",
+      quantity: 1,
+      cargoSummary: {
+        lines: [
+          { lineItemId: "oli_1", description: "Shirts", quantity: 25 },
+          { lineItemId: "oli_pack", description: "Stickers", quantity: 3 },
+        ],
+        totalQuantity: 28,
+      },
+      productionItems: [
+        ...(shirts.productionItems ?? []),
+        ...(packs.productionItems ?? []),
+      ],
+    });
+    expect(offerSpecLine(mixed)).toBe("28 items");
+    expect(cargoTotalLabel(mixed)).toBe("28 items");
+  });
+
+  it("keeps old offers without cargoSummary or with invalid cargoSummary usable", () => {
+    expect(offerSpecLine(job({ id: "old", size: "A4", material: "gloss", quantity: 50, cargoSummary: null }))).toBe(
+      "A4 · gloss · 50 pieces",
+    );
+    expect(offerSpecLine(job({ id: "empty", size: "A5", material: "", quantity: 10, cargoSummary: { lines: [], totalQuantity: 0 } }))).toBe(
+      "A5 · 10 pieces",
+    );
+  });
 });
