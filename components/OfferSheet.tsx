@@ -205,6 +205,7 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
 
           <StopList
             pickup={homePickup?.label ?? pickup.label}
+            officePickup={pickup.kind === "office"}
             pickupNote={homePickup?.note}
             dropoff={destination.label}
           />

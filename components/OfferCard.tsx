@@ -156,6 +156,7 @@ export function OfferCard({
 
       <StopList
         pickup={homePickup?.label ?? pickup.label}
+        officePickup={pickup.kind === "office"}
         pickupNote={homePickup?.note}
         dropoff={destination.label}
       />

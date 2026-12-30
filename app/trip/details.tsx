@@ -260,6 +260,7 @@ export default function TripDetailsScreen() {
             */}
             <JobHeader
               pickup={shop?.label ?? "Shop"}
+              officePickup={officePickup}
               dropoff={destination?.label ?? "Client"}
               progress={jobProgress(trip, phase)}
               action={cta ? { label: cta, onPress: openPrimary } : null}

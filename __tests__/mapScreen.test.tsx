@@ -745,6 +745,8 @@ describe("the map home", () => {
     const sheet = within(await screen.findByTestId("offer-sheet"));
     expect(sheet.getByText("GRIDGO Office")).toBeTruthy();
     expect(sheet.getByText("Prepaid redelivery")).toBeTruthy();
+    expect(sheet.queryByTestId("sticker-store")).toBeNull();
+    expect(sheet.getAllByTestId("sticker-pin")).toHaveLength(2);
     expect(sheet.getByText("₱71.20")).toBeTruthy();
     expect(sheet.queryByTestId("cash-offer-have-cash")).toBeNull();
     expect(sheet.queryByText(/from shop to drop-off/)).toBeNull();

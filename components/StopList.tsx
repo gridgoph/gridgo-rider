@@ -7,6 +7,7 @@ import { useThemeColors } from "@/hooks/useTheme";
 
 type Props = {
   pickup: string;
+  officePickup?: boolean;
   /** One quiet line under the pickup, e.g. a home printer's "exact pin after you accept". */
   pickupNote?: string | null;
   dropoff: string;
@@ -23,12 +24,12 @@ type Props = {
  * fifth of the height. Square mark for pickup, round for drop-off, so it still
  * reads in greyscale; a stop already passed says DONE beside a tick.
  */
-export function StopList({ pickup, pickupNote, dropoff, done }: Props) {
+export function StopList({ pickup, officePickup, pickupNote, dropoff, done }: Props) {
   const preview = useDesignPreview();
   return (
     <View className="gap-0" accessibilityRole="text">
       <View className="flex-row gap-3">
-        {preview ? <Sticker name="store" /> : <View className="items-center">
+        {preview ? <Sticker name={officePickup ? "pin" : "store"} /> : <View className="items-center">
           <View className="mt-1 h-2.5 w-2.5 rounded-sm border-2 border-accent" />
           <View className="w-px flex-1 bg-outline" />
         </View>}
