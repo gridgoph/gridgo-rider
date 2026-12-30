@@ -874,6 +874,7 @@ export class ApiError extends Error {
 }
 
 type RequestInitWithProbe = RequestInit & {
+  onServerDate?: (date: string | null) => void;
   /*
     Ask a question without betting the session on the answer.
 
@@ -922,7 +923,7 @@ export function reportUpdateRequired(status: number, body: unknown): boolean {
 
 async function request<T>(path: string, init: RequestInitWithProbe = {}): Promise<T> {
   const generation = liveGeneration();
-  const { ignoreUnauthorized, holdUnauthorized, ...fetchInit } = init;
+  const { ignoreUnauthorized, holdUnauthorized, onServerDate, ...fetchInit } = init;
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...appHeaders(),
@@ -1010,6 +1011,7 @@ async function request<T>(path: string, init: RequestInitWithProbe = {}): Promis
     }
     throw new ApiError(res.status, data);
   }
+  onServerDate?.(res.headers?.get("Date") ?? null);
   return data as T;
 }
 
@@ -1646,8 +1648,8 @@ export async function listOffers(): Promise<Order[]> {
   return result.offers;
 }
 
-export async function getOrder(orderId: string): Promise<Order> {
-  const result = await request<{ order: Order }>(`/orders/${orderId}`);
+export async function getOrder(orderId: string, onServerDate?: (date: string | null) => void): Promise<Order> {
+  const result = await request<{ order: Order }>(`/orders/${encodeURIComponent(orderId)}`, { onServerDate });
   return result.order;
 }
 

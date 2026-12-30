@@ -42,7 +42,7 @@ export const TripStepHeader = memo(function TripStepHeader({ order, stopLabel, s
   const office = stopKind === "pickup" ? isOfficePickup(order) : isOfficeDestination(order);
   return (
     <View className="gap-1">
-      <Text className="text-overline text-text-muted">
+      <Text className={preview ? "text-overline text-text-secondary" : "text-overline text-text-muted"}>
         {office ? "AT GRIDGO OFFICE" : stopKind === "pickup" ? (isHomePrinter(order) ? "AT THE HOME PRINTER" : "AT THE SHOP") : "AT THE DOOR"}
       </Text>
       {preview ? (

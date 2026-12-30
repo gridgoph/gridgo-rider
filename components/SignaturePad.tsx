@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Keyboard, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -72,6 +73,7 @@ export const SignaturePad = forwardRef<SignaturePadHandle, Props>(function Signa
   },
   ref,
 ) {
+  const preview = useDesignPreview();
   const [strokes, setStrokes] = useState<SignatureStroke[]>([]);
   const [current, setCurrent] = useState<SignatureStroke>([]);
   const [width, setWidth] = useState(0);
@@ -245,7 +247,7 @@ export const SignaturePad = forwardRef<SignaturePadHandle, Props>(function Signa
         </View>
       </GestureDetector>
 
-      {empty ? <Text className="text-caption text-text-muted">{hint}</Text> : null}
+      {empty ? <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>{hint}</Text> : null}
     </View>
   );
 });

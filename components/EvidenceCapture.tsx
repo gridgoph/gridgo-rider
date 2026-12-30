@@ -100,7 +100,7 @@ export function EvidenceCapture({
   return (
     <View className="gap-4">
       <View className="gap-1">
-        <Text className="text-overline text-text-muted">{title.toUpperCase()}</Text>
+        <Text className={preview ? "text-overline text-text-secondary" : "text-overline text-text-muted"}>{title.toUpperCase()}</Text>
         <Text className="text-body text-text-secondary">{instruction}</Text>
         {purpose ? (
           <View className="pt-1">
@@ -131,7 +131,7 @@ export function EvidenceCapture({
                   <StatusChip tone={status.tone} label={status.label} icon={status.icon} />
                 </View>
                 {progress != null ? (
-                  <Text className="text-caption text-text-muted">
+                  <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>
                     {Math.round(progress * 100)}%
                   </Text>
                 ) : null}
@@ -162,7 +162,7 @@ export function EvidenceCapture({
                   className={
                     status.tone === "error"
                       ? "text-body text-error"
-                      : "text-caption text-text-muted"
+                      : preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"
                   }
                 >
                   {slow ? "Still checking… Keep this screen open." : status.detail}
@@ -191,7 +191,7 @@ export function EvidenceCapture({
           {signError ? (
             <Text className="text-body text-error">{signError}</Text>
           ) : (
-            <Text className="text-caption text-text-muted">
+            <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>
               A signature is accepted only because the camera is unavailable. A photo is
               stronger evidence — use it if the camera starts working.
             </Text>
@@ -219,7 +219,7 @@ export function EvidenceCapture({
               <Text className="min-w-0 flex-1 text-body text-text-secondary">Take a photo and wait for GRIDGO to save it.</Text>
             ) : <>
             <Text className="text-body-lg text-text-primary">No evidence yet</Text>
-            <Text className="text-center text-caption text-text-muted">
+            <Text className={preview ? "text-center text-caption text-text-secondary" : "text-center text-caption text-text-muted"}>
               Nothing is recorded until a file reaches the server.
             </Text>
             </>}

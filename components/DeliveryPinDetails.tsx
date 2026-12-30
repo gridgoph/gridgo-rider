@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { CircleCheck, Clock, Info, MapPinned, type LucideIcon } from "lucide-react-native";
 import { Text, View } from "react-native";
 
@@ -26,6 +27,7 @@ const STATUS: Record<DeliveryPinStatus, { icon: LucideIcon; token: "success" | "
  * Renders nothing for a job ending at GRIDGO Office. Rules: `lib/deliveryPin.ts`.
  */
 export function DeliveryPinDetails({ order }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const view = deliveryPinView(order);
   if (!view) return null;
@@ -50,7 +52,7 @@ export function DeliveryPinDetails({ order }: Props) {
             {view.title}
           </Text>
           {view.detail ? (
-            <Text className="text-caption text-text-muted">{view.detail}</Text>
+            <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>{view.detail}</Text>
           ) : null}
         </View>
       </View>
@@ -68,7 +70,7 @@ export function DeliveryPinDetails({ order }: Props) {
 
       {showReceiver ? (
         <View className="gap-0.5" accessibilityRole="text">
-          <Text className="text-caption text-text-muted">Hand it to</Text>
+          <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>Hand it to</Text>
           <Text className="text-body-lg font-medium text-text-primary">
             {view.receiverName ?? "The client"}
           </Text>
@@ -77,7 +79,7 @@ export function DeliveryPinDetails({ order }: Props) {
 
       {view.notes ? (
         <View className="gap-1" accessibilityRole="text">
-          <Text className="text-caption text-text-muted">Note from the client</Text>
+          <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>Note from the client</Text>
           <View className="border-l-2 border-outline pl-3">
             <Text className="text-body-lg text-text-primary">{view.notes}</Text>
           </View>

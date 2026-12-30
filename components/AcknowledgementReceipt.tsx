@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Text, View } from "react-native";
 
 import { SpecRow } from "@/components/SpecRow";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import {
   paymentMethodLabel,
   paymentStageLabel,
@@ -35,12 +36,15 @@ const TABULAR = { fontVariant: ["tabular-nums" as const] };
  * its rows.
  */
 export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ receipt, signed = false }: Props) {
+  const preview = useDesignPreview();
+  const heading = preview ? "text-overline text-text-secondary" : "text-overline text-text-muted";
+  const note = preview ? "text-body text-text-secondary" : "text-body text-text-muted";
   const several = receipt.payments.length > 1;
 
   return (
     <View className="gap-6">
       <View className="gap-1 rounded-field bg-surface-variant p-4">
-        <Text className="text-overline text-text-muted">AR NUMBER</Text>
+        <Text className={heading}>AR NUMBER</Text>
         <Text selectable className="text-h2 text-text-primary" style={TABULAR}>
           {receipt.arNumber}
         </Text>
@@ -54,7 +58,7 @@ export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ rec
       </View>
 
       <View className="gap-3">
-        <Text className="text-overline text-text-muted">ITEMS</Text>
+        <Text className={heading}>ITEMS</Text>
         {receipt.lines.map((line) => (
           <View key={line.id} className="rounded-field border border-outline px-4 pt-3">
             <Text selectable className="text-body-lg font-bold text-text-primary">
@@ -68,7 +72,7 @@ export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ rec
             <SpecRow label="Subtotal" value={receiptMoney(line.subtotalMinor)} last />
           </View>
         ))}
-        <Text className="text-body text-text-muted">
+        <Text className={note}>
           {signed
             ? "Unit rates are indicative. Each item's subtotal is what counts."
             : "Unit rates are indicative. Copy each item's subtotal as shown."}
@@ -88,7 +92,7 @@ export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ rec
       </View>
 
       <View className="gap-3">
-        <Text className="text-overline text-text-muted">{several ? "PAYMENTS" : "PAYMENT"}</Text>
+        <Text className={heading}>{several ? "PAYMENTS" : "PAYMENT"}</Text>
         {receipt.payments.map((payment) => (
           <View key={payment.code}>
             {several ? (
@@ -122,7 +126,7 @@ export const AcknowledgementReceipt = memo(function AcknowledgementReceipt({ rec
         </Text>
       </View>
 
-      <Text className="text-body text-text-muted">{receipt.note}</Text>
+      <Text className={note}>{receipt.note}</Text>
     </View>
   );
 });

@@ -5,7 +5,7 @@ const DeliveryProofScreen = require("../trip/delivery").default;
 const api = require("@/lib/api");
 const { useProofEvidence } = require("@/hooks/useProofEvidence");
 
-jest.mock("expo-router", () => ({ useLocalSearchParams: () => ({ orderId: "order-test" }), useRouter: () => ({ back: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(), useLocalSearchParams: () => ({ orderId: "order-test" }), useRouter: () => ({ back: jest.fn() }) }));
 jest.mock("react-native", () => ({
   ScrollView: "ScrollView",
   Text: "Text",
@@ -15,6 +15,7 @@ jest.mock("react-native", () => ({
   Platform: { OS: "android", select: (options) => options.android ?? options.default },
 }));
 jest.mock("@/hooks/useTripSignatureUpload", () => ({ useTripSignatureUpload: () => ({ reset: jest.fn(), stop: jest.fn() }) }));
+jest.mock("@/hooks/useDoorWait", () => ({ useDoorWaitRider: () => null }));
 jest.mock("@/hooks/useLiveRefresh", () => ({ useLiveRefresh: jest.fn() }));
 jest.mock("@/lib/live", () => ({ liveGeneration: () => 1, subscribeLiveOwner: () => () => undefined }));
 jest.mock("@/lib/api", () => ({
@@ -23,6 +24,7 @@ jest.mock("@/lib/api", () => ({
   apiErrorMessage: (_error, fallback) => fallback,
   isTerminalRefusal: () => false,
 }));
+jest.mock("@/store/session", () => ({ useSession: (select) => select({ user: { id: "rider" } }) }));
 jest.mock("@/store/activeTrip", () => ({ useActiveTrip: () => jest.fn() }));
 jest.mock("@/hooks/useProofEvidence", () => ({ useProofEvidence: jest.fn(() => ({
   evidence: null, upload: { phase: "idle" }, stored: {},
@@ -61,7 +63,7 @@ jest.mock("@/lib/appIdentity", () => ({ appHeaders: () => ({}) }));
 
 function order(status) {
   return {
-    id: "order-test", state: "out_for_delivery", fulfillmentMode: "delivery",
+    id: "order-test", riderId: "rider", state: "out_for_delivery", fulfillmentMode: "delivery",
     payments: status ? {
       initial: { status: "confirmed", amountMinor: 41265 },
       final_online: { status, amountMinor: status === "not_required" ? 0 : 13755 },

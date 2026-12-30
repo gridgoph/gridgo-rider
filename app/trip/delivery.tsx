@@ -1,5 +1,4 @@
-import { useDesignPreview } from "@/hooks/useDesignPreview";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
@@ -8,6 +7,7 @@ import { BlockingOverlay } from "@/components/BlockingOverlay";
 import { ExactCash } from "@/components/CashSlip";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { DeliveryPinDetails } from "@/components/DeliveryPinDetails";
+import { DoorSupportButton } from "@/components/DoorSupportButton";
 import { EvidenceCapture } from "@/components/EvidenceCapture";
 import { NavigateButton } from "@/components/NavigateButton";
 import { FormScroll } from "@/components/FormScroll";
@@ -30,6 +30,7 @@ import { TripStepHeader } from "@/components/TripStepHeader";
 import { UpdateRequiredPanel } from "@/components/UpdateRequired";
 import { tripDestination } from "@/lib/tripNav";
 import { useAcknowledgementReceipt } from "@/hooks/useAcknowledgementReceipt";
+import { useDoorWaitRider } from "@/hooks/useDoorWait";
 import { useHandoverCode } from "@/hooks/useHandoverCode";
 import { useNextStepScroll } from "@/hooks/useNextStepScroll";
 import { useGroupBackup } from "@/hooks/useGroupBackup";
@@ -37,10 +38,11 @@ import { useCashJourney } from "@/hooks/useCashJourney";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
-import { useTripOrder } from "@/hooks/useTripOrder";
+import { useTripOrder, type TripOrderRead } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import { receiptDeliveryHold, receiptStage } from "@/lib/acknowledgementReceipt";
 import * as api from "@/lib/api";
+import { deliveryAssignment, doorAssignment } from "@/lib/doorWait";
 import { DELIVERY_TARGETS, PACKAGE_PHOTO_TARGETS, RECEIPT_SIGNATURE_TARGETS } from "@/lib/attachments";
 import {
   handoffReminderBlockReason,
@@ -68,6 +70,7 @@ import { pickupUpload, refusalText, riderRefusal, type RiderRefusal } from "@/li
 import { cashAmountsOf, isCashOrder, isCashTrip, newIdempotencyKey } from "@/lib/cash";
 import { groupOrderOf, receiverWord } from "@/lib/groupOrder";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useSession } from "@/store/session";
 
 const FILL = { flex: 1 } as const;
 const HIDDEN = { display: "none" } as const;
@@ -128,12 +131,29 @@ export default function DeliveryProofScreen() {
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const trip = useTripOrder(id);
-  const orderCash = useCashJourney(trip.order);
+  const router = useRouter();
+  const riderId = useSession((s) => s.user?.id);
+  const { order } = trip;
+  const mine = order?.id === id && !!order?.riderId && (!riderId || order.riderId === riderId);
+  const orderCash = useCashJourney(mine ? order : null);
+  // Unmount the draft on loss of custody. Both stages are accepted by the
+  // delivery endpoint, including older trips that still say picked_up.
+  const open = (order?.state === "picked_up" || order?.state === "out_for_delivery") && !order.deliveryEvidence?.recordedAt;
+  if (order && (!mine || (!open && orderCash.stage !== "returned"))) {
+    return (
+      <Screen edges={["bottom"]}>
+        <View className="gg-page gap-6 pt-6">
+          <InlineNotice tone="neutral" icon="info" title="This delivery is no longer available" />
+          <SecondaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} />
+        </View>
+      </Screen>
+    );
+  }
   const reported = Boolean(orderCash.record?.reportedAtMs)
     || orderCash.stage === "returning" || orderCash.stage === "returned";
   return (
     <DeliveryProofForm
-      key={JSON.stringify([id, trip.order?.activeTrip?.id, reported, orderCash.proofRevision])}
+      key={JSON.stringify([id, order && deliveryAssignment(order), reported, orderCash.proofRevision])}
       id={id}
       trip={trip}
       orderCash={orderCash}
@@ -146,7 +166,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
   trip: ReturnType<typeof useTripOrder>;
   orderCash: ReturnType<typeof useCashJourney>;
 }) {
-  const preview = useDesignPreview();
+  const waitRider = useDoorWaitRider();
   const router = useRouter();
   const { order, setOrder, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
@@ -222,7 +242,9 @@ function DeliveryProofForm({ id, trip, orderCash }: {
 
   // Tell the rider up front when this server cannot hold files, rather than
   // letting them photograph a doorway and discover it on the upload.
+  const hasOrder = Boolean(order);
   useEffect(() => {
+    if (!hasOrder) return;
     let cancelled = false;
     void api
       .health()
@@ -233,7 +255,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasOrder]);
 
   const evidence = useProofEvidence({
     orderId: id ?? "",
@@ -254,6 +276,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
   // Proof requirements follow the stored mode. Directions also cover older jobs with no mode.
   const destination = order ? tripDestination(order) : null;
   const officeStop = destination?.kind === "office";
+  const assignment = order && order.id === id ? doorAssignment(order, waitRider) : null;
   const toOffice = order ? endsAtOffice(order) : false;
   const balanceHeld = order ? !toOffice && !isBalanceConfirmed(order) : false;
   const evidenceFileId = evidence.stored.delivery_photo ?? null;
@@ -276,15 +299,15 @@ function DeliveryProofForm({ id, trip, orderCash }: {
   }
   const promptShown = promptOpen && handover.load.status === "ready";
 
-  // Android's back closes the prompt rather than leaving the delivery step.
-  useEffect(() => {
+  // An arrival read can open the prompt under the wait. Only the top screen owns Android back.
+  useFocusEffect(useCallback(() => {
     if (!promptShown) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       setPromptOpen(false);
       return true;
     });
     return () => sub.remove();
-  }, [promptShown]);
+  }, [promptShown]));
 
   useEffect(() => {
     if (refusal?.kind !== "locked" || refusal.retryAtMs === null) return;
@@ -302,7 +325,29 @@ function DeliveryProofForm({ id, trip, orderCash }: {
     },
     [setOrder, setActiveOrder],
   );
-  const verifyOrder = useCallback(() => reload("refresh"), [reload]);
+  // Hide proof before the push. Native Back can bypass every button on the
+  // wait, including its stale-trip exit. Keep the draft mounted until a new
+  // order read confirms the assignment or replaces the form above.
+  const afterWait = useRef(false);
+  const waitRead = useRef<Promise<TripOrderRead> | null>(null);
+  const [waitCheck, setWaitCheck] = useState<"checking" | "failed" | null>(null);
+  const checkAfterWait = useCallback(() => {
+    setWaitCheck("checking");
+    const read = reload("refresh");
+    waitRead.current = read;
+    void read.then((result) => {
+      if (waitRead.current !== read) return;
+      waitRead.current = null;
+      afterWait.current = result !== "adopted";
+      setWaitCheck(afterWait.current ? "failed" : null);
+    });
+  }, [reload]);
+  useFocusEffect(useCallback(() => {
+    if (afterWait.current) checkAfterWait();
+    return () => { waitRead.current = null; };
+  }, [checkAfterWait]));
+  // The receipt rechecks ownership on focus too. Share the same fresh read.
+  const verifyOrder = useCallback(() => waitRead.current ?? reload("refresh"), [reload]);
   const reopenOrder = useCallback(() => void reload("refresh"), [reload]);
   // Hidden while the balance or the code holds the package: the rider has just
   // been told not to hand anything over, so the receipt is not held either.
@@ -688,6 +733,22 @@ function DeliveryProofForm({ id, trip, orderCash }: {
     );
   }
 
+  if (waitCheck) {
+    return (
+      <Screen edges={["bottom"]}>
+        <View className="gg-page gap-6 pt-6">
+          {waitCheck === "checking" ? <ProofStepSkeleton /> : (
+            <>
+              <InlineNotice tone="warning" icon="clock" title="Could not check this delivery" body="Keep the package with you." />
+              <SecondaryButton label="Check again" onPress={checkAfterWait} />
+              <DoorSupportButton />
+            </>
+          )}
+        </View>
+      </Screen>
+    );
+  }
+
   if (order && noShowReported) {
     return (
       <Screen edges={[]}>
@@ -851,12 +912,16 @@ function DeliveryProofForm({ id, trip, orderCash }: {
 
               {cashJob && (noShowReported || receipt.stage === "at_door") ? null : evidenceCard}
 
-              {preview && !cashJob && !toOffice && order.state === "out_for_delivery" ? (
+              {assignment ? (
                 <SecondaryButton
-                  sticker="h-headset"
-                  label={group ? "Host is not here · Chat with GRIDGO" : "Client is not here · Chat with GRIDGO"}
-                  onPress={() => router.push("/chat")}
-                  disabled={busy || escalating}
+                  sticker="clock"
+                  label={group ? "Host is not here" : "Client is not here"}
+                  onPress={() => {
+                    afterWait.current = true;
+                    setWaitCheck("checking");
+                    router.push({ pathname: "/trip/door-wait", params: { orderId: order.id, assignment } });
+                  }}
+                  disabled={busy || escalating || receipt.arriving}
                 />
               ) : null}
 

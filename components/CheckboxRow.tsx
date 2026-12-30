@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Check } from "lucide-react-native";
 import { Text, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
@@ -24,6 +25,7 @@ type Props = {
  * control, not the screen's action.
  */
 export function CheckboxRow({ checked, onChange, label, hint, disabled = false, testID }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   return (
     <Pressable
@@ -52,7 +54,7 @@ export function CheckboxRow({ checked, onChange, label, hint, disabled = false, 
       </View>
       <View className="min-w-0 flex-1 gap-1">
         <Text className="text-body-lg text-text-primary">{label}</Text>
-        {hint ? <Text className="text-caption text-text-muted">{hint}</Text> : null}
+        {hint ? <Text className={preview ? "text-caption text-text-secondary" : "text-caption text-text-muted"}>{hint}</Text> : null}
       </View>
     </Pressable>
   );

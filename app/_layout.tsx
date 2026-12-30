@@ -520,6 +520,12 @@ function RootStack() {
         name="trip/delivery"
         options={{ title: "Delivery proof", ...multiOriginPushedScreenOptions }}
       />
+      <Stack.Protected guard={preview}>
+        <Stack.Screen
+          name="trip/door-wait"
+          options={{ title: "Client is not here", ...multiOriginPushedScreenOptions }}
+        />
+      </Stack.Protected>
       {/*
         The rider and the client, during one delivery (gridgo-client#198), and
         the rider and the shop, from acceptance (C2BE8E7A). Two threads, so the

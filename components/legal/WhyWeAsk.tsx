@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Info } from "lucide-react-native";
 import { Text, View } from "react-native";
 
@@ -11,6 +12,7 @@ import { useThemeColors } from "@/hooks/useTheme";
  * client knows it arrived", never "to improve our services".
  */
 export function WhyWeAsk({ children }: { children: string }) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   return (
     <View
@@ -21,7 +23,7 @@ export function WhyWeAsk({ children }: { children: string }) {
       <View className="pt-0.5">
         <Info size={14} color={colors.textMuted} strokeWidth={2} />
       </View>
-      <Text className="min-w-0 flex-1 text-caption text-text-muted">{children}</Text>
+      <Text className={preview ? "min-w-0 flex-1 text-caption text-text-secondary" : "min-w-0 flex-1 text-caption text-text-muted"}>{children}</Text>
     </View>
   );
 }
