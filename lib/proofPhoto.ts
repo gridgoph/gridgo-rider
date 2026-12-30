@@ -35,25 +35,46 @@ function removeIfExists(file: File): void {
   try {
     if (file.exists) file.delete();
   } catch {
-    // Best-effort cleanup before or after a copy attempt.
+    // Best-effort cleanup of a partial file created by this operation.
   }
 }
 
-const inFlightByDest = new Map<string, Promise<unknown>>();
+let captureSeq = 0;
+const reservedDestUris = new Set<string>();
 
-function serializedByDest<T>(destUri: string, work: () => Promise<T>): Promise<T> {
-  const previous = inFlightByDest.get(destUri);
-  const run = (previous ? previous.catch(() => {}) : Promise.resolve()).then(work);
-  const settled = run.then(
-    () => {
-      if (inFlightByDest.get(destUri) === settled) inFlightByDest.delete(destUri);
-    },
-    () => {
-      if (inFlightByDest.get(destUri) === settled) inFlightByDest.delete(destUri);
-    },
-  );
-  inFlightByDest.set(destUri, settled);
-  return run;
+function numberedCacheName(fileName: string, seq: number): string {
+  const dot = fileName.lastIndexOf(".");
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+  const ext = dot > 0 ? fileName.slice(dot) : "";
+  return `${stem}-${seq}${ext}`;
+}
+
+function fileExistsSafe(file: File): boolean {
+  try {
+    return file.exists;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Allocate a fresh cache destination that does not exist on disk and is not
+ * reserved by another in-flight capture, so separate captures never overwrite
+ * or delete an earlier valid file.
+ */
+function allocateCaptureDest(fileName: string): File {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const candidateName = attempt === 0 ? fileName : numberedCacheName(fileName, ++captureSeq);
+    const candidate = new File(Paths.cache, candidateName);
+    if (!candidate.uri.startsWith("file:")) {
+      throw new Error("unreadable_capture");
+    }
+    if (!reservedDestUris.has(candidate.uri) && !fileExistsSafe(candidate)) {
+      reservedDestUris.add(candidate.uri);
+      return candidate;
+    }
+  }
+  throw new Error("unreadable_capture");
 }
 
 /**
@@ -66,26 +87,26 @@ function serializedByDest<T>(destUri: string, work: () => Promise<T>): Promise<T
  * the system content resolver.
  *
  * In Expo SDK 57 `File.copy()` returns a `Promise<void>`: always await it before
- * falling back to `copyAsync`, and serialize concurrent writes to the same cache
- * path so two copies never race into `Destination already exists`.
+ * falling back to `copyAsync`, and allocate a distinct unused destination per
+ * capture so concurrent or repeated captures never race into
+ * `Destination already exists` or overwrite/delete an earlier valid capture.
  */
 export async function persistCaptureUri(uri: string, fileName: string): Promise<string> {
-  const dest = new File(Paths.cache, fileName);
-  const destUri = dest.uri;
-  if (!destUri.startsWith("file:")) {
+  const requested = new File(Paths.cache, fileName);
+  if (!requested.uri.startsWith("file:")) {
     throw new Error("unreadable_capture");
   }
-  if (uri === destUri && cacheFileReady(dest)) return destUri;
+  if (uri === requested.uri && cacheFileReady(requested)) return requested.uri;
 
-  return serializedByDest(destUri, async () => {
-    if (uri === destUri && cacheFileReady(dest)) return destUri;
+  const dest = allocateCaptureDest(fileName);
+  const destUri = dest.uri;
 
+  try {
     try {
       const source = new File(uri);
       if (source.exists) {
-        removeIfExists(dest);
         await source.copy(dest);
-        if (cacheFileReady(dest)) return dest.uri;
+        if (cacheFileReady(dest)) return destUri;
         removeIfExists(dest);
       }
     } catch {
@@ -94,9 +115,8 @@ export async function persistCaptureUri(uri: string, fileName: string): Promise<
     }
 
     try {
-      removeIfExists(dest);
       await copyAsync({ from: uri, to: destUri });
-      if (cacheFileReady(dest)) return dest.uri;
+      if (cacheFileReady(dest)) return destUri;
       removeIfExists(dest);
     } catch {
       removeIfExists(dest);
@@ -104,7 +124,9 @@ export async function persistCaptureUri(uri: string, fileName: string): Promise<
     }
 
     throw new Error("unreadable_capture");
-  });
+  } finally {
+    reservedDestUris.delete(destUri);
+  }
 }
 
 /**

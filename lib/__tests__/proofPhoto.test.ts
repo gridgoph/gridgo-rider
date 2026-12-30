@@ -1,11 +1,11 @@
 import * as ImagePicker from "expo-image-picker";
 import { copyAsync } from "expo-file-system/legacy";
 
-import { captureProofPhoto, persistCaptureUri } from "@/lib/proofPhoto";
+import { captureProofPhoto, persistCaptureUri, signatureEvidence } from "@/lib/proofPhoto";
 
-const files = new Set<string>();
-const copyCalls: { from: string; to: string }[] = [];
-const deleteCalls: string[] = [];
+const mockFiles = new Map<string, string>();
+const mockCopyCalls: { from: string; to: string }[] = [];
+const mockDeleteCalls: string[] = [];
 let mockCopyImpl: (from: string, to: string) => Promise<void>;
 
 jest.mock("expo-file-system", () => ({
@@ -16,17 +16,17 @@ jest.mock("expo-file-system", () => ({
       this.uri = parts.length === 1 ? parts[0]! : `${parts[0]!.replace(/\/$/, "")}/${parts.slice(1).join("/")}`;
     }
     get exists(): boolean {
-      return files.has(this.uri);
+      return mockFiles.has(this.uri);
     }
     get size(): number {
-      return files.has(this.uri) ? 4096 : 0;
+      return mockFiles.has(this.uri) ? 4096 : 0;
     }
     delete(): void {
-      deleteCalls.push(this.uri);
-      files.delete(this.uri);
+      mockDeleteCalls.push(this.uri);
+      mockFiles.delete(this.uri);
     }
     copy(dest: { uri: string }): Promise<void> {
-      copyCalls.push({ from: this.uri, to: dest.uri });
+      mockCopyCalls.push({ from: this.uri, to: dest.uri });
       return mockCopyImpl(this.uri, dest.uri);
     }
   },
@@ -46,47 +46,49 @@ const mockedRequestCamera = jest.mocked(ImagePicker.requestCameraPermissionsAsyn
 const mockedLaunchCamera = jest.mocked(ImagePicker.launchCameraAsync);
 
 beforeEach(() => {
-  files.clear();
-  copyCalls.length = 0;
-  deleteCalls.length = 0;
+  mockFiles.clear();
+  mockCopyCalls.length = 0;
+  mockDeleteCalls.length = 0;
   mockedCopyAsync.mockReset();
   mockedRequestCamera.mockReset();
   mockedLaunchCamera.mockReset();
-  mockCopyImpl = async (_from, to) => {
+  mockCopyImpl = async (from, to) => {
     // Async resolution mirrors Expo SDK 57 File.copy(): Promise<void>.
     await Promise.resolve();
-    if (files.has(to)) throw new Error("Destination already exists");
-    files.add(to);
+    if (mockFiles.has(to)) throw new Error("Destination already exists");
+    mockFiles.set(to, mockFiles.get(from) ?? `copied:${from}`);
   };
 });
 
 describe("persistCaptureUri", () => {
   it("awaits async File.copy before checking cache and does not race copyAsync", async () => {
-    files.add("file:///tmp/photo.jpg");
+    mockFiles.set("file:///tmp/photo.jpg", "photo-bytes");
 
     const result = await persistCaptureUri("file:///tmp/photo.jpg", "packing-photo-1.jpg");
 
     expect(result).toBe("file:///cache/packing-photo-1.jpg");
-    expect(copyCalls).toEqual([{ from: "file:///tmp/photo.jpg", to: "file:///cache/packing-photo-1.jpg" }]);
+    expect(mockFiles.get(result)).toBe("photo-bytes");
+    expect(mockCopyCalls).toEqual([{ from: "file:///tmp/photo.jpg", to: "file:///cache/packing-photo-1.jpg" }]);
     expect(mockedCopyAsync).not.toHaveBeenCalled();
   });
 
-  it("catches async File.copy rejection without unhandled rejection and falls back to copyAsync", async () => {
-    files.add("file:///tmp/photo.jpg");
+  it("catches async File.copy rejection without unhandled rejection, cleans partial output, and falls back to copyAsync", async () => {
+    mockFiles.set("file:///tmp/photo.jpg", "photo-bytes");
     mockCopyImpl = async (_from, to) => {
       await Promise.resolve();
-      files.add(to);
+      mockFiles.set(to, "partial");
       throw new Error("Destination already exists");
     };
-    mockedCopyAsync.mockImplementation(async ({ to }) => {
-      if (files.has(to)) throw new Error("Destination already exists");
-      files.add(to);
+    mockedCopyAsync.mockImplementation(async ({ from, to }) => {
+      if (mockFiles.has(to)) throw new Error("Destination already exists");
+      mockFiles.set(to, mockFiles.get(from) ?? "resolver-bytes");
     });
 
     const result = await persistCaptureUri("file:///tmp/photo.jpg", "packing-photo-2.jpg");
 
     expect(result).toBe("file:///cache/packing-photo-2.jpg");
-    expect(deleteCalls).toContain("file:///cache/packing-photo-2.jpg");
+    expect(mockFiles.get(result)).toBe("photo-bytes");
+    expect(mockDeleteCalls).toEqual(["file:///cache/packing-photo-2.jpg"]);
     expect(mockedCopyAsync).toHaveBeenCalledTimes(1);
     expect(mockedCopyAsync).toHaveBeenCalledWith({
       from: "file:///tmp/photo.jpg",
@@ -96,30 +98,30 @@ describe("persistCaptureUri", () => {
 
   it("uses copyAsync directly for Android content:// URIs where File.exists is false", async () => {
     mockedCopyAsync.mockImplementation(async ({ to }) => {
-      files.add(to);
+      mockFiles.set(to, "content-bytes");
     });
 
     const result = await persistCaptureUri("content://media/external/images/42", "packing-photo-3.jpg");
 
     expect(result).toBe("file:///cache/packing-photo-3.jpg");
-    expect(copyCalls).toHaveLength(0);
+    expect(mockCopyCalls).toHaveLength(0);
     expect(mockedCopyAsync).toHaveBeenCalledTimes(1);
   });
 
-  it("serializes concurrent retries targeting the same destination without Destination already exists", async () => {
-    files.add("file:///tmp/first.jpg");
-    files.add("file:///tmp/second.jpg");
+  it("gives concurrent same-name captures distinct cache URIs without overwriting or deleting the first", async () => {
+    mockFiles.set("file:///tmp/first.jpg", "first-bytes");
+    mockFiles.set("file:///tmp/second.jpg", "second-bytes");
     let releaseFirst!: () => void;
     let attempt = 0;
-    mockCopyImpl = async (_from, to) => {
+    mockCopyImpl = async (from, to) => {
       attempt += 1;
       if (attempt === 1) {
         await new Promise<void>((resolve) => {
           releaseFirst = resolve;
         });
       }
-      if (files.has(to)) throw new Error("Destination already exists");
-      files.add(to);
+      if (mockFiles.has(to)) throw new Error("Destination already exists");
+      mockFiles.set(to, mockFiles.get(from) ?? from);
     };
 
     const first = persistCaptureUri("file:///tmp/first.jpg", "packing-photo-same.jpg");
@@ -128,27 +130,54 @@ describe("persistCaptureUri", () => {
     await Promise.resolve();
     releaseFirst();
 
-    const [a, b] = await Promise.all([first, second]);
-    expect(a).toBe("file:///cache/packing-photo-same.jpg");
-    expect(b).toBe("file:///cache/packing-photo-same.jpg");
+    const [firstUri, secondUri] = await Promise.all([first, second]);
+    expect(firstUri).not.toBe(secondUri);
+    expect(mockFiles.get(firstUri)).toBe("first-bytes");
+    expect(mockFiles.get(secondUri)).toBe("second-bytes");
+    expect(mockDeleteCalls).toHaveLength(0);
     expect(mockedCopyAsync).not.toHaveBeenCalled();
   });
 
-  it("cleans up and throws unreadable_capture when both copy paths fail", async () => {
-    files.add("file:///tmp/broken.jpg");
+  it("never deletes or alters an earlier valid capture when a second same-name capture fails", async () => {
+    mockFiles.set("file:///tmp/first.jpg", "first-valid");
+    mockFiles.set("file:///tmp/broken.jpg", "broken");
+
+    const firstUri = await persistCaptureUri("file:///tmp/first.jpg", "packing-photo-dup.jpg");
+    expect(mockFiles.get(firstUri)).toBe("first-valid");
+
     mockCopyImpl = async (_from, to) => {
-      files.add(to);
+      mockFiles.set(to, "partial-second");
       throw new Error("copy_failed");
     };
     mockedCopyAsync.mockImplementation(async ({ to }) => {
-      files.add(to);
+      mockFiles.set(to, "partial-second-fallback");
       throw new Error("resolver_failed");
     });
 
-    await expect(persistCaptureUri("file:///tmp/broken.jpg", "packing-photo-fail.jpg")).rejects.toThrow(
+    await expect(persistCaptureUri("file:///tmp/broken.jpg", "packing-photo-dup.jpg")).rejects.toThrow(
       "unreadable_capture",
     );
-    expect(files.has("file:///cache/packing-photo-fail.jpg")).toBe(false);
+    // First valid capture stays intact and untouched; only the failed second file was cleaned up.
+    expect(mockFiles.get(firstUri)).toBe("first-valid");
+    expect(mockDeleteCalls).not.toContain(firstUri);
+    expect(mockFiles.size).toBe(3); // first.jpg, broken.jpg, and firstUri only
+  });
+
+  it("keeps signature and photo metadata valid while isolating same-timestamp captures", async () => {
+    mockFiles.set("file:///tmp/sig1.png", "sig-one");
+    mockFiles.set("file:///tmp/sig2.png", "sig-two");
+    const ts = 1754784000000;
+
+    const first = await signatureEvidence("file:///tmp/sig1.png", ts, "pickup");
+    const second = await signatureEvidence("file:///tmp/sig2.png", ts, "pickup");
+
+    expect(first.fileName).toBe(`pickup-signature-${ts}.png`);
+    expect(second.fileName).toBe(`pickup-signature-${ts}.png`);
+    expect(first.mimeType).toBe("image/png");
+    expect(second.mimeType).toBe("image/png");
+    expect(first.uri).not.toBe(second.uri);
+    expect(mockFiles.get(first.uri)).toBe("sig-one");
+    expect(mockFiles.get(second.uri)).toBe("sig-two");
   });
 
   it("returns unreadable outcome from captureProofPhoto when persistence fails", async () => {
