@@ -27,16 +27,16 @@ const read = (version: number, patch: Partial<OrderCashDetail> = {}): OrderCashD
 });
 
 const STARTED = "2026-11-18T08:18:15.804Z";
-let renders = 0;
+const rendered = jest.fn();
 
 function Probe({ detail, label }: { detail: OrderCashDetail; label: string }) {
-  renders += 1;
+  rendered();
   const record = useCashNoShowRecord("ord_1", order, detail);
   return <Text testID={label}>{record ? String(record.startedAtMs) : "none"}</Text>;
 }
 
 beforeEach(() => {
-  renders = 0;
+  rendered.mockClear();
   useSession.setState({
     user: { id: "user_rider", email: "rider@example.test", name: "Rider", role: "rider", verificationStatus: "approved" },
   } as never);
@@ -59,7 +59,7 @@ it("two screens with reads of different ages settle on the newer one", async () 
   await waitFor(() => expect(useCashNoShow.getState().byOrder.ord_1?.startedAtMs).toBe(Date.parse(STARTED)));
   expect(screen.getByTestId("no-show").props.children).toBe(String(Date.parse(STARTED)));
   expect(useCashNoShow.getState().serverVersion.ord_1).toBe(3);
-  expect(renders).toBeLessThan(20);
+  expect(rendered.mock.calls.length).toBeLessThan(20);
 });
 
 it("a start the server just accepted survives a read from before it", async () => {
