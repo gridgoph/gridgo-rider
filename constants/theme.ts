@@ -43,6 +43,7 @@ export const colors = {
 
     /** Small links and badges, "View all" */
     brand: "#D4A017",
+    online: "#1E7F4F",
     go: "#F7BF00",
     /** GRIDGO logo dot only */
     brandLogo: "#FFDE58",
@@ -101,6 +102,7 @@ export const colors = {
     accentOn: "#000000",
 
     brand: "#FFDE58",
+    online: "#1E7F4F",
     go: "#FFDE58",
     brandLogo: "#FFDE58",
 

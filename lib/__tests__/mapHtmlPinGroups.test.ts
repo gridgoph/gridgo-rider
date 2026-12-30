@@ -81,6 +81,7 @@ function loadPage(model: MapModel): Page {
       done?.();
     },
     getZoom: () => map.zoom,
+    getBoundsZoom: () => 14, // Legacy opening zoom before host panel measurements.
     getSize: () => map.size,
     // As Leaflet does: movestart, then (after any animation) zoomend, moveend.
     setView: jest.fn((at: unknown, z?: number, options?: { animate?: boolean }): unknown => {
@@ -544,5 +545,84 @@ describe("rider map pin groups, in the page", () => {
     const page = loadPage({ ...modelFor([]), places: null, placeGroups: null, pickup: UM_MATINA, dropoff: UM_BOLTON });
     expect(groupPins(page)).toHaveLength(0);
     expect(page.markers()).toHaveLength(2);
+  });
+});
+
+describe("preview framing with real projected coordinates", () => {
+  const rider = { lat: 66, lng: 10 };
+  const pickup = { lat: 66.01, lng: 10.001 };
+  const dropoff = { lat: 65.989, lng: 10.009 };
+  const offer = { ...modelFor([], { stops: { pickup, dropoff }, rider }), preview: true };
+  const trip = { ...offer, places: null, focus: "pickup" as const };
+  const position = (page: Page, stop: LatLngLike) => {
+    const center = centreNow(page);
+    const mid = projectPoint(center.lat, center.lng, page.map.zoom);
+    const at = projectPoint(stop.lat, stop.lng, page.map.zoom);
+    return { x: at.x - mid.x + page.map.size.x / 2, y: at.y - mid.y + page.map.size.y / 2 };
+  };
+
+  it("fits the standard map again when a no-show replaces the client stop and the panel settles", () => {
+    const back = { ...trip, preview: false, focus: "dropoff" as const, returning: true,
+      dropoffKind: "office" as const, dropoff: pickup, pickup: dropoff };
+    const page = loadPage(back);
+    page.apply({ ...back, safeTop: 96, safeBottom: 400 });
+    expect(position(page, pickup).y).toBeGreaterThan(96 + 45);
+    expect(position(page, rider).y).toBeLessThan(HEIGHT - 400 - 18);
+    page.map.fire("dragstart");
+    const moves = page.map.setView.mock.calls.length;
+    page.apply({ ...back, safeBottom: 320 });
+    expect(page.map.setView.mock.calls.length).toBe(moves);
+  });
+
+  it("does not leave an idle zoom running when a measured offer arrives", () => {
+    const page = loadPage({ ...modelFor([], { rider }), preview: true });
+    expect(page.map.setView.mock.calls.at(-1)?.[2]).toEqual({ animate: false });
+    page.apply({ ...offer, safeBottom: 440 });
+    expect(position(page, pickup).y).toBeGreaterThan(96 + 45);
+    expect(position(page, dropoff).y).toBeLessThan(HEIGHT - 440 - 18);
+  });
+
+  it("refits late host measurements and a resize without waiting for a new route or fix", () => {
+    const page = loadPage(trip);
+    const measured = { ...trip, safeTop: 110, safeBottom: 400 };
+    const credit = document.createElement("div");
+    credit.className = "leaflet-control-attribution";
+    Object.defineProperty(credit, "offsetHeight", { value: 30 });
+    const corner = document.createElement("div");
+    corner.className = "leaflet-bottom leaflet-right";
+    corner.appendChild(credit);
+    document.body.appendChild(corner);
+    page.apply(measured);
+    expect(corner.style.bottom).toBe("400px");
+    expect(position(page, pickup).y).toBeGreaterThan(110 + 45);
+    expect(position(page, rider).y).toBeLessThan(HEIGHT - 400 - 30 - 18);
+    page.map.size = point(320, 710);
+    page.map.fire("resize");
+    expect(position(page, pickup).y).toBeGreaterThan(110 + 45);
+    expect(position(page, rider).y).toBeLessThan(710 - 400 - 30 - 18);
+  });
+
+  it.each(["dragstart", "zoomstart"])("respects %s despite panel changes and new fixes", (gesture) => {
+    const page = loadPage(trip);
+    page.map.fire(gesture);
+    const moves = page.map.setView.mock.calls.length;
+    page.apply({ ...trip, safeBottom: 300, rider: pickup, routeCoordinates: [[10, 66], [10.001, 66.01]] });
+    expect(page.map.setView).toHaveBeenCalledTimes(moves);
+  });
+
+  it("keeps both offer stops above the foot and honors repeated recenter taps after a drag", () => {
+    const page = loadPage(offer);
+    const measured = { ...offer, safeTop: 80, safeBottom: 440, fanInsetBottom: 440 };
+    page.apply(measured);
+    for (const stop of [rider, pickup, dropoff]) {
+      expect(position(page, stop).y).toBeGreaterThan(80 + 45);
+      expect(position(page, stop).y).toBeLessThan(HEIGHT - 440 - 18);
+    }
+    page.map.fire("dragstart");
+    const moves = page.map.setView.mock.calls.length;
+    page.apply({ ...measured, safeBottom: 430 });
+    expect(page.map.setView).toHaveBeenCalledTimes(moves);
+    for (const request of [1, 2]) page.apply({ ...measured, view: { ...rider, zoom: 15, request } });
+    expect(page.map.setView).toHaveBeenCalledTimes(moves + 2);
   });
 });

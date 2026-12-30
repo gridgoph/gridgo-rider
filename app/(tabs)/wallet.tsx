@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { QrCode } from "lucide-react-native";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
@@ -51,7 +53,7 @@ import { useSession } from "@/store/session";
  * wallet steps aside unless it holds money or history — a ₱0.00 balance beside
  * "To be paid" only asks which one is the rider's pay.
  *
- * Earnings are still derived from the rider's own delivered orders. Each
+ * Match the rider's orders with the wallet's saved deliveries. Each
  * figure is the rider's share of the fee (`riderPayoutMinor`); the gross the
  * client paid is secondary, under it.
  */
@@ -59,6 +61,7 @@ import { useSession } from "@/store/session";
 const PAYOUT_PAGE = 20;
 
 export default function WalletScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const beginRead = useReadVersion();
@@ -187,8 +190,8 @@ export default function WalletScreen() {
   );
 
   const summary = useMemo(
-    () => summariseEarnings(orders ?? [], user?.id ?? null),
-    [orders, user?.id],
+    () => summariseEarnings(orders ?? [], user?.id ?? null, undefined, wallet?.deliveries),
+    [orders, user?.id, wallet?.deliveries],
   );
   const freeCard = approval.canWork ? freeWeekCard(wallet?.wallet.commissionFree) : null;
   const freeOn = freeCard !== null;
@@ -221,7 +224,7 @@ export default function WalletScreen() {
     wallet.incidents.length > 0;
 
   return (
-    <Screen edges={["top"]}>
+    <Screen edges={preview ? ["top", "left", "right"] : ["top"]}>
       <ScrollView
         className="flex-1"
         contentContainerClassName="gg-page gap-6 pb-10 pt-3"
@@ -235,7 +238,7 @@ export default function WalletScreen() {
       >
         <ScreenHeader
           title="Wallet"
-          subtitle={
+          subtitle={preview ? null :
             cashOn
               ? "Your cash wallet, and what you earned."
               : payoutSummary
@@ -246,6 +249,19 @@ export default function WalletScreen() {
         />
 
         {!approval.canWork ? <ApprovalNotice /> : null}
+
+        {preview && orders !== null && approval.canWork && !error ? (
+          <View className="gap-1 rounded-card bg-action-yellow p-4" testID="today-ticket">
+            <Text className="text-overline text-action-yellow-on">EARNED TODAY</Text>
+            <Text className="text-display text-action-yellow-on" adjustsFontSizeToFit numberOfLines={1}>
+              {api.formatPhp(summary.todayMinor)}
+            </Text>
+            <Text className="text-body text-action-yellow-on">
+              {summary.todayCount === 0 ? "No deliveries closed yet today." :
+                `${summary.todayCount} ${summary.todayCount === 1 ? "delivery" : "deliveries"} closed today.`}
+            </Text>
+          </View>
+        ) : null}
 
         {freeCard ? <CommissionFreeCard card={freeCard} /> : null}
 
@@ -272,7 +288,7 @@ export default function WalletScreen() {
         {approval.canWork ? (
           <View className="gg-card-flush">
             <DestinationRow
-              icon={QrCode}
+              icon={QrCode} sticker="wallet"
               label="Payout details"
               detail={payoutAccount === undefined ? "The QR GRIDGO pays your deliveries to" : payoutAccountLine(payoutAccount)}
               onPress={() => router.push("/wallet/payout")}
@@ -281,7 +297,7 @@ export default function WalletScreen() {
           </View>
         ) : null}
 
-        {orders !== null && approval.canWork ? (
+        {!preview && orders !== null && approval.canWork ? (
           <Text className="pt-2 text-h3 text-text-primary" accessibilityRole="header">
             Earnings
           </Text>
@@ -303,7 +319,7 @@ export default function WalletScreen() {
         {orders !== null && approval.canWork ? (
           <>
             {/* Today, as one number. The reason a rider opens this tab. */}
-            <View className="gg-card gap-1">
+            {!preview ? <View className="gg-card gap-1">
               <Text className="text-overline text-text-muted">EARNED TODAY</Text>
               <EarningAmount minor={summary.todayMinor} size="display" className="self-start" />
               <Text className="text-body text-text-secondary">
@@ -313,7 +329,7 @@ export default function WalletScreen() {
                     ? "1 delivery closed today."
                     : `${summary.todayCount} deliveries closed today.`}
               </Text>
-            </View>
+            </View> : null}
 
             {summary.entries.length ? (
               <View className="gap-3">
@@ -340,6 +356,7 @@ export default function WalletScreen() {
                               : ""
                         }${payoutTag ? `, ${payoutTag.label}` : ""}`}
                       >
+                        {preview ? <Sticker name="document" size={30} /> : null}
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text className="text-body-lg text-text-primary" numberOfLines={1}>
                             {entry.title}
@@ -361,7 +378,7 @@ export default function WalletScreen() {
                             <Text className="pt-1 text-caption text-text-secondary">{PAYOUT_HOLD_COPY}</Text>
                           ) : null}
                         </View>
-                        <View className="items-end gap-0.5">
+                        <View className={preview ? "max-w-[46%] items-end gap-0.5" : "items-end gap-0.5"}>
                           <EarningAmount minor={entry.feeMinor} size="h3" />
                           {free ? (
                             <Text className="text-caption font-bold text-success">

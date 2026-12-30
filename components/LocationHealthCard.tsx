@@ -1,3 +1,4 @@
+import type { LocationAudience } from "@/lib/tripNav";
 import { ChevronDown, ChevronUp, CircleX, MapPinOff, TriangleAlert } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -8,8 +9,8 @@ import { locationHealthHeadline, type LocationFix, type LocationIssue } from "@/
 
 type Props = {
   issues: LocationIssue[];
-  /** Who loses sight of the rider: the shop before pick-up, the client after. */
-  watcher: "shop" | "client";
+  /** Who loses sight of the rider on this leg. */
+  watcher: LocationAudience;
   onFix: (fix: LocationFix) => void;
 };
 

@@ -1,6 +1,6 @@
 import { ApiError, apiErrorMessage, tripRefusal } from "@/lib/api";
 import { storageErrorMessage } from "@/lib/attachments";
-import { RIDER_REFUSAL_CODES, riderRefusal } from "@/lib/riderRefusals";
+import { RIDER_REFUSAL_CODES, riderRefusal, pickupUpload, refusalText } from "@/lib/riderRefusals";
 
 const FALLBACK = "FALLBACK";
 
@@ -196,4 +196,15 @@ describe("closed hours", () => {
 it("keeps the caller's sentence for a code the API does not document", () => {
   const refusal = tripRefusal(new ApiError(409, { error: "something_new" }), FALLBACK);
   expect(refusal).toEqual({ message: FALLBACK, step: null });
+});
+
+it("keeps the recovery step and retry rules when the office hands over the job", () => {
+  const code = "unpacked_inspection_required";
+  const refusal = tripRefusal(new ApiError(409, { error: code }), FALLBACK);
+  expect(refusal.step).toBe("pickup");
+  expect(refusalText(refusal, false)).toContain("shop");
+  expect(refusalText(refusal, true)).toContain("office staff");
+  const upload = { phase: "failed" as const, message: refusal.message, code, retryable: false };
+  expect(pickupUpload(upload, false)).toBe(upload);
+  expect(pickupUpload(upload, true)).toEqual({ ...upload, message: refusalText(refusal, true) });
 });

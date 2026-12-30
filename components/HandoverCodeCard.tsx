@@ -1,3 +1,5 @@
+import { CodeField } from "@/components/CodeField";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
@@ -27,6 +29,7 @@ type Props = {
  * receiver's name on a slow phone (gridgo-rider#249, 6 Dec end-to-end test).
  */
 export function HandoverCodeCard({ otp, onChange, onDraft, disabled = false, autoFocus = false, group = false }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const [text, setText] = useState(otp);
   const latest = useRef({ text: otp, onDraft });
@@ -37,8 +40,20 @@ export function HandoverCodeCard({ otp, onChange, onDraft, disabled = false, aut
     const held = latest.current;
     return () => held.onDraft?.(held.text);
   }, []);
+  const field = {
+    value: text,
+    onChangeText: (value: string) => {
+      const digits = value.replace(/\D/g, "").slice(0, 6);
+      setText(digits);
+      latest.current.text = digits;
+      onChange(digits);
+    },
+    autoFocus,
+    accessibilityLabel: group ? "The host's six-digit handover code" : "Client's six-digit handover code",
+    accessibilityHint: `Enter the code the ${group ? "host" : "client"} reads aloud. GRIDGO checks it when you confirm delivery.`,
+  };
   return (
-    <View className="gap-4 rounded-card border-2 border-accent bg-surface p-6">
+    <View className={preview ? "gap-3 rounded-card border-2 border-accent bg-surface p-4" : "gap-4 rounded-card border-2 border-accent bg-surface p-6"}>
       <View className="gap-1">
         <Text className="text-overline text-text-muted">{group ? "CHECK WITH THE HOST" : "CHECK WITH THE CLIENT"}</Text>
         <Text className="text-h3 text-text-primary">Handover code</Text>
@@ -48,27 +63,13 @@ export function HandoverCodeCard({ otp, onChange, onDraft, disabled = false, aut
           ? "Ask the host to read their code aloud. A backup receiver uses the same code."
           : "Ask the client to read their code aloud."}
       </Text>
-      <TextInput
-        className="gg-field text-h2"
-        style={fieldInputStyle}
-        value={text}
-        onChangeText={(value) => {
-          const digits = value.replace(/\D/g, "").slice(0, 6);
-          setText(digits);
-          latest.current.text = digits;
-          onChange(digits);
-        }}
-        keyboardType="number-pad"
-        maxLength={6}
-        autoComplete="off"
-        autoCorrect={false}
-        autoFocus={autoFocus}
-        editable={!disabled}
-        placeholder="Six-digit code"
-        placeholderTextColor={colors.textMuted}
-        accessibilityLabel={group ? "The host's six-digit handover code" : "Client's six-digit handover code"}
-        accessibilityHint={`Enter the code the ${group ? "host" : "client"} reads aloud. GRIDGO checks it when you confirm delivery.`}
-      />
+      {preview ? (
+        <CodeField {...field} disabled={disabled} autofill={false} testID="handover-digits" />
+      ) : (
+        <TextInput {...field} className="gg-field text-h2" style={fieldInputStyle}
+          keyboardType="number-pad" maxLength={6} autoComplete="off" autoCorrect={false}
+          editable={!disabled} placeholder="Six-digit code" placeholderTextColor={colors.textMuted} />
+      )}
       <Text className="text-caption text-text-muted">
         They find it in their GRIDGO app. GRIDGO checks it when you confirm delivery. Keep the package until then.
       </Text>

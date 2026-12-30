@@ -10,6 +10,7 @@ import type { JobProgress } from "@/lib/jobProgress";
 
 type Props = {
   pickup: string;
+  officePickup?: boolean;
   dropoff: string;
   progress: JobProgress;
   /** The step's own move, or null while there is none (on hold, closed). */
@@ -28,7 +29,7 @@ type Props = {
  * Every step stays on the rail with its done mark, so the rider can see how
  * much of the job is behind them and how much is left.
  */
-export function JobHeader({ pickup, dropoff, progress, action, children }: Props) {
+export function JobHeader({ pickup, officePickup, dropoff, progress, action, children }: Props) {
   const reducedMotion = useReducedMotion();
   const spoken = progress.steps.map((step) => `${step.label}: ${SPOKEN[step.status]}`).join(". ");
 
@@ -37,6 +38,7 @@ export function JobHeader({ pickup, dropoff, progress, action, children }: Props
       <View className="gg-card gap-4">
         <StopList
           pickup={pickup}
+          officePickup={officePickup}
           dropoff={dropoff}
           done={{ pickup: progress.pickupDone, dropoff: progress.dropoffDone }}
         />

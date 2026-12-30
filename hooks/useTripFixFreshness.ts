@@ -4,7 +4,7 @@ import type { Order } from "@/lib/api";
 import { ARRIVAL_MAX_ACCURACY_METRES } from "@/lib/arrival";
 import type { LocationIssueKey } from "@/lib/locationHealth";
 import { classifyLocation, type LocationFreshness } from "@/lib/locationFreshness";
-import { locationAudience } from "@/lib/riderOrder";
+import { tripLocationAudience } from "@/lib/tripNav";
 import { useTripLocation } from "@/store/tripLocation";
 
 /** Often enough that a fix crossing the 45 s stale line is said within seconds. */
@@ -18,7 +18,7 @@ export function useTripFixFreshness(trip: Order | null, enabled = true): Locatio
   const fixAtMs = useTripLocation((s) => s.fixAtMs);
   const permission = useTripLocation((s) => s.permission);
   const accuracy = useTripLocation((s) => s.accuracy);
-  const audience = trip ? locationAudience(trip.state) : null;
+  const audience = trip ? tripLocationAudience(trip) : null;
   const active = enabled && audience != null;
   const [now, setNow] = useState(() => Date.now());
 

@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
 import { Text, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
@@ -6,9 +8,11 @@ import { useThemeColors } from "@/hooks/useTheme";
 
 type Props = {
   icon: LucideIcon;
+  sticker?: import("@/constants/riderStickers").RiderSticker;
   label: string;
   /** One line saying what is behind the row. Optional. */
   detail?: string | null;
+  compact?: boolean;
   /** Short status on the right, before the chevron — a count, a state. */
   value?: string | null;
   onPress: () => void;
@@ -25,12 +29,15 @@ type Props = {
  */
 export function DestinationRow({
   icon: Icon,
+  sticker,
   label,
   detail,
+  compact,
   value,
   onPress,
   last = false,
 }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
 
   return (
@@ -46,10 +53,10 @@ export function DestinationRow({
       }
       style={({ pressed }) => (pressed ? { opacity: 0.6 } : undefined)}
     >
-      <Icon size={20} color={colors.textMuted} strokeWidth={2} />
+      {preview && sticker ? <Sticker name={sticker} /> : <Icon size={20} color={colors.textMuted} strokeWidth={2} />}
       <View className="min-w-0 flex-1">
-        <Text className="text-body-lg text-text-primary">{label}</Text>
-        {detail ? (
+        <Text className={preview ? "text-body-lg font-bold text-text-primary" : "text-body-lg text-text-primary"}>{label}</Text>
+        {detail && !compact ? (
           <Text className="mt-0.5 text-caption text-text-muted">{detail}</Text>
         ) : null}
       </View>

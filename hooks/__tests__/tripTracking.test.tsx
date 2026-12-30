@@ -18,6 +18,9 @@ it("publishes for the trip independently of route, pauses in background and stop
   const fix={coords:{lat:7,lng:125},accuracy:8,fixAtMs:Date.now(),permission:"granted",heading:null,speed:null,error:null};
   (useRiderLocation as jest.Mock).mockImplementation(({enabled})=>enabled?fix:{...fix,coords:null,fixAtMs:null});
   await renderHook(()=>useTripTracking());
+  expect(useRiderLocation).toHaveBeenLastCalledWith({ enabled: true, avoidSettingsPrompt: false });
+  await act(async()=>{useSession.setState({user:{...user,designPreview:{enabled:true}}});});
+  expect(useRiderLocation).toHaveBeenLastCalledWith({ enabled: true, avoidSettingsPrompt: true });
   expect(api.postLocation).toHaveBeenCalledWith("o",expect.objectContaining({recordedAt:new Date(fix.fixAtMs).toISOString()}));
   await act(async()=>{change("background");});
   const before=(api.postLocation as jest.Mock).mock.calls.length;

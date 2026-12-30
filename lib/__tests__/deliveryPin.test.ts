@@ -112,8 +112,16 @@ describe("the client's drop-off pin, as the rider reads it", () => {
   it("has nothing to say about a job ending at GRIDGO Office", () => {
     expect(deliveryPinView(order({ fulfillmentMode: "pickup" }), NOW)).toBeNull();
     expect(
-      deliveryPinView(order({ dropoff: { ...GRIDGO_OFFICE, label: "GRIDGO Office" } }), NOW),
+      deliveryPinView(order({ fulfillmentMode: null, dropoff: GRIDGO_OFFICE }), NOW),
     ).toBeNull();
+  });
+
+  it("shows receiver details for a confirmed door close to the office", () => {
+    const point = { ...GRIDGO_OFFICE, lat: GRIDGO_OFFICE.lat + 0.0002, label: "North gate" };
+    const job = order({ dropoff: point, deliveryPin: pin({ point, receiverName: "Front desk" }) });
+    expect(deliveryPinView(job, NOW)).toMatchObject({
+      status: "confirmed", receiverName: "Front desk", notes: "Blue gate beside the pharmacy",
+    });
   });
 
   it("never prints an unreadable time", () => {

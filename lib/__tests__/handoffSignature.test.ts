@@ -1,3 +1,4 @@
+import { redelivery } from "@/test/redelivery";
 import {
   attestationLine,
   defaultSignerName,
@@ -141,6 +142,12 @@ describe("what the supplier is agreeing to", () => {
 });
 
 describe("who is at the counter", () => {
+  it("does not prefill the original shop contact for a handoff at GRIDGO Office", () => {
+    const job = { ...redelivery, supplierContact: { shopName: "Print shop", contactName: "Shop signer" } };
+    expect(defaultSignerName(job)).toBe("");
+    expect(shopDisplayName(job)).toBe("GRIDGO Office");
+  });
+
   it("prefills the signer from the shop profile and never invents one", () => {
     expect(defaultSignerName({ supplierContact: { shopName: "PrintRight", contactName: " Ana " } })).toBe("Ana");
     expect(defaultSignerName({ supplierContact: { shopName: "PrintRight", contactName: null } })).toBe("");

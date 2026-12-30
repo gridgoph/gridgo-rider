@@ -75,6 +75,34 @@ describe("Past jobs", () => {
     ]);
   });
 
+  it.each(["online_repayment_required", "no_show_repaid"] as const)("shows the office and actual fare status for %s", async status => {
+    const job = {
+      state: "awaiting_collection", cash: { method: "cash" as const, version: 8, status, noShowWaitSeconds: 60 },
+      cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 },
+    };
+    api.listOrders.mockResolvedValue([order({ id: "ord_return", ...job })]);
+    await render(<PastJobsScreen />);
+    expect(await screen.findByText(/GRIDGO Office/)).toBeTruthy();
+    expect(screen.queryByText(/Matina Crossing|You earned|₱100.00/)).toBeNull();
+    if (status === "no_show_repaid") {
+      expect(screen.getByText("Fare credited")).toBeTruthy();
+      expect(screen.getByText("₱96.00")).toBeTruthy();
+    } else {
+      expect(screen.getByText("Fare pending")).toBeTruthy();
+      expect(screen.queryByText("₱96.00")).toBeNull();
+    }
+  });
+
+  it("keeps both a pending report and a rejected report on the active trip", async () => {
+    api.listOrders.mockResolvedValue([6, 7].map(version => order({
+      id: `ord_active_${version}`,
+      state: "out_for_delivery",
+      cash: { method: "cash", version, status: "due", noShowWaitSeconds: 60 },
+    })));
+    await render(<PastJobsScreen />);
+    expect(await screen.findByText("No past jobs yet")).toBeTruthy();
+  });
+
   it("shows a completed job and opens its trail", async () => {
     await render(<PastJobsScreen />);
 

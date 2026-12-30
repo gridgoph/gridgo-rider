@@ -22,6 +22,14 @@ describe("buildMapHtml", () => {
     expect(html).toMatch(/contributors/i);
   });
 
+  it("only embeds the rider artwork in trial maps and keeps a last known fix distinct", () => {
+    expect(buildMapHtml(base)).toContain("var ART = null;");
+    const html = buildMapHtml({ ...base, preview: true });
+    expect(html).toContain('var ART = {"scooter":"<svg');
+    expect(html).toContain("ART && !stale");
+    expect(html).toContain("ART.client : ART.shop");
+  });
+
   it("uses dark tiles when theme is dark", () => {
     const html = buildMapHtml({ ...base, theme: "dark" });
     expect(html).toMatch(/cartocdn|dark_all/i);

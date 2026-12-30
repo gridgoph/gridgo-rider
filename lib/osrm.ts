@@ -8,6 +8,7 @@
  * the ocean — the classic bug for this stack.
  */
 
+import { roadTurns, type RoadLeg, type Turn } from "@/lib/roadTurns";
 import {
   type LatLng,
   type LonLat,
@@ -15,6 +16,7 @@ import {
   formatDurationSeconds,
   haversineMetres,
   isValidLatLng,
+  isRoadLine,
   straightLineGeometry,
   toLonLat,
 } from "@/lib/geo";
@@ -24,6 +26,7 @@ const OSRM_BASE = "https://router.project-osrm.org/route/v1/driving";
 export type RouteResult = {
   /** True when OSRM returned a road route; false for straight-line fallback. */
   routed: boolean;
+  turns?: Turn[];
   distanceMetres: number;
   /**
    * Null whenever routing failed. There is no honest way to turn a
@@ -41,6 +44,7 @@ export type OsrmRouteResponse = {
   code?: string;
   routes?: {
     distance: number;
+    legs?: RoadLeg[];
     duration: number;
     geometry?: {
       type?: string;
@@ -59,15 +63,17 @@ export function parseOsrmResponse(
   to: LatLng,
 ): RouteResult | null {
   if (data.code !== "Ok" || !data.routes?.length) return null;
-  const route = data.routes[0]!;
+  const route = data.routes[0];
+  if (!route) return null;
   const coords = route.geometry?.coordinates;
-  if (!coords || coords.length < 2) return null;
+  if (!isRoadLine(coords)) return null;
   if (!Number.isFinite(route.distance) || !Number.isFinite(route.duration)) {
     return null;
   }
   return {
     routed: true,
     distanceMetres: route.distance,
+    ...(route.legs?.[0]?.steps ? { turns: roadTurns(route.legs[0]) } : {}),
     durationSeconds: route.duration,
     coordinates: coords,
     statusLabel: null,
@@ -98,7 +104,7 @@ export function fallbackRoute(from: LatLng, to: LatLng): RouteResult {
 export async function fetchRoute(
   from: LatLng,
   to: LatLng,
-  options?: { signal?: AbortSignal; fetchImpl?: typeof fetch },
+  options?: { steps?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch },
 ): Promise<RouteResult> {
   if (!isValidLatLng(from) || !isValidLatLng(to)) {
     return {
@@ -123,7 +129,7 @@ export async function fetchRoute(
 
   const [lon1, lat1] = toLonLat(from);
   const [lon2, lat2] = toLonLat(to);
-  const url = `${OSRM_BASE}/${lon1},${lat1};${lon2},${lat2}?overview=full&geometries=geojson`;
+  const url = `${OSRM_BASE}/${lon1},${lat1};${lon2},${lat2}?overview=full&geometries=geojson${options?.steps ? "&steps=true" : ""}`;
   const doFetch = options?.fetchImpl ?? fetch;
 
   try {

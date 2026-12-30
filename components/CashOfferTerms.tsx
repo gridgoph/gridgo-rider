@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 
 import { CashSlip } from "@/components/CashSlip";
 import { CheckboxRow } from "@/components/CheckboxRow";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { CashAmounts } from "@/lib/api";
 import { shopCashConfirmLabel, walletHoldLine } from "@/lib/cash";
@@ -25,12 +26,16 @@ type Props = {
  * it, and a rider who arrives at a counter without the cash strands the job.
  */
 export function CashOfferTerms({ amounts, stackAmounts, haveCash, onHaveCash, disabled = false, receiver = "client" }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   return (
     <View className="gap-3" testID="cash-offer-terms">
       <View className="flex-row items-center gap-2">
         <Banknote size={18} color={colors.textPrimary} strokeWidth={2} />
         <Text className="text-body-lg font-bold text-text-primary">Cash job</Text>
+        {preview && !haveCash ? (
+          <Text className="min-w-0 flex-1 text-right text-caption text-text-secondary">Confirm cash below ↓</Text>
+        ) : null}
       </View>
       <CashSlip amounts={amounts} receiver={receiver} stackAmounts={stackAmounts} />
       <Text className="text-caption text-text-secondary">{walletHoldLine(amounts, receiver)}</Text>

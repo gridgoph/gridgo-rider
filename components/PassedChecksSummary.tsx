@@ -12,6 +12,7 @@ type Props = {
   /** The pieces counted per line. Null on an API without counts. */
   counts?: RecordedCountLine[] | null;
   /** Words the six as this job's counter does: unpacked on `rider_packs`. */
+  office?: boolean;
   flow?: HandoverFlow | null;
 };
 
@@ -44,7 +45,7 @@ export function passedCheckColumns(windowWidth: number, fontScale: number): 1 | 
   return windowWidth / scale >= TWO_COLUMN_MIN_TEXT_WIDTH ? 2 : 1;
 }
 
-export function PassedChecksSummary({ checkedAt, counts, flow = null }: Props) {
+export function PassedChecksSummary({ checkedAt, counts, flow = null, office = false }: Props) {
   const colors = useThemeColors();
   const { width, fontScale } = useWindowDimensions();
   const columns = passedCheckColumns(width, fontScale);
@@ -59,7 +60,7 @@ export function PassedChecksSummary({ checkedAt, counts, flow = null }: Props) {
       </View>
 
       <View className="flex-row flex-wrap">
-        {pickupChecksFor(flow).map((check) => (
+        {pickupChecksFor(flow, office).map((check) => (
           <View
             key={check.code}
             className={`${columns === 2 ? "w-1/2" : "w-full"} flex-row items-start gap-2 py-1 pr-2`}

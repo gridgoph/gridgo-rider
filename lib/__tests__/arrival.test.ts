@@ -8,7 +8,7 @@ import {
   shouldAnnounceArrival,
 } from "@/lib/arrival";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
-import type { NextStop } from "@/lib/tripNav";
+import { tripDestination, type NextStop } from "@/lib/tripNav";
 import { haversineMetres, type LatLng } from "@/lib/geo";
 
 const shopPoint: LatLng = { lat: 7.064, lng: 125.6085 };
@@ -197,6 +197,15 @@ describe("shouldAnnounceArrival", () => {
 });
 
 describe("arrivalCopy", () => {
+  it("gives the sheet and local notification the return instruction instead of a counter pickup or client handover", () => {
+    const stop = tripDestination({ fulfillmentMode: "delivery", address: "Client gate" }, "returning");
+    expect(stop.point).toEqual({ lat: GRIDGO_OFFICE.lat, lng: GRIDGO_OFFICE.lng });
+    const copy = arrivalCopy(stop);
+    expect(copy.question).toContain("GRIDGO Office");
+    expect(copy.consequence).toContain("Return the package to Operations");
+    expect(copy.consequence).not.toMatch(/client|prepaid|finished job/i);
+  });
+
   it("names the shop and what to do at the counter", () => {
     const copy = arrivalCopy(shopStop());
     expect(copy.question).toBe("You've arrived at the shop");
@@ -209,6 +218,13 @@ describe("arrivalCopy", () => {
     const copy = arrivalCopy(officeStop());
     expect(copy.question).toBe("You've arrived at GRIDGO Office");
     expect(copy.consequence).toContain(GRIDGO_OFFICE.label);
+    expect(copy.consequence).toContain("Leave the finished job");
+  });
+
+  it("asks the rider to pick up the prepaid job on an office redelivery", () => {
+    const copy = arrivalCopy({ ...officeStop(), cardKind: "pickup" });
+    expect(copy.consequence).toMatch(/pick up.*prepaid/i);
+    expect(copy.consequence).not.toMatch(/leave|hand over/i);
   });
 
   it("names the client for a door drop-off", () => {
@@ -234,5 +250,19 @@ describe("arrival claims", () => {
   it("treats the office as a different stop from the shop", () => {
     expect(claimArrivalNotice(arrivalKey("ord_1", "shop"))).toBe(true);
     expect(claimArrivalNotice(arrivalKey("ord_1", "office"))).toBe(true);
+  });
+
+  it("announces each client visit once even when a redelivery reuses the order", () => {
+    const announce = (legId?: string) => {
+      const verdict = shouldAnnounceArrival({ orderId: "ord_1", legId, stop: clientStop(),
+        rider: clientPoint, accuracyMetres: 8, freshness: "live" });
+      if (!verdict.inside) throw Error("Expected a fresh arrival");
+      return [claimArrivalNotice(verdict.key), claimArrivalSheet(verdict.key)];
+    };
+    expect(announce()).toEqual([true, true]);
+    expect(announce()).toEqual([false, false]);
+    expect(announce("leg_2")).toEqual([true, true]);
+    expect(announce("leg_2")).toEqual([false, false]);
+    expect(announce("leg_3")).toEqual([true, true]);
   });
 });

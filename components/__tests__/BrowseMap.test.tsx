@@ -41,6 +41,20 @@ it("sends the shops' groups and does not regroup a fresh list of the same shops"
   spy.mockRestore();
 });
 
+it("updates both marker types when an office drop-off changes to an office pickup", async () => {
+  const stops = {
+    pickup: { lat: 7.07, lng: 125.61 }, pickupLabel: "Shop",
+    dropoff: { lat: 7.08, lng: 125.62 }, dropoffLabel: "Office",
+  };
+  const view = await render(<BrowseMap places={[]} stops={{ ...stops, dropoffKind: "office" }} />);
+  expect(posted.at(-1)).toMatchObject({ pickupKind: "shop", dropoffKind: "office" });
+  await view.rerender(<BrowseMap places={[]} stops={{
+    pickup: stops.dropoff, pickupLabel: "Office", pickupKind: "office",
+    dropoff: stops.pickup, dropoffLabel: "Door", dropoffKind: "client",
+  }} />);
+  expect(posted.at(-1)).toMatchObject({ pickupKind: "office", dropoffKind: "client" });
+});
+
 it("leaves the offer's pickup shop out of every group and sends both stops' footprints", async () => {
   const stops = { pickup: { lat: 7.07131, lng: 125.61284 }, dropoff: null, pickupLabel: "Test bolton_a", dropoffLabel: "", pickupId: "bolton_a" };
   await render(<BrowseMap places={MAP_FIXTURE} stops={stops} />);

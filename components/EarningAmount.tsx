@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Text, View } from "react-native";
 
 import { formatPhp } from "@/lib/api";
@@ -30,6 +31,12 @@ type Props = {
  * rectangle with a verb in it, and this must never read as something to tap.
  */
 export function EarningAmount({ minor, size, className }: Props) {
+  const preview = useDesignPreview();
+  if (preview) return (
+    <View className={className}>
+      <Text className={`${SIZE_CLASS[size]} text-text-primary`}>{formatPhp(minor)}</Text>
+    </View>
+  );
   return (
     <View className={className ? `relative ${className}` : "relative"}>
       <View

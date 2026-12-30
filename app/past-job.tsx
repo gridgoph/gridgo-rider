@@ -1,3 +1,7 @@
+import { formatPhp } from "@/lib/api";
+import { isPastJob } from "@/lib/riderHistory";
+import { returnFare } from "@/lib/cash";
+import { tripDestination } from "@/lib/tripNav";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, Text, View } from "react-native";
 
@@ -17,7 +21,6 @@ import { deliveryChatOf, deliveryChatRoute } from "@/lib/deliveryChat";
 import { pickupChatOf, pickupChatRoute } from "@/lib/pickupChat";
 import { orderStage } from "@/lib/orderStage";
 import {
-  dropoffLabel,
   orderStateChip,
   pickupLabel,
 } from "@/lib/riderOrder";
@@ -32,10 +35,14 @@ export default function PastJobScreen() {
   const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
-  const { order, loading, error, reload } = useTripOrder(id);
+  const { order: latest, loading, error, reload } = useTripOrder(id);
+  // A redelivery can reuse this order ID and be readable as a new offer
+  // while this screen stays open. Recheck the same eligibility as the list.
+  const order = latest && isPastJob(latest, user?.id ?? null) ? latest : null;
 
-  const chip = order ? orderStateChip(order) : null;
-  const progress = order ? orderStage(order) : null;
+  const fare = order && returnFare(order);
+  const chip = order && !fare ? orderStateChip(order) : null;
+  const progress = order && !fare ? orderStage(order) : null;
   // Readable for a day after delivery, then the API removes it.
   const deliveryChat = deliveryChatOf(order);
   const pickupChat = pickupChatOf(order);
@@ -56,6 +63,17 @@ export default function PastJobScreen() {
           />
         ) : null}
 
+        {!loading && latest && !order && !error ? (
+          <InlineNotice
+            tone="info"
+            icon="info"
+            title="This job is no longer in your past jobs"
+            body="Check Wallet for any earlier payments."
+            actionLabel="Back to past jobs"
+            onAction={() => router.dismissTo("/past-jobs")}
+          />
+        ) : null}
+
         {!loading && order ? (
           <>
             <View className="gap-3">
@@ -67,7 +85,7 @@ export default function PastJobScreen() {
                 </View>
                 {chip ? <StatusChip tone={chip.tone} label={chip.label} icon={chip.icon} /> : null}
               </View>
-              <Text className="text-body text-text-secondary">{progress?.summary}</Text>
+              <Text className="text-body text-text-secondary">{fare ? "Returned to GRIDGO Office" : progress?.summary}</Text>
             </View>
 
             {progress ? (
@@ -90,14 +108,21 @@ export default function PastJobScreen() {
 
             <View className="gg-card-flush px-4">
               <SpecRow label="Pickup" value={pickupLabel(order)} />
-              <SpecRow label="Drop-off" value={dropoffLabel(order)} />
-              {/* A cancelled job paid nothing, so its share is neither called earnings nor marked. */}
-              <RiderPayRows
-                order={order}
-                label={order.state === "cancelled" ? "Your share" : "You earned"}
-                marked={order.state !== "cancelled"}
-                last
-              />
+              {fare ? (
+                <SpecRow label={fare.label} value={fare.minor != null ? formatPhp(fare.minor)
+                  : fare.label === "Fare pending" ? "Awaiting client repayment" : "See Wallet activity"} last />
+              ) : (
+                <>
+                  <SpecRow label="Drop-off" value={tripDestination(order).label} />
+                  {/* A cancelled job paid nothing, so its share is neither called earnings nor marked. */}
+                  <RiderPayRows
+                    order={order}
+                    label={order.state === "cancelled" ? "Your share" : "You earned"}
+                    marked={order.state !== "cancelled"}
+                    last
+                  />
+                </>
+              )}
             </View>
 
             <View className="gap-3">

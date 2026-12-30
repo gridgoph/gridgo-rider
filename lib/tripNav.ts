@@ -2,7 +2,7 @@
  * Where the rider rides next, and what the map should pin.
  *
  * Two legs, always in this order:
- *   1. GPS → the assigned print shop (collect the job)
+ *   1. GPS → the assigned print shop or the paid redelivery pickup at GRIDGO Office
  *   2. GPS → the client, or GRIDGO Office when the client collects there
  *
  * Shop coordinates come from the order. The office pin is the one GRIDGO
@@ -10,10 +10,11 @@
  * origin: the destination still pins, and the route waits for a fix.
  */
 import { isHomePrinter } from "@/lib/homePrinter";
+import type { CashStage } from "@/lib/cash";
 import type { Order } from "@/lib/api";
 import { haversineMetres, isValidLatLng, type LatLng } from "@/lib/geo";
 import { GRIDGO_OFFICE, GRIDGO_OFFICE_LABEL } from "@/lib/gridgoOffice";
-import { activeStopKind, dropoffLabel, pickupLabel, stopLatLng, type TripPhase } from "@/lib/riderOrder";
+import { activeStopKind, dropoffLabel, locationAudience, pickupLabel, stopLatLng, type TripPhase } from "@/lib/riderOrder";
 
 /** How far the rider must move before we ask the road router again. */
 export const ROUTE_SNAP_METRES = 80;
@@ -31,6 +32,7 @@ export type NextStop = {
   overline: string;
   heading: string;
   navTitle: string;
+  returning?: boolean;
 };
 
 export function isGridgoOfficePoint(point: LatLng | null | undefined): boolean {
@@ -38,33 +40,64 @@ export function isGridgoOfficePoint(point: LatLng | null | undefined): boolean {
   return haversineMetres(point, GRIDGO_OFFICE) <= OFFICE_MATCH_METRES;
 }
 
+/** Stop identity for guidance only. Proof and money follow the server's stored terms. */
+export type TripStopFields = Pick<
+  Order, "activeTrip" | "printerType" | "supplierContact" | "fulfillmentMode" | "deliveryPin" | "dropoffConfirmation" | "dropoff"
+>;
+
+export function isOfficePickup(order: Pick<Order, "activeTrip">): order is { activeTrip: NonNullable<Order["activeTrip"]> } {
+  return order.activeTrip?.kind === "redelivery";
+}
+
+/** Only orders predating both the fulfillment mode and pin records need a proximity fallback. */
+export function isOfficeDestination(
+  order: Pick<Order, "activeTrip" | "fulfillmentMode" | "deliveryPin" | "dropoffConfirmation" | "dropoff">,
+): boolean {
+  if (isOfficePickup(order)) return false;
+  if (order.fulfillmentMode != null) return order.fulfillmentMode === "pickup";
+  if (order.deliveryPin || order.dropoffConfirmation) return false;
+  return isGridgoOfficePoint(stopLatLng(order.dropoff));
+}
+
+export type LocationAudience = "shop" | "client" | "gridgo";
+
+/** Copy only. The client tracking projection excludes trips to the counter. */
+export function tripLocationAudience(order: Pick<Order, "state"> & TripStopFields): LocationAudience | null {
+  const audience = locationAudience(order.state);
+  return audience === "client" && isOfficeDestination(order) ? "gridgo" : audience;
+}
+
 /**
  * After the shop: the client door, or GRIDGO's counter for a collect job.
  *
  * The API projects `dropoff` as the effective destination, and a delivery
  * pin's `point` is that same final pin (`docs/DELIVERY_PIN_API.md`). The pin
- * wins when both are present, so navigation can never follow a stale stop.
+ * wins on ordinary orders. A prepaid redelivery supplies its own pair of stops.
  */
 export function tripDestination(
   order: Pick<
     Order,
-    "dropoff" | "address" | "fulfillmentMode" | "dropoffConfirmation" | "deliveryPin"
+    "activeTrip" | "dropoff" | "address" | "fulfillmentMode" | "dropoffConfirmation" | "deliveryPin"
   >,
+  cash?: CashStage,
 ): NextStop {
-  if (order.fulfillmentMode === "pickup" || isGridgoOfficePoint(stopLatLng(order.dropoff))) {
+  const returning = cash === "returning";
+  if (returning || cash === "returned" || isOfficeDestination(order)) {
     return {
       kind: "office",
       cardKind: "dropoff",
       point: { lat: GRIDGO_OFFICE.lat, lng: GRIDGO_OFFICE.lng },
       label: GRIDGO_OFFICE_LABEL,
-      overline: "NEXT STOP · GRIDGO OFFICE",
-      heading: "Leave the finished job at the GRIDGO counter",
+      ...(returning ? { returning } : {}),
+      overline: returning ? "RETURN · GRIDGO OFFICE" : "NEXT STOP · GRIDGO OFFICE",
+      heading: returning ? "Return the package to Operations. Wait for confirmation." : "Leave the finished job at the GRIDGO counter",
       navTitle: "TO GRIDGO OFFICE",
     };
   }
+  const leg = isOfficePickup(order) ? order.activeTrip : null;
   const pin = order.deliveryPin;
-  const pinPoint = stopLatLng(pin?.point);
-  const point = pinPoint ?? stopLatLng(order.dropoff);
+  const pinPoint = leg ? null : stopLatLng(pin?.point);
+  const point = leg ? stopLatLng(leg.dropoff) : pinPoint ?? stopLatLng(order.dropoff);
   const confirmed =
     pin?.status === "confirmed" || (!pin && order.dropoffConfirmation?.status === "confirmed");
   return {
@@ -83,8 +116,19 @@ export function tripDestination(
 }
 
 export function tripShop(
-  order: Pick<Order, "pickup" | "zone"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
+  order: Pick<Order, "pickup" | "zone" | "activeTrip"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
 ): NextStop {
+  if (isOfficePickup(order)) {
+    return {
+      kind: "office",
+      cardKind: "pickup",
+      point: stopLatLng(order.activeTrip.pickup),
+      label: pickupLabel(order),
+      overline: "NEXT STOP · GRIDGO OFFICE",
+      heading: "Pick up the prepaid redelivery at the GRIDGO counter",
+      navTitle: "TO GRIDGO OFFICE",
+    };
+  }
   if (isHomePrinter(order)) {
     return {
       kind: "shop",
@@ -108,7 +152,9 @@ export function tripShop(
 }
 
 /** The stop the rider is riding toward right now. */
-export function nextStop(order: Order, phase: TripPhase): NextStop | null {
+export function nextStop(order: Order, phase: TripPhase, cash?: CashStage): NextStop | null {
+  if (cash === "checking" || cash === "returned") return null;
+  if (cash === "returning") return tripDestination(order, cash);
   const heading = activeStopKind(phase);
   if (heading === "pickup") return tripShop(order);
   if (heading === "dropoff") return tripDestination(order);

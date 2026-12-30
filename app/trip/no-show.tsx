@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Timer } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -7,6 +9,7 @@ import { BlockingOverlay } from "@/components/BlockingOverlay";
 import { CashPhotoField } from "@/components/CashPhotoField";
 import { ContactBar } from "@/components/ContactBar";
 import { FormScroll } from "@/components/FormScroll";
+import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
@@ -14,9 +17,8 @@ import { SecondaryButton } from "@/components/SecondaryButton";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { ProofStepSkeleton } from "@/components/SkeletonScreens";
 import { StickyActionBar, StickyActionFallback } from "@/components/StickyActionBar";
-import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
+import { useCashJourney } from "@/hooks/useCashJourney";
 import { useCashPhoto } from "@/hooks/useCashPhoto";
-import { useOrderCash } from "@/hooks/useOrderCash";
 import { useThemeColors } from "@/hooks/useTheme";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import * as api from "@/lib/api";
@@ -52,13 +54,26 @@ const CONTACT = [
  * the wait again. If the client turns up, the rider collects as normal.
  */
 export default function CashNoShowScreen() {
-  const router = useRouter();
-  const colors = useThemeColors();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
-  const { order, loading, error: loadError } = useTripOrder(id);
-  const cash = useOrderCash(order);
-  const record = useCashNoShowRecord(id, order, cash.detail);
+  const trip = useTripOrder(id);
+  const cash = useCashJourney(trip.order);
+  // Keep the screen and its live reads mounted. The photo, reason and retry
+  // keys belong to just one wait, even if the report reply was lost.
+  const settled = cash.stage === "returning" || cash.stage === "returned" || cash.stage === "collected";
+  const attempt = [id, cash.record?.startedAtMs, settled].join(":");
+  return <NoShowForm key={attempt} trip={trip} cash={cash} />;
+}
+
+function NoShowForm({ trip, cash }: {
+  trip: ReturnType<typeof useTripOrder>;
+  cash: ReturnType<typeof useCashJourney>;
+}) {
+  const preview = useDesignPreview();
+  const router = useRouter();
+  const colors = useThemeColors();
+  const { order, loading, error: loadError, reload } = trip;
+  const record = cash.record;
   const markStarted = useCashNoShow((s) => s.started);
   const markReported = useCashNoShow((s) => s.reported);
   const photo = useCashPhoto("cash_no_show_photo", "camera");
@@ -80,7 +95,7 @@ export default function CashNoShowScreen() {
   const waitSeconds = order?.cash?.noShowWaitSeconds ?? 600;
   const secondsLeft = noShowSecondsLeft(record?.startedAtMs ?? null, waitSeconds, now);
   const waiting = secondsLeft != null && secondsLeft > 0;
-  const reported = Boolean(record?.reportedAtMs);
+  const reported = cash.hold || cash.stage === "collected";
 
   useEffect(() => {
     if (!waiting) return;
@@ -99,6 +114,7 @@ export default function CashNoShowScreen() {
     try {
       const result = await api.startCashNoShow(order.id, attempt.body, attempt.key);
       markStarted(order.id, contact, Date.now(), result.cash?.version);
+      setStartAttempt(null);
       setNow(Date.now());
       void cash.reload();
     } catch (e) {
@@ -134,12 +150,16 @@ export default function CashNoShowScreen() {
     try {
       const result = await api.reportCashNoShow(order.id, attempt.body, attempt.key);
       markReported(order.id, Date.now(), result.cash?.version);
+      photo.clear();
+      setReportAttempt(null);
+      setReason("");
       void cash.reload();
     } catch (e) {
       const code = api.apiErrorCode(e);
       if (e instanceof api.ApiError && e.status < 500) setReportAttempt(null);
       if (code === "cash_stale") void cash.reload();
-      if (code === "cash_evidence_already_bound" || code === "cash_evidence_required") photo.forget();
+      if (code === "cash_evidence_already_bound") photo.clear();
+      else if (code === "cash_evidence_required") photo.forget();
       setError(api.tripRefusal(e, "The report was not sent. Stay at the door and try again.").message);
     } finally {
       setBusy(null);
@@ -153,7 +173,7 @@ export default function CashNoShowScreen() {
       <FormScroll contentClassName="gg-page gap-6 pb-8 pt-6" stickyActionHeight={actionBarHeight}>
         {loading ? <ProofStepSkeleton /> : null}
         {loadError ? <InlineNotice tone="error" icon="circle-x" title="This job did not load" body={loadError} /> : null}
-        {cash.error ? (
+        {cash.error && !reported ? (
           <InlineNotice
             tone="error"
             icon="circle-x"
@@ -164,13 +184,15 @@ export default function CashNoShowScreen() {
           />
         ) : null}
 
-        {order && reported ? (
-          <InlineNotice
-            tone="success"
-            icon="circle-check"
-            title="No-show reported"
-            body="Operations has your report and photo. Take the package to GRIDGO Office. When they confirm it is back, the shop payment returns to your wallet."
+        {order && cash.hold ? (
+          <CashReturnNotice
+            order={order}
+            stage={cash.stage}
+            error={cash.error}
+            onRefresh={() => { void cash.reload(); void reload("refresh"); }}
           />
+        ) : cash.stage === "collected" ? (
+          <InlineNotice tone="success" icon="circle-check" title="Cash collected" />
         ) : null}
 
         {order && !reported ? (
@@ -207,8 +229,8 @@ export default function CashNoShowScreen() {
                 testID="no-show-timer"
               >
                 <View className="flex-row items-center gap-2">
-                  <Timer size={20} color={colors.textSecondary} strokeWidth={2} />
-                  <Text className="text-body text-text-secondary">{waiting ? "Wait at the door" : "The wait is over"}</Text>
+                  {preview ? <Sticker name={waiting ? "clock" : "h-headset"} size={44} /> : <Timer size={20} color={colors.textSecondary} strokeWidth={2} />}
+                  <Text className="text-body text-text-secondary">{waiting ? "Wait at the door" : preview ? "Time is up" : "The wait is over"}</Text>
                 </View>
                 <Text className="text-display text-text-primary" style={{ fontVariant: ["tabular-nums"] }}>
                   {countdownLabel(secondsLeft)}

@@ -5,6 +5,7 @@ import AlertsScreen from "@/app/alerts";
 import type { Notification, Order } from "@/lib/api";
 import { invalidate } from "@/lib/live";
 import { askConfirm } from "@/store/sheets";
+import { useCashNoShow } from "@/store/cashNoShow";
 import { useNotifications } from "@/store/notifications";
 
 jest.mock("expo-router", () => ({
@@ -61,6 +62,43 @@ describe("AlertsScreen", () => {
       deletedAt: "2026-09-01T04:00:00.000Z",
     });
     (askConfirm as jest.Mock).mockResolvedValue(false);
+  });
+
+  it.each([
+    [{ state: "rider_assigned", activeTrip: { kind: "redelivery" } }, "Go to GRIDGO Office for joint pickup checks"],
+    [{ state: "rider_assigned", activeTrip: { kind: "redelivery" }, pickupChecklist: { status: "failed_escalated" } }, "Held at GRIDGO Office after a failed check"],
+    [{ state: "awaiting_collection", cash: { method: "cash", status: "online_repayment_required" } }, "Returned to GRIDGO Office. Fare pending."],
+    [{ state: "awaiting_collection", cash: { method: "cash", status: "no_show_repaid" } }, "Returned to GRIDGO Office. Fare credited."],
+    [{ state: "out_for_delivery", cash: { method: "cash", status: "due" } }, "Check the map for your next stop."],
+    [{ state: "out_for_delivery", fulfillmentMode: "pickup" }, "On the way to GRIDGO Office"],
+    [{ state: "out_for_delivery", activeTrip: { kind: "redelivery" } }, "On the way to the client"],
+  ] as const)("shows and announces the current stop for %j", async (order, summary) => {
+    api.listOrders.mockResolvedValue([{ id: dispatch.orderId, ...order }]);
+    await render(<AlertsScreen />);
+    expect(await screen.findByText(summary)).toBeTruthy();
+    expect(screen.getByRole("button", { name: new RegExp(summary) })).toBeTruthy();
+  });
+
+  it.each([undefined, 5])("never speaks office directions for an unreconciled report at version %s", async version => {
+    useCashNoShow.setState({
+      byOrder: { ord_1: { startedAtMs: 1, reportedAtMs: 2, contactMethod: "call" } },
+      serverVersion: version == null ? {} : { ord_1: version },
+      hydrated: true,
+    });
+    api.listOrders.mockResolvedValue([{ id: "ord_1", state: "out_for_delivery", cash: { method: "cash", status: "due", version: 6 } }]);
+    await render(<AlertsScreen />);
+    expect(await screen.findByRole("button", { name: /Check the map for your next stop/ })).toBeTruthy();
+    expect(screen.queryByText(/GRIDGO Office/)).toBeNull();
+  });
+
+  it("reads a reported return aloud and drops the instruction on rejection", async () => {
+    api.listOrders.mockResolvedValue([{ id: "ord_1", state: "out_for_delivery", cash: { method: "cash", status: "due" } }]);
+    useCashNoShow.getState().replace("ord_1", { startedAtMs: 1, reportedAtMs: 2, contactMethod: "message" }, 6);
+    await render(<AlertsScreen />);
+    expect(await screen.findByRole("button", { name: /Return the package to GRIDGO Office/ })).toBeTruthy();
+    expect(screen.queryByText(/On the way to the client/)).toBeNull();
+    await act(async () => useCashNoShow.getState().replace("ord_1", null, 7));
+    expect(screen.queryByText(/Return the package/)).toBeNull();
   });
 
   it("offers Clear notifications when the list has alerts", async () => {

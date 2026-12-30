@@ -1,9 +1,15 @@
+import { DeliveryTicket, deliverySummary } from "@/components/DeliveryTicket";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LocateFixed, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RideGuide } from "@/components/RideGuide";
+import { isHomePrinter } from "@/lib/homePrinter";
+import { ARRIVAL_RADIUS_METRES, shouldAnnounceArrival } from "@/lib/arrival";
+import { upcomingTurns } from "@/lib/roadTurns";
 import { AttentionChip } from "@/components/AttentionChip";
 import { BrowseMap } from "@/components/BrowseMap";
 import { MapStatusStrip } from "@/components/MapStatusStrip";
@@ -13,6 +19,7 @@ import { OnlinePanel } from "@/components/OnlinePanel";
 import { PlaceGroupList } from "@/components/PlaceGroupList";
 import { StarterBanner } from "@/components/StarterBanner";
 import { Screen } from "@/components/Screen";
+import { useMissingHandoff } from "@/components/TripActionNotice";
 import { StepRail } from "@/components/StepRail";
 import { TripMap } from "@/components/TripMap";
 import { TripPanel } from "@/components/TripPanel";
@@ -21,15 +28,14 @@ import { FRESHNESS_TICK_MS, locationNeedsAttention, useTripFixFreshness } from "
 import { useDispatchHours } from "@/hooks/useDispatchHours";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
-import { useOrderCash } from "@/hooks/useOrderCash";
 import { useNewestRead, useReadVersion } from "@/hooks/useReadVersion";
 import { useRiderAction } from "@/hooks/useRiderAction";
 import { useRiderLocation } from "@/hooks/useRiderLocation";
 import { useRoute } from "@/hooks/useRoute";
-import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
+import { useTripRoad } from "@/hooks/useTripRoad";
 import { useThemeColors } from "@/hooks/useTheme";
 import * as api from "@/lib/api";
-import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, LOCATE_ROW, firstOpenView, groupListHeight, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
+import { DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM, LOCATE_ROW, firstOpenView, groupListHeight, pickupPlaceId, shopOrderBadges, shopsToMapPlaces, viewOn } from "@/lib/browseMap";
 import { directoryShopsFromCatalog, withGridgoOffice, type DirectoryShop } from "@/lib/directoryShops";
 import {
   currentOffer,
@@ -47,11 +53,9 @@ import { traceStartup } from "@/lib/startupTrace";
 import { STALE_FIX_MS } from "@/lib/locationFreshness";
 import { routeSummaryLabel } from "@/lib/osrm";
 import { currentApproval, useApproval, useOwnApplication } from "@/hooks/useApproval";
-import { cashStage } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
-import { locationAudience, pickupLabel, stopLatLng } from "@/lib/riderOrder";
-import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
-import { currentTripStep, tripRail, tripStepAction, TRIP_STEPS } from "@/lib/tripSteps";
+import { tripDestination, tripLocationAudience, tripShop } from "@/lib/tripNav";
+import { currentTripStep, tripRail, tripStepAction } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
 import {
@@ -102,6 +106,7 @@ const NO_ORDERS: api.Order[] = [];
  * Warnings are one chip (`useAttention`), not cards.
  */
 export default function MapHomeScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -124,10 +129,12 @@ export default function MapHomeScreen() {
   const trip = useActiveTrip((s) => s.order);
   const refreshTrip = useActiveTrip((s) => s.refresh);
   const setOrder = useActiveTrip((s) => s.setOrder);
-  const { phase } = useRiderAction();
-  const local = useTripArrivals((s) => (trip ? s.byOrder[trip.id] : undefined));
+  const { phase, cash, heading, destination, returnReview, reloadCash, cashError } = useRiderAction();
+  const missingHandoff = useMissingHandoff(!returnReview && phase === "start_delivery" ? trip?.id ?? null : null);
+  const arrivalKey = trip?.activeTrip?.id ?? trip?.id;
+  const local = useTripArrivals((s) => (arrivalKey ? s.byOrder[arrivalKey] : undefined));
   const markArrival = useTripArrivals((s) => s.mark);
-  const step = approval.canWork ? currentTripStep(trip, phase, local) : null;
+  const step = approval.canWork ? returnReview ? "to_client" : currentTripStep(trip, phase, local) : null;
   const inTrip = step !== null;
 
   const [focused, setFocused] = useState(true);
@@ -385,7 +392,7 @@ export default function MapHomeScreen() {
   }, [settledCover]);
 
   // The rider: their own fix while idle, the trip's tracked fix on a job.
-  const idleLocation = useRiderLocation({ enabled: focused && !inTrip });
+  const idleLocation = useRiderLocation({ enabled: focused && !inTrip, avoidSettingsPrompt: preview });
   // Published by the root-mounted `useTripTracking`, which owns GPS on a job.
   const tripLocation = useTripLocation();
   /*
@@ -398,15 +405,15 @@ export default function MapHomeScreen() {
   const liveFix = tripFreshness?.level === "live";
   const idleFresh = idleLocation.fixAtMs != null && now - idleLocation.fixAtMs < STALE_FIX_MS;
   const here = inTrip ? tripLocation.coords : idleLocation.coords;
-  const heading = trip && step && step !== "done" ? nextStop(trip, phase) : null;
-  const snapped = useSnappedOrigin(inTrip ? tripLocation.coords : null);
-  const routeFrom = liveFix ? snapped : null;
-  const { route } = useRoute({
-    from: routeFrom,
-    to: heading?.point ?? null,
-    enabled: inTrip && Boolean(heading?.point) && Boolean(routeFrom),
-  });
-  const shownRoute = liveFix ? route : null;
+  const { from: routeFrom, route: shownRoute, progress, offRoute } = useTripRoad(
+    inTrip && liveFix ? tripLocation.coords : null,
+    heading?.point ?? null,
+    preview,
+  );
+  const turns = useMemo(() => upcomingTurns(shownRoute?.turns, progress), [shownRoute, progress]);
+  const remainingMetres = shownRoute && progress != null
+    ? Math.max(0, shownRoute.distanceMetres - progress)
+    : null;
 
   useEffect(() => {
     if (centeredOnMe.current || !idleLocation.coords) return;
@@ -414,15 +421,23 @@ export default function MapHomeScreen() {
     setView(firstOpenView(idleLocation.coords, DAVAO_MAP_CENTER, DAVAO_MAP_ZOOM));
   }, [idleLocation.coords]);
 
-  // Look at the offer's shop once, when a new offer comes up.
-  const offerPickup = offer ? stopLatLng(offer.pickup) : null;
+  const offerPickup = offer ? tripShop(offer) : null;
+  const offerDropoff = offer ? tripDestination(offer) : null;
+  // Share the offer sheet's pickup-to-destination route with its map. Never
+  // request a route from the rider's idle location.
+  const { route: offerRoute } = useRoute({
+    enabled: preview && showOffer,
+    from: offerPickup?.point ?? null,
+    to: offerDropoff?.point ?? null,
+  });
   const [viewedOffer, setViewedOffer] = useState<string | null>(null);
-  if (showOffer && offer && offerPickup && viewedOffer !== offer.id) {
-    setViewedOffer(offer.id);
-    setView(viewOn(offerPickup, 14));
+  const offerLegId = offer?.activeTrip?.id ?? offer?.id;
+  if (showOffer && offerLegId && offerPickup?.point && viewedOffer !== offerLegId) {
+    setViewedOffer(offerLegId);
+    setView(viewOn(offerPickup.point, 14));
   }
 
-  const audience = trip ? locationAudience(trip.state) : null;
+  const audience = trip ? tripLocationAudience(trip) : null;
   const locationHealth = useLocationHealth({
     enabled: focused && approval.canWork && audience != null,
     watcher: audience ?? "client",
@@ -518,27 +533,51 @@ export default function MapHomeScreen() {
     setOfferBusy(null);
   }
 
-  const tripCash = useOrderCash(inTrip ? trip : null);
-  const cash = trip ? cashStage(trip, tripCash.detail) : "none";
+  // A successful delivery leaves the active list on focus. Keep only its
+  // receipt until dismissed. A real offer or assignment always takes priority.
+  const [finished, setFinished] = useState<ReturnType<typeof deliverySummary> | "dismissed" | null>(null);
+  const receipt = useMemo(() =>
+    preview && userId && step === "done" && trip?.riderId === userId
+      ? deliverySummary(trip, cash)
+      : null, [preview, userId, step, trip, cash]);
+  if (!preview || !approval.canWork || !userId || showOffer || opening || (trip && !receipt)) {
+    if (finished) setFinished(null);
+  } else if (finished === "dismissed") {
+    if (!receipt) setFinished(null);
+  } else if (receipt && finished !== receipt) {
+    setFinished(receipt);
+  } else if (finished && finished.owner !== userId) {
+    setFinished(null);
+  }
+
   const action = trip && step ? tripStepAction(trip, phase, step, cash) : null;
 
   async function runStep() {
     if (!trip || !action || stepBusy) return;
     setStepError(null);
+    if (action.kind === "refresh") {
+      setStepBusy(true);
+      try {
+        await Promise.all([reloadCash(), refreshTrip(userId, "refresh")]);
+      } finally {
+        setStepBusy(false);
+      }
+      return;
+    }
     if (action.kind === "open") {
       router.push({ pathname: action.route, params: { orderId: trip.id } });
       return;
     }
     if (action.kind !== "arrive_shop" && action.kind !== "arrive_destination") return;
-    const door = trip.fulfillmentMode === "delivery";
+    const officePickup = action.kind === "arrive_shop" && trip.activeTrip?.kind === "redelivery";
     setStepBusy(true);
     try {
-      if (door) {
+      if (trip.fulfillmentMode === "delivery" && !officePickup) {
         const next =
           action.kind === "arrive_shop"
             ? await api.recordShopMilestone(trip.id, "at_shop")
             : await api.recordArrival(trip.id);
-        setOrder(next);
+        if (useActiveTrip.getState().order === trip) setOrder(next);
       }
     } catch (e) {
       // A progress notice, never a gate: the step still opens, and the
@@ -549,7 +588,7 @@ export default function MapHomeScreen() {
           : api.tripRefusal(e, "Your arrival was not recorded. The handover screen will ask again.").message,
       );
     } finally {
-      markArrival(trip.id, action.kind === "arrive_shop" ? "shop" : "destination");
+      markArrival(trip.activeTrip?.id ?? trip.id, action.kind === "arrive_shop" ? "shop" : "destination");
       setStepBusy(false);
     }
     if (action.kind === "arrive_destination") {
@@ -559,22 +598,64 @@ export default function MapHomeScreen() {
 
   function recenter() {
     const target = idleLocation.coords ?? DAVAO_MAP_CENTER;
-    setView(viewOn(target, idleLocation.coords ? 15 : DAVAO_MAP_ZOOM));
+    const next = viewOn(target, idleLocation.coords ? 15 : DAVAO_MAP_ZOOM);
+    setView((previous) => preview ? { ...next, request: (previous?.request ?? 0) + 1 } : next);
   }
 
   const shop = trip ? tripShop(trip) : null;
-  const destination = trip ? tripDestination(trip) : null;
   const status = !approval.canWork ? "review" : online ? "online" : "offline";
   const application = useOwnApplication();
   const starter = standing === "pending" ? starterBanner(application, inTrip) : null;
   const held = phase === "pickup_blocked";
-  const railSteps = tripRail(step, held);
-  const railCurrent = TRIP_STEPS.findIndex((s) => s.key === step);
+  const officePickup = shop?.kind === "office";
+  const railSteps = tripRail(step, held, officePickup, destination?.kind === "office");
+  const railCurrent = railSteps.findIndex((s) => s.key === step);
   // With the tab bar gone, the panel itself has to clear the home indicator.
   const bottomInset = inTrip && step !== "done" ? insets.bottom : 0;
 
+  // Keep the route readable even on a long cash offer. On shorter screens
+  // leave enough space for the countdown, scrollable details and decisions.
+  const panelSpace = Math.max(0, screenHeight - Math.max(insets.top, topHeight) - (inTrip ? bottomInset : LOCATE_ROW));
+  const panelLimit = preview ? panelSpace - Math.min(204, Math.max(0, panelSpace - 320)) : panelSpace;
+
+  const summary = !heading
+    ? null
+    : tripFreshness?.level === "stale"
+      ? "Route paused until your position updates"
+      : tripFreshness?.level === "off"
+        ? "Route paused while location is off"
+        : !routeFrom
+          ? "Waiting for your position…"
+          : offRoute
+            ? "Waiting for a new route"
+            : shownRoute
+              ? routeSummaryLabel(remainingMetres == null ? shownRoute : { ...shownRoute, distanceMetres: remainingMetres })
+              : "Measuring the route…";
+  // A previous handover milestone still unlocks proof when a return is
+  // rejected. Only the live fix can place the rider at that stop now.
+  const atStop = preview && (step === "check" || step === "hand_over")
+    && (remainingMetres == null || remainingMetres <= ARRIVAL_RADIUS_METRES)
+    && shouldAnnounceArrival({
+      orderId: trip?.id,
+      stop: heading,
+      rider: tripLocation.coords,
+      accuracyMetres: tripLocation.accuracy,
+      freshness: tripFreshness?.level ?? "off",
+    }).inside;
+  const controls = (
+    <MapStatusStrip
+      offering={showOffer}
+      trip={inTrip && step !== "done"}
+      status={status}
+      reviewLabel={approval.chip}
+      todayMinor={approval.canWork ? todayMinor : null}
+      online={online}
+      onToggleOnline={approval.canWork ? () => void toggleOnline() : undefined}
+    />
+  );
+
   return (
-    <Screen edges={[]}>
+    <Screen edges={preview ? ["left", "right"] : []}>
       <View
         className="flex-1"
         onLayout={(event) => setScreenHeight(Math.round(event.nativeEvent.layout.height))}
@@ -589,9 +670,10 @@ export default function MapHomeScreen() {
             dropoff={destination?.point ?? null}
             pickupLabel={shop?.label ?? "Shop"}
             dropoffLabel={destination?.label ?? "Client"}
-            pickupKind="shop"
+            pickupKind={shop?.kind ?? "shop"}
             dropoffKind={destination?.kind === "office" ? "office" : "client"}
             focus={heading?.cardKind ?? null}
+            returning={heading?.returning}
             routeCoordinates={shownRoute?.coordinates ?? []}
             routeUnavailable={Boolean(shownRoute && !shownRoute.routed)}
             rider={tripLocation.coords}
@@ -604,25 +686,28 @@ export default function MapHomeScreen() {
         ) : (
           <BrowseMap
             places={places}
+            offerRoad={preview && showOffer && offerRoute?.routed ? offerRoute.coordinates : undefined}
             rider={here}
             riderHeading={idleFresh ? idleLocation.heading : null}
             riderStale={Boolean(here) && !idleFresh}
             view={view}
             interactive={focused}
             safeTop={topHeight}
-            safeBottom={bottomHeight}
+            safeBottom={preview ? footHeight : bottomHeight}
             fanInsetBottom={footHeight}
             selectedPlaceId={selectedId}
             onSelectPlace={pickPlace}
             onGroup={setGroupIds}
             stops={
-              showOffer && offer
+              showOffer && offer && offerPickup && offerDropoff
                 ? {
-                    pickup: offerPickup,
-                    dropoff: tripDestination(offer).point,
-                    pickupLabel: pickupLabel(offer),
-                    dropoffLabel: tripDestination(offer).label,
-                    pickupId: offer.supplierId ?? null,
+                    pickup: offerPickup.point,
+                    pickupKind: offerPickup.kind === "office" ? "office" : "shop",
+                    dropoff: offerDropoff.point,
+                    dropoffKind: offerDropoff.kind === "office" ? "office" : "client",
+                    pickupLabel: offerPickup.label,
+                    dropoffLabel: offerDropoff.label,
+                    pickupId: pickupPlaceId(offer) ?? null,
                   }
                 : null
             }
@@ -635,21 +720,18 @@ export default function MapHomeScreen() {
           style={{ paddingTop: insets.top + 8 }}
           onLayout={(event) => setTopHeight(Math.round(event.nativeEvent.layout.height))}
         >
-          <MapStatusStrip
-            status={status}
-            reviewLabel={approval.chip}
-            todayMinor={approval.canWork ? todayMinor : null}
-            online={online}
-            onToggleOnline={approval.canWork ? () => void toggleOnline() : undefined}
-          />
-          {inTrip && step !== "done" ? (
+          {preview && heading && step && step !== "done" ? (
+            <RideGuide atStop={atStop} home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} remainingMetres={remainingMetres} turns={turns}
+              summary={summary ?? "Waiting for your position…"} held={held} missingHandoff={missingHandoff} starting={!returnReview && phase === "start_delivery"} />
+          ) : controls}
+          {!preview && inTrip && !returnReview && step !== "done" ? (
             <View className="rounded-card border border-outline bg-surface px-2 pb-2 pt-3" testID="trip-rail">
               <StepRail
                 steps={railSteps}
                 accessibilityLabel={
                   held
-                    ? "Trip on hold at the shop check."
-                    : `Trip step ${railCurrent + 1} of ${TRIP_STEPS.length}: ${TRIP_STEPS[railCurrent]?.label ?? ""}.`
+                    ? officePickup ? "Trip on hold at the office check." : "Trip on hold at the shop check."
+                    : `Trip step ${railCurrent + 1} of ${railSteps.length}: ${railSteps[railCurrent]?.label ?? ""}.`
                 }
               />
             </View>
@@ -710,28 +792,22 @@ export default function MapHomeScreen() {
               <TripPanel
                 trip={trip}
                 phase={phase}
+                missingHandoff={missingHandoff}
                 step={step}
-                maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - bottomInset)}
+                maxHeight={panelLimit}
                 action={action}
                 stop={heading}
-                routeSummary={
-                  !heading
-                    ? null
-                    : tripFreshness?.level === "stale"
-                      ? "Route paused until your position updates"
-                      : tripFreshness?.level === "off"
-                        ? "Route paused while location is off"
-                        : !routeFrom
-                          ? "Waiting for your position…"
-                          : shownRoute
-                            ? routeSummaryLabel(shownRoute)
-                            : "Measuring the route…"
-                }
+                routeSummary={summary}
+                turns={turns}
+                controls={preview && heading && step !== "done" ? controls : null}
                 position={tripFreshness}
                 busy={stepBusy}
-                error={stepError}
+                error={returnReview ? cashError : stepError}
                 onAction={() => void runStep()}
-                onDone={() => void refreshTrip(userId, "refresh")}
+                onDone={() => {
+                  if (preview) setFinished("dismissed");
+                  void refreshTrip(userId, "refresh");
+                }}
                 cash={cash}
                 routeSeconds={shownRoute?.durationSeconds ?? null}
               />
@@ -739,7 +815,8 @@ export default function MapHomeScreen() {
               <View onLayout={() => traceStartup("offer_visible")}>
                 <OfferSheet
                   offer={offer}
-                  maxHeight={Math.max(0, screenHeight - Math.max(insets.top, topHeight) - LOCATE_ROW)}
+                  offerRoad={preview ? offerRoute : undefined}
+                  maxHeight={panelLimit}
                   secondsLeft={offerSecondsLeft(offer, serverNow)}
                   fractionLeft={offerFractionLeft(offer, serverNow)}
                   busy={offerBusy}
@@ -750,6 +827,8 @@ export default function MapHomeScreen() {
               </View>
             ) : opening ? (
               <OfferOpeningPanel failed={openingStatus === "failed"} />
+            ) : preview && approval.canWork && finished && finished !== "dismissed" && finished.owner === userId ? (
+              <DeliveryTicket summary={finished} onDone={() => setFinished(null)} />
             ) : (
               <>
               {starter && !selectedShop ? <StarterBanner banner={starter} /> : null}

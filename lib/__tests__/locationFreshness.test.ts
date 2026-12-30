@@ -1,4 +1,4 @@
-import { classifyLocation, formatAge, STALE_FIX_MS } from "@/lib/locationFreshness";
+import { classifyLocation, positionLabel, formatAge, STALE_FIX_MS } from "@/lib/locationFreshness";
 
 const NOW = Date.parse("2026-08-10T02:00:00.000Z");
 
@@ -71,4 +71,13 @@ describe("formatAge", () => {
     expect(formatAge(90_000)).toBe("1 min ago");
     expect(formatAge(3 * 3_600_000)).toBe("3h ago");
   });
+});
+
+it("keeps the accuracy and unit together on a preview ticket without changing stale or ordinary wording", () => {
+  const fix = { fixAtMs: NOW, nowMs: NOW, permission: "granted" as const, accuracyMetres: 16 };
+  const live = classifyLocation(fix);
+  expect(positionLabel(live, true)).toBe("Live · updated 0s ago · within 16\u00a0m");
+  expect(positionLabel(live, false)).toBe(live.label);
+  const stale = classifyLocation({ ...fix, nowMs: NOW + STALE_FIX_MS });
+  expect(positionLabel(stale, true)).toBe(stale.label);
 });

@@ -35,13 +35,13 @@ describe("Navigate placement", () => {
 
   it("keeps Maps off the trip panel while the package is held at the shop", () => {
     expect(read("components/TripPanel.tsx")).toMatch(
-      /directions=\{phase === "pickup_blocked" \? undefined : directions\}/,
+      /directions=\{phase === "pickup_blocked" \|\| \(reviewing && !stop\) \? undefined : directions\}/,
     );
   });
 
   it("keeps Maps off Trip details' card while the package is held at the shop", () => {
     expect(read("app/trip/details.tsx")).toMatch(
-      /phase !== "pickup_blocked" \? \(\s*<NavigateButton order=\{trip\} stopKind=\{heading\.cardKind\} \/>/,
+      /phase !== "pickup_blocked" \? \(\s*<NavigateButton order=\{trip\} stopKind=\{heading\.cardKind\} returning=\{heading\.returning\} \/>/,
     );
   });
 });

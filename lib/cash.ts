@@ -28,9 +28,22 @@ export function isCashOrder(order: Pick<Order, "cash"> | null | undefined): bool
   return order?.cash?.method === "cash";
 }
 
+/** The sale stays cash for idempotency, but a paid redelivery carries no cash. */
+export function isCashTrip(order: Pick<Order, "cash" | "activeTrip"> | null | undefined): boolean {
+  return isCashOrder(order) && order?.activeTrip?.kind !== "redelivery";
+}
+
+/** Both accept paths require a retry key. Only the original leg needs cash in hand. */
+export function cashAcceptance(order: Pick<Order, "cash" | "activeTrip">, offerId: string) {
+  return {
+    idempotencyKey: cashAcceptKey(offerId),
+    ...(isCashTrip(order) ? { shopCashConfirmed: true as const } : {}),
+  };
+}
+
 /** The server's four figures, or null when this order is not cash or the rider may not see them. */
-export function cashAmountsOf(order: Pick<Order, "cash" | "cashAmounts"> | null | undefined): CashAmounts | null {
-  if (!order || !isCashOrder(order)) return null;
+export function cashAmountsOf(order: Pick<Order, "cash" | "cashAmounts" | "activeTrip"> | null | undefined): CashAmounts | null {
+  if (!order || !isCashTrip(order)) return null;
   const amounts = order.cashAmounts;
   if (!amounts) return null;
   const whole = [amounts.shopMinor, amounts.collectMinor, amounts.gridgoMinor, amounts.riderMinor];
@@ -80,23 +93,54 @@ export function shopCashConfirmLabel(amounts: CashAmounts): string {
   return `I have ${formatPhp(amounts.shopMinor)} in cash to pay the shop`;
 }
 
+/** Only this session's accepted report or reconciled read can redirect a
+ * rider. The stored timestamps alone cannot rule out a later rejection. */
+export function currentNoShowReport(
+  order: Pick<Order, "cash">,
+  record: CashNoShowLike | undefined,
+  applied: number | undefined,
+): boolean {
+  return Boolean(record?.reportedAtMs) && order.cash?.status !== "collected"
+    && applied != null && applied >= (order.cash?.version ?? 0);
+}
+
 /** What accepting does to the wallet, said before the tap. */
 export function walletHoldLine(amounts: CashAmounts, receiver: "client" | "host" = "client"): string {
   return `Accepting holds ${formatPhp(amounts.gridgoMinor)} of your wallet as GRIDGO's share. It is taken when you collect the ${receiver}'s cash, and released if the job does not go ahead.`;
 }
 
+/** A report alone does not close the client tracking window. */
+export function returnInstruction(order: Order) {
+  const visible = order.fulfillmentMode === "delivery" && !order.deliveryEvidence?.recordedAt;
+  return "Take the package to Operations at GRIDGO Office. Do not collect cash."
+    + (visible ? " The client may still see your location." : "");
+}
+
+/** A returned advance and a credited fare are separate wallet entries. Never infer
+ * the rider's credit from the gross fee, a submitted repayment or a new leg. */
+export function returnFare(order: Pick<Order, "state" | "cash" | "activeTrip" | "cashAmounts">) {
+  if (!isCashTrip(order)) return null;
+  if (order.cash?.status === "no_show_repaid") {
+    return { label: "Fare credited", minor: cashAmountsOf(order)?.riderMinor ?? null };
+  }
+  if (order.cash?.status === "online_repayment_required") return { label: "Fare pending", minor: null };
+  if (order.state === "awaiting_collection") return { label: "Check Wallet", minor: null };
+  return null;
+}
+
 /** Where an assigned cash job stands, from `GET /orders/:id/cash`. */
-export type CashStage = "pay_shop" | "carry" | "collected" | "returned" | "none";
+export type CashStage = "pay_shop" | "carry" | "collected" | "returning" | "checking" | "returned" | "none";
 
 export function cashStage(
-  order: Pick<Order, "cash" | "state"> | null | undefined,
-  detail: Pick<OrderCashDetail, "shopPaidAt" | "collectedAt" | "noShowApprovedAt"> | null | undefined,
+  order: Pick<Order, "cash" | "state" | "activeTrip"> | null | undefined,
+  detail: Pick<OrderCashDetail, "shopPaidAt" | "collectedAt" | "noShowApprovedAt" | "noShowReportedAt"> | null | undefined,
 ): CashStage {
-  if (!order || !isCashOrder(order)) return "none";
-  if (order.cash?.status === "online_repayment_required" || order.cash?.status === "no_show_repaid") return "returned";
+  if (!order || !isCashTrip(order)) return "none";
+  if (order.state === "awaiting_collection" || order.cash?.status === "online_repayment_required" || order.cash?.status === "no_show_repaid") return "returned";
   if (!detail) return "none";
   if (detail.noShowApprovedAt) return "returned";
   if (detail.collectedAt) return "collected";
+  if (detail.noShowReportedAt) return "returning";
   if (!detail.shopPaidAt) return order.state === "rider_assigned" ? "pay_shop" : "none";
   return "carry";
 }
@@ -297,7 +341,7 @@ export function noShowFromServer(
 ): { kind: "keep" } | { kind: "clear" } | { kind: "adopt"; record: CashNoShowLike } {
   if (!order || !detail) return { kind: "keep" };
   const mine = Boolean(riderId) && order.riderId === riderId && ACTIVE_DELIVERY.has(order.state);
-  if (!mine || detail.collectedAt || detail.noShowApprovedAt || order.cash?.status === "online_repayment_required") {
+  if (!mine || detail.collectedAt || detail.noShowApprovedAt || order.cash?.status === "online_repayment_required" || order.cash?.status === "no_show_repaid" || order.cash?.status === "collected") {
     return local ? { kind: "clear" } : { kind: "keep" };
   }
   const knowsReport = "noShowReportedAt" in detail;

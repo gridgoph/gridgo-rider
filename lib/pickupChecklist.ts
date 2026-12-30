@@ -146,9 +146,31 @@ const UNPACKED_WORDING: Partial<
 /** The six as this job's counter words them. Legacy unless the server says otherwise. */
 export function pickupChecksFor(
   flow: HandoverFlow | null | undefined,
+  office = false,
 ): readonly PickupCheckDefinition[] {
-  if (flow !== "rider_packs") return PICKUP_CHECKS;
-  return PICKUP_CHECKS.map((check) => ({ ...check, ...UNPACKED_WORDING[check.code] }));
+  const packs = flow === "rider_packs";
+  const checks = packs
+    ? PICKUP_CHECKS.map((check) => ({ ...check, ...UNPACKED_WORDING[check.code] }))
+    : PICKUP_CHECKS;
+  if (!office) return checks;
+  // Only the physical handover changes. The original shop still owns its
+  // invoice and the server still expects the same six codes.
+  return checks.map((check) => {
+    switch (check.code) {
+      case "quantity_match":
+        return { ...check, verify: packs
+          ? "Count every piece unpacked with office staff against the order ticket."
+          : "Count every piece with office staff against the order ticket." };
+      case "packaging_integrity":
+        return packs ? { ...check, verify: "The box, wrap or bag is ready and strong enough for the ride. Nothing is packed yet." } : check;
+      case "supplier_sign_off":
+        return packs
+          ? { ...check, verify: "Office staff agree these are the right pieces. They pack them in front of you, then sign on your phone.", failure: "office staff did not agree to the check" }
+          : { ...check, label: "Office staff sign off", verify: "Office staff agree to hand over the job and sign on your phone.", failure: "office staff did not sign" };
+      default:
+        return check;
+    }
+  });
 }
 
 /**
@@ -171,7 +193,7 @@ export type PickupCheckGroup = {
   codes: readonly PickupCheckCode[];
 };
 
-export function pickupCheckGroups(flow: HandoverFlow | null | undefined): readonly PickupCheckGroup[] {
+export function pickupCheckGroups(flow: HandoverFlow | null | undefined, office = false): readonly PickupCheckGroup[] {
   const packs = flow === "rider_packs";
   return [
     { key: "count", title: "Count", detail: "Every piece, against the order.", codes: ["quantity_match"] },
@@ -185,7 +207,11 @@ export function pickupCheckGroups(flow: HandoverFlow | null | undefined): readon
     {
       key: "packed",
       title: "Packaged and photographed",
-      detail: packs
+      detail: office
+        ? packs
+          ? "Watch office staff pack the job, photograph it, then ask them to sign."
+          : "Office staff sign on your phone with the package in front of you."
+        : packs
         ? "Next, the shop packs these in front of you, you photograph the packed job, and the shop signs."
         : "Next, the shop signs the handover on your phone, with the package in front of you.",
       codes: ["packaging_integrity", "supplier_sign_off"],
@@ -210,8 +236,9 @@ export const EMPTY_ANSWERS: ChecklistAnswers = {
 export function checkDefinition(
   code: PickupCheckCode,
   flow: HandoverFlow | null = null,
+  office = false,
 ): PickupCheckDefinition {
-  const checks = pickupChecksFor(flow);
+  const checks = pickupChecksFor(flow, office);
   return checks.find((check) => check.code === code) ?? checks[0];
 }
 
@@ -259,10 +286,11 @@ export function checklistBlockReason(
   answers: ChecklistAnswers,
   failure: { note: string; evidenceStored: boolean },
   flow: HandoverFlow | null = null,
+  office = false,
 ): string | null {
   const unanswered = unansweredCodes(answers);
   if (unanswered.length === 1) {
-    return `One check left: ${checkDefinition(unanswered[0], flow).label.toLowerCase()}.`;
+    return `One check left: ${checkDefinition(unanswered[0], flow, office).label.toLowerCase()}.`;
   }
   if (unanswered.length > 1) {
     return `${unanswered.length} checks left to answer.`;
@@ -282,9 +310,11 @@ export function checklistBlockReason(
 export function checklistActionLabel(
   answers: ChecklistAnswers,
   flow: HandoverFlow | null = null,
+  office = false,
 ): string {
   if (!allAnswered(answers)) return "Confirm all six checks";
   if (!allPassed(answers)) return "Do not transport — escalate this";
+  if (office) return flow === "rider_packs" ? "Next, office staff pack" : "Next, office staff sign";
   return flow === "rider_packs" ? "All six pass — shop packs next" : "All six pass — supplier signs next";
 }
 
@@ -303,9 +333,13 @@ export function checklistConsequence(
   answers: ChecklistAnswers,
   countProblem: string | null = null,
   flow: HandoverFlow | null = null,
+  office = false,
 ): string | null {
   if (!allAnswered(answers)) return null;
   if (allPassed(answers)) {
+    if (office) return flow === "rider_packs"
+      ? "GRIDGO records the check. Watch office staff pack the job, photograph it, then ask them to sign."
+      : "Nothing is recorded yet. Office staff must sign on your phone before you take the package.";
     return flow === "rider_packs"
       ? "GRIDGO records the check. Nothing moves yet: the shop packs it in front of you, you photograph it, then they sign."
       : "Nothing is recorded yet. Next, the supplier signs on your phone — that is what makes the package yours to carry.";
@@ -315,9 +349,9 @@ export function checklistConsequence(
     failed.length === 1
       ? failed[0] === "quantity_match" && countProblem
         ? countProblem
-        : checkDefinition(failed[0], flow).failure
+        : checkDefinition(failed[0], flow, office).failure
       : `${failed.length} problems you found`;
-  return `The package stays at the shop. GRIDGO logs that ${which}, alerts Operations and the founder, and tells you when to move.`;
+  return `The package stays at ${office ? "GRIDGO Office" : "the shop"}. GRIDGO logs that ${which}, alerts Operations and the founder, and tells you when to move.`;
 }
 
 /** Plain-language summary of a recorded checklist, for the trip screen. */

@@ -1,6 +1,8 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useRouter, type Href } from "expo-router";
 import { memo } from "react";
-import { CircleAlert, MessageSquare, Navigation, Phone, type LucideIcon } from "lucide-react-native";
+import { CircleAlert, FileText, MessageSquare, Navigation, Phone, type LucideIcon } from "lucide-react-native";
 import { Text, View } from "react-native";
 import { Pressable } from "@/components/Pressable";
 
@@ -12,17 +14,21 @@ import { isHomePrinter } from "@/lib/homePrinter";
 import { callWindow, pairOfParty } from "@/lib/orderCalls";
 import { openNavigation, type NavigationHandoff } from "@/lib/mapsNavigation";
 import { pickupChatOf, pickupChatRoute } from "@/lib/pickupChat";
+import { isOfficeDestination, isOfficePickup, type TripStopFields } from "@/lib/tripNav";
 import type { TripChatParty } from "@/lib/tripChat";
 import { useCall } from "@/store/call";
 
 type Props = {
-  trip: Pick<Order, "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & Partial<Pick<Order, "printerType" | "supplierContact">>;
-  /** Who is at the stop: the shop until pick-up, the client after. */
+  trip: Pick<Order, "id" | "state" | "deliveryChat" | "pickupChat" | "groupOrder"> & TripStopFields;
+  /** The contact can be different from the destination, especially on hub jobs. */
   party: TripChatParty;
+  returning?: boolean;
   /** The hand-off to the rider's maps app; omit to leave Navigate off the bar. */
   directions?: NavigationHandoff | null;
   /** Give the trip actions two rows at large text sizes. */
   wrap?: boolean;
+  onTurns?: () => void;
+  onDetails?: () => void;
 };
 
 /**
@@ -33,10 +39,12 @@ type Props = {
  *
  * Memoised: typing on a proof step re-renders the screen around it, and this has nothing new to draw.
  */
-export const ContactBar = memo(function ContactBar({ trip, party, directions, wrap }: Props) {
+export const ContactBar = memo(function ContactBar({ trip, party, returning, directions, wrap, onTurns, onDetails }: Props) {
   const router = useRouter();
   // A group order is handed to its host, the only member calls and chat reach.
   const who = party === "shop" ? (isHomePrinter(trip) ? "the home printer" : "the shop") : `the ${receiverWord(trip)}`;
+  const office = party === "shop" ? isOfficePickup(trip) : isOfficeDestination(trip);
+  const destination = returning || office ? "GRIDGO Office" : who;
   const chatOpen = party === "shop" ? Boolean(pickupChatOf(trip)) : Boolean(deliveryChatOf(trip));
   const callOpen = callWindow(trip, party).open;
 
@@ -47,19 +55,20 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions, wr
     router.push(`/call?orderId=${encodeURIComponent(trip.id)}&pair=${pairOfParty(party)}` as Href);
   }
 
+  const callButton = <QuickAction wrap={wrap} icon={Phone} label="Call" spoken={`Call ${who}`} disabled={!callOpen} onPress={call} />;
   return (
     <View className={wrap ? "flex-row flex-wrap gap-2" : "flex-row gap-2"}>
       {directions !== undefined ? (
         <QuickAction
           wrap={wrap}
           icon={Navigation}
-          label="Navigate"
-          spoken={`Navigate to ${who} in your maps app`}
+          label={onTurns ? "Turns" : "Navigate"}
+          spoken={onTurns ? `Turns to ${destination}` : `Navigate to ${destination} in your maps app`}
           disabled={!directions}
-          onPress={() => directions && void openNavigation(directions).catch(() => undefined)}
+          onPress={onTurns ?? (() => directions && void openNavigation(directions).catch(() => undefined))}
         />
       ) : null}
-      <QuickAction wrap={wrap} icon={Phone} label="Call" spoken={`Call ${who}`} disabled={!callOpen} onPress={call} />
+      {!onDetails ? callButton : null}
       <QuickAction
         wrap={wrap}
         icon={MessageSquare}
@@ -68,13 +77,18 @@ export const ContactBar = memo(function ContactBar({ trip, party, directions, wr
         disabled={!chatOpen}
         onPress={() => router.push(party === "shop" ? pickupChatRoute(trip.id) : deliveryChatRoute(trip.id))}
       />
-      <QuickAction
+      {onDetails ? (
+        <>
+          {callButton}
+          <QuickAction wrap={wrap} icon={FileText} label="Details" spoken="Trip details" onPress={onDetails} />
+        </>
+      ) : <QuickAction
         wrap={wrap}
         icon={CircleAlert}
         label="Problem"
         spoken="Report a problem to GRIDGO Operations"
         onPress={() => router.push("/chat" as Href)}
-      />
+      />}
     </View>
   );
 });
@@ -94,6 +108,9 @@ function QuickAction({
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const preview = useDesignPreview();
+  const sticker = Icon === Phone ? "h-call" : Icon === MessageSquare ? "h-chat" :
+    Icon === Navigation ? "h-navigate" : Icon === FileText ? "h-details" : "h-headset";
   const colors = useThemeColors();
   // Leave room for the gap, then share the remaining width equally.
   const layout = wrap ? "grow basis-[45%]" : "flex-1";
@@ -111,7 +128,9 @@ function QuickAction({
       }
       style={({ pressed }) => (pressed ? { opacity: 0.7 } : undefined)}
     >
-      <Icon size={20} color={disabled ? colors.textMuted : colors.textPrimary} strokeWidth={2} />
+      {preview ? (
+        <View className={disabled ? "opacity-50" : undefined}><Sticker name={sticker} size={26} /></View>
+      ) : <Icon size={20} color={disabled ? colors.textMuted : colors.textPrimary} strokeWidth={2} />}
       <Text className={disabled ? "text-caption text-text-muted" : "text-caption font-bold text-text-primary"}>
         {label}
       </Text>

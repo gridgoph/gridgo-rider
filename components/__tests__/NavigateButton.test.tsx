@@ -9,6 +9,7 @@ import { copyAddress } from "@/lib/copyAddress";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import { googleMapsDirectionsUrl, navigationHandoff, openNavigation } from "@/lib/mapsNavigation";
 import { nextStop } from "@/lib/tripNav";
+import { redelivery } from "@/test/redelivery";
 import { useSession } from "@/store/session";
 
 jest.mock("@/lib/copyAddress", () => ({ copyAddress: jest.fn() }));
@@ -47,6 +48,17 @@ it.each(["pickup_checks", "delivery_proof"] as const)("navigates to the active c
   await fireEvent.press(screen.getByRole("button", { name: "Navigate in your maps app" }));
   const point = stop.cardKind === "pickup" ? order.pickup! : order.dropoff!;
   expect(Linking.openURL).toHaveBeenCalledWith(navigationHandoff(point)!.primary);
+});
+
+it.each([
+  [{ ...order, fulfillmentMode: "pickup" }, "pickup", "AT THE SHOP"],
+  [{ ...order, fulfillmentMode: "pickup" }, "dropoff", "AT GRIDGO OFFICE"],
+  [{ ...order, ...redelivery }, "pickup", "AT GRIDGO OFFICE"],
+  [{ ...order, ...redelivery }, "dropoff", "AT THE DOOR"],
+  [{ ...order, dropoff: GRIDGO_OFFICE }, "dropoff", "AT THE DOOR"],
+] as const)("names the proof stop on %j at %s", async (job, stopKind, heading) => {
+  await render(<TripStepHeader order={job} stopKind={stopKind} stopLabel="Stop" />);
+  expect(screen.getByText(heading)).toBeTruthy();
 });
 
 it("uses the map's GRIDGO Office pin for a collection job", async () => {

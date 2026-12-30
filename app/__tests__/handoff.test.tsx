@@ -1,9 +1,11 @@
+import { redelivery } from "@/test/redelivery";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import type { Order } from "@/lib/api";
 import type { SignatureStroke } from "@/lib/signature";
 import { useActiveTrip } from "@/store/activeTrip";
-import { useTripProof } from "@/store/tripProof";
+import { pickupDraftKey, useTripProof } from "@/store/tripProof";
 
 const mockRouter = {
   back: jest.fn(),
@@ -139,6 +141,7 @@ const atShop: Order = {
   clientId: "user_client",
   supplierId: "user_supplier",
   riderId: "user_rider",
+  riderAssignedAt: "2026-09-19T07:00:00.000Z",
   state: "rider_assigned",
   productId: "prod",
   title: "Tarpaulin 3×6 ft",
@@ -175,11 +178,13 @@ const allSix = {
   supplier_sign_off: true,
 };
 
-function draftAllPassed() {
+const shopKey = pickupDraftKey(atShop, atShop.riderId)!;
+
+function draftAllPassed(key = shopKey) {
   useTripProof.setState({
     hydrated: true,
     checklists: {
-      ord_1: {
+      [key]: {
         answers: { ...allSix },
         failureNote: "",
         updatedAt: "2026-09-19T07:24:00.000Z",
@@ -209,6 +214,65 @@ describe("the supplier signs on the rider's phone", () => {
     useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });
     draftAllPassed();
     storedUpload();
+  });
+
+  it("rejects an unscoped draft saved by a stale screen after reassignment", async () => {
+    const reassigned = {
+      ...atShop,
+      riderAssignedAt: "2026-09-19T07:23:00.000Z",
+      pickupCountItems: [{ lineItemId: "cards", itemName: "Cards", expectedQuantity: 200 }],
+    };
+    api.getOrder.mockResolvedValue(reassigned);
+    useTripProof.setState({ hydrated: true, checklists: {
+      ord_1: {
+        answers: allSix,
+        counts: { cards: 200 },
+        failureNote: "",
+        updatedAt: "2026-09-19T07:24:00.000Z",
+        completedAt: "2026-09-19T07:24:00.000Z",
+        signature: {
+          signerName: "Prior counter", strokes: [[{ x: 0, y: 0 }, { x: 150, y: 10 }]],
+          padWidth: 300, storedFileId: "fil_prior",
+        },
+      },
+    } });
+    await render(<HandoffSignatureScreen />);
+    await screen.findByText("The six checks come first");
+    expect(useTripProof.getState().getChecklist(pickupDraftKey(reassigned, reassigned.riderId)!)).toBeNull();
+    expect(screen.queryByText("Supplier signs here")).toBeNull();
+    expect(api.submitPickupChecklist).not.toHaveBeenCalled();
+  });
+
+  it("does not migrate original checks predating a new assignment", async () => {
+    draftAllPassed("ord_1");
+    api.getOrder.mockResolvedValue({ ...atShop, riderAssignedAt: "2026-09-19T08:00:00.000Z" });
+    await render(<HandoffSignatureScreen />);
+    await screen.findByText("The six checks come first");
+    expect(screen.queryByText("Supplier signs here")).toBeNull();
+  });
+
+  it.each([true, false])("cannot use original checks or an attached signature for office handoff, preview %s", async (preview) => {
+    draftAllPassed("ord_1");
+    useTripProof.getState().saveSignature("ord_1", { signerName: "Counter", storedFileId: "fil_shop" });
+    api.getOrder.mockResolvedValue({ ...atShop, ...redelivery });
+    await render(<DesignPreview.Provider value={preview}><HandoffSignatureScreen /></DesignPreview.Provider>);
+    await screen.findByText("The six checks come first");
+    expect(screen.queryByText("Office staff sign here")).toBeNull();
+    expect(api.confirmPickup).not.toHaveBeenCalled();
+    expect(api.submitPickupChecklist).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("asks office staff to sign a legacy redelivery without suggesting the shop contact, preview %s", async (preview) => {
+    draftAllPassed(pickupDraftKey({ ...atShop, ...redelivery }, atShop.riderId)!);
+    api.getOrder.mockResolvedValue({ ...atShop, ...redelivery });
+    await render(<DesignPreview.Provider value={preview}><HandoffSignatureScreen /></DesignPreview.Provider>);
+    await screen.findByText("Office staff sign here");
+    const field = screen.getByLabelText("Name of the person who handed the job over");
+    expect(field.props.value).toBe("");
+    expect(screen.getByLabelText("Office staff sign off: passed")).toBeTruthy();
+    await fireEvent.changeText(field, "Desk");
+    expect(screen.getByText("Ask office staff to sign above.")).toBeTruthy();
+    expect(doneButton()).toBeDisabled();
   });
 
   it("shows the six passed checks, addresses the supplier, and prefills the signer", async () => {
@@ -358,7 +422,7 @@ describe("the supplier signs on the rider's phone", () => {
     // Custody moved: the trip adopts the order, the draft is gone, and the
     // screen steps back to the trip.
     expect(useActiveTrip.getState().order?.state).toBe("picked_up");
-    expect(useTripProof.getState().getChecklist("ord_1")).toBeNull();
+    expect(useTripProof.getState().getChecklist(shopKey)).toBeNull();
     expect(mockRouter.back).toHaveBeenCalled();
   });
 
@@ -376,10 +440,10 @@ describe("the supplier signs on the rider's phone", () => {
     await screen.findByText("Handoff not recorded");
     expect(screen.queryByText(/pickup_checklist_not_available/)).toBeNull();
     expect(useActiveTrip.getState().order?.state).toBe("rider_assigned");
-    expect(useTripProof.getState().getChecklist("ord_1")?.answers).toEqual(allSix);
+    expect(useTripProof.getState().getChecklist(shopKey)?.answers).toEqual(allSix);
     // The server confirmed the file, so a retry names it instead of asking
     // the supplier to sign twice.
-    expect(useTripProof.getState().getChecklist("ord_1")?.signature?.storedFileId).toBe("fil_sig");
+    expect(useTripProof.getState().getChecklist(shopKey)?.signature?.storedFileId).toBe("fil_sig");
     expect(mockRouter.back).not.toHaveBeenCalled();
   });
 
@@ -387,7 +451,7 @@ describe("the supplier signs on the rider's phone", () => {
     useTripProof.setState({
       hydrated: true,
       checklists: {
-        ord_1: {
+        [shopKey]: {
           answers: { ...allSix },
           failureNote: "",
           updatedAt: "2026-09-19T07:24:00.000Z",
@@ -423,7 +487,7 @@ describe("the supplier signs on the rider's phone", () => {
     useTripProof.setState({
       hydrated: true,
       checklists: {
-        ord_1: {
+        [shopKey]: {
           // The quantity answer is read off the count, not from a tap.
           answers: { ...allSix, quantity_match: null },
           counts: { cline_cards: 200, cline_flyers: 50 },
@@ -499,7 +563,7 @@ describe("the supplier signs on the rider's phone", () => {
     useTripProof.setState({
       hydrated: true,
       checklists: {
-        ord_1: {
+        [shopKey]: {
           answers: { ...allSix },
           counts: { cline_cards: 180 },
           failureNote: "",
@@ -517,7 +581,7 @@ describe("the supplier signs on the rider's phone", () => {
     useTripProof.setState({
       hydrated: true,
       checklists: {
-        ord_1: {
+        [shopKey]: {
           answers: { ...allSix, visible_defects: null },
           failureNote: "",
           updatedAt: "2026-09-19T07:24:00.000Z",

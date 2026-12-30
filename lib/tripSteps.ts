@@ -1,7 +1,8 @@
 import type { DeliveryMilestone, Order } from "@/lib/api";
 import { formatPhp } from "@/lib/api";
-import { cashAmountsOf, type CashStage } from "@/lib/cash";
-import { endsAtOffice, type TripPhase } from "@/lib/riderOrder";
+import { cashAmountsOf, returnFare, returnInstruction, type CashStage } from "@/lib/cash";
+import { endsAtOffice, isPickupCleared, type TripPhase } from "@/lib/riderOrder";
+import { isOfficeDestination, isOfficePickup } from "@/lib/tripNav";
 import { receiverWord } from "@/lib/groupOrder";
 import { isHomePrinter } from "@/lib/homePrinter";
 
@@ -62,7 +63,10 @@ export function currentTripStep(
     case "pickup_checks": {
       // A checklist record (a resolved escalation, say) means the counter has
       // already been reached once on this assignment.
-      const started = Boolean(order.pickupChecklist) || atShopRecorded(order) || local.shop;
+      // The first leg's passed checklist stays on a re-offered cash order.
+      const office = order.activeTrip?.kind === "redelivery";
+      const previousPickup = office && isPickupCleared(order);
+      const started = (Boolean(order.pickupChecklist) && !previousPickup) || (!office && atShopRecorded(order)) || local.shop;
       return started ? "check" : "to_shop";
     }
     case "pickup_pack":
@@ -82,10 +86,18 @@ export function currentTripStep(
 
 export type TripRailStep = { key: TripStepKey; label: string; status: TripStepStatus };
 
-export function tripRail(step: TripStepKey | "done" | null, held = false): TripRailStep[] {
+export function tripRail(
+  step: TripStepKey | "done" | null,
+  held = false,
+  officePickup = false,
+  officeDropoff = false,
+): TripRailStep[] {
   const index = step === "done" ? TRIP_STEPS.length : step ? TRIP_STEPS.findIndex((s) => s.key === step) : -1;
   return TRIP_STEPS.map((s, i) => ({
     ...s,
+    label: (s.key === "to_shop" && officePickup) || (s.key === "to_client" && officeDropoff)
+      ? "To office"
+      : s.key === "hand_over" && officeDropoff ? "Drop off" : s.label,
     status: i < index ? "done" : i === index ? (held ? "held" : "now") : "upcoming",
   }));
 }
@@ -100,6 +112,7 @@ export function tripRail(step: TripStepKey | "done" | null, held = false): TripR
  * `none` is a hold: nothing the rider can tap moves this job.
  */
 export type TripStepAction =
+  | { kind: "refresh"; label: string }
   | { kind: "arrive_shop"; label: string }
   | { kind: "arrive_destination"; label: string; then: "/trip/delivery" }
   | {
@@ -115,12 +128,16 @@ export function tripStepAction(
   step: TripStepKey | "done" | null,
   cash: CashStage = "none",
 ): TripStepAction {
-  const office = endsAtOffice(order);
+  if (step !== "done" && (cash === "returning" || cash === "checking" || cash === "returned")) {
+    return { kind: "refresh", label: cash === "returning" ? "Check return status" : "Check trip status" };
+  }
+  const office = isOfficeDestination(order);
+  const redelivery = isOfficePickup(order);
   // A home printer is someone's home, not a shop: the same steps, said as such.
   const home = isHomePrinter(order);
   switch (step) {
     case "to_shop":
-      return { kind: "arrive_shop", label: home ? "I'm at the home printer" : "I'm at the shop" };
+      return { kind: "arrive_shop", label: redelivery ? "I'm at GRIDGO Office" : home ? "I'm at the home printer" : "I'm at the shop" };
     case "check":
       // A cash job pays the shop first: the server refuses the checks until it has the receipt.
       if (cash === "pay_shop" && phase === "pickup_checks") {
@@ -128,10 +145,10 @@ export function tripStepAction(
       }
       if (phase === "pickup_pack") return { kind: "open", label: "Photograph the packed job", route: "/trip/pack" };
       if (phase === "pickup_sign") {
-        return { kind: "open", label: home ? "Printer signs the handoff" : "Shop signs the handoff", route: "/trip/handoff" };
+        return { kind: "open", label: redelivery ? "Get the handoff signature" : home ? "Printer signs the handoff" : "Shop signs the handoff", route: "/trip/handoff" };
       }
       if (phase === "pickup_checks") {
-        return { kind: "open", label: home ? "Start the pickup check" : "Start the shop check", route: "/trip/pickup" };
+        return { kind: "open", label: home || redelivery ? "Start the pickup check" : "Start the shop check", route: "/trip/pickup" };
       }
       return { kind: "none" };
     case "to_client":
@@ -142,7 +159,7 @@ export function tripStepAction(
         then: "/trip/delivery",
       };
     case "hand_over":
-      if (cash === "carry" && !office) return { kind: "open", label: "Collect cash and sign", route: "/trip/delivery" };
+      if (cash === "carry" && !endsAtOffice(order)) return { kind: "open", label: "Collect cash and sign", route: "/trip/delivery" };
       return { kind: "open", label: office ? "Drop it off" : "Hand over and sign", route: "/trip/delivery" };
     default:
       return { kind: "none" };
@@ -156,22 +173,33 @@ export function tripStepNote(
   step: TripStepKey | "done" | null,
   cash: CashStage = "none",
 ): string | null {
-  const office = endsAtOffice(order);
+  const office = isOfficeDestination(order);
   const amounts = cashAmountsOf(order);
   // A group order is handed to its host, who pays any cash for the whole group.
   const who = receiverWord(order);
-  if (cash === "returned") return "Back at GRIDGO Office. Your shop payment is back in your wallet.";
+  if (isOfficePickup(order)) {
+    if (step === "to_shop") return "Pick up the prepaid redelivery at GRIDGO Office.";
+    if (step === "check") {
+      if (phase === "pickup_blocked") return "Leave the package at GRIDGO Office and wait for Operations.";
+      if (phase === "pickup_pack") return "Watch the package being packed, then photograph it.";
+      if (phase === "pickup_sign") return "Ask the person handing you the package to sign.";
+      return "Count and check every piece at GRIDGO Office before pickup.";
+    }
+  }
+  if (cash === "returning") return `No-show reported. ${returnInstruction(order)}`;
+  if (cash === "checking") return "Checking the cash record. Keep the package with you.";
+  if (cash === "returned") return `Returned to GRIDGO Office. Your shop payment is back in your wallet. ${returnFare(order)?.label ?? "Check Wallet"}.`;
   if (cash === "pay_shop" && step === "check" && phase === "pickup_checks") {
     return amounts
       ? `Pay the shop exactly ${formatPhp(amounts.shopMinor)} in cash and photograph its receipt. Then check the job.`
       : "Pay the shop its exact price in cash and photograph its receipt. Then check the job.";
   }
-  if (cash === "carry" && step === "to_client" && !office && amounts) {
+  if (cash === "carry" && step === "to_client" && !endsAtOffice(order) && amounts) {
     return who === "host"
       ? `Ride to the host. They pay exactly ${formatPhp(amounts.collectMinor)} in cash for the whole group.`
       : `Ride to the client. At the door you collect exactly ${formatPhp(amounts.collectMinor)} in cash.`;
   }
-  if (cash === "carry" && step === "hand_over" && !office) {
+  if (cash === "carry" && step === "hand_over" && !endsAtOffice(order)) {
     return amounts
       ? `Collect exactly ${formatPhp(amounts.collectMinor)} in cash${who === "host" ? " from the host, for the whole group" : ""}. Then the ${who} signs the receipt on your phone.`
       : `Collect the ${who}'s exact total in cash. Then they sign the receipt on your phone.`;

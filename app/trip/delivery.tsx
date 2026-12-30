@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, View } from "react-native";
@@ -8,12 +9,14 @@ import { ExactCash } from "@/components/CashSlip";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { DeliveryPinDetails } from "@/components/DeliveryPinDetails";
 import { EvidenceCapture } from "@/components/EvidenceCapture";
+import { NavigateButton } from "@/components/NavigateButton";
 import { FormScroll } from "@/components/FormScroll";
 import { BackupReceiverRow } from "@/components/BackupReceiverRow";
 import { GroupOrderTag } from "@/components/GroupOrderTag";
 import { HandoffReminderCard } from "@/components/HandoffReminderCard";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { HandoverCodePrompt, HandoverCodeRow } from "@/components/HandoverCodePrompt";
+import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ReceiptReminder } from "@/components/ReceiptReminder";
@@ -30,8 +33,7 @@ import { useAcknowledgementReceipt } from "@/hooks/useAcknowledgementReceipt";
 import { useHandoverCode } from "@/hooks/useHandoverCode";
 import { useNextStepScroll } from "@/hooks/useNextStepScroll";
 import { useGroupBackup } from "@/hooks/useGroupBackup";
-import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
-import { useOrderCash } from "@/hooks/useOrderCash";
+import { useCashJourney } from "@/hooks/useCashJourney";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
@@ -62,8 +64,8 @@ import {
   isBalanceConfirmed,
   owesAcknowledgementReceipt,
 } from "@/lib/riderOrder";
-import { riderRefusal, type RiderRefusal } from "@/lib/riderRefusals";
-import { cashAmountsOf, isCashOrder, newIdempotencyKey } from "@/lib/cash";
+import { pickupUpload, refusalText, riderRefusal, type RiderRefusal } from "@/lib/riderRefusals";
+import { cashAmountsOf, isCashOrder, isCashTrip, newIdempotencyKey } from "@/lib/cash";
 import { groupOrderOf, receiverWord } from "@/lib/groupOrder";
 import { useActiveTrip } from "@/store/activeTrip";
 
@@ -123,17 +125,38 @@ const HIDDEN = { display: "none" } as const;
  * no-show screen takes over (`/trip/no-show`).
  */
 export default function DeliveryProofScreen() {
-  const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
-  const { order, setOrder, loading, error: loadError, reload } = useTripOrder(id);
+  const trip = useTripOrder(id);
+  const orderCash = useCashJourney(trip.order);
+  const reported = Boolean(orderCash.record?.reportedAtMs)
+    || orderCash.stage === "returning" || orderCash.stage === "returned";
+  return (
+    <DeliveryProofForm
+      key={JSON.stringify([id, trip.order?.activeTrip?.id, reported, orderCash.proofRevision])}
+      id={id}
+      trip={trip}
+      orderCash={orderCash}
+    />
+  );
+}
+
+function DeliveryProofForm({ id, trip, orderCash }: {
+  id: string | null;
+  trip: ReturnType<typeof useTripOrder>;
+  orderCash: ReturnType<typeof useCashJourney>;
+}) {
+  const preview = useDesignPreview();
+  const router = useRouter();
+  const { order, setOrder, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
   const needsUpdate = useCustodyNeedsUpdate(order);
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
 
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
-  const refusalAction = useRefusalAction(id, "delivery");
+  const officePickup = order?.activeTrip?.kind === "redelivery";
+  const refusalAction = useRefusalAction(id, "delivery", officePickup);
   const [storage, setStorage] = useState<"available" | "unavailable" | "unknown">("unknown");
   const [receiptHandedOver, setReceiptHandedOver] = useState(false);
   // The code as typed lives in its field (`HandoverCodeCard`). As state the
@@ -228,6 +251,9 @@ export default function DeliveryProofScreen() {
     evidence.upload.phase === "failed" ? riderRefusal(evidence.upload.code) : null,
   );
 
+  // Proof requirements follow the stored mode. Directions also cover older jobs with no mode.
+  const destination = order ? tripDestination(order) : null;
+  const officeStop = destination?.kind === "office";
   const toOffice = order ? endsAtOffice(order) : false;
   const balanceHeld = order ? !toOffice && !isBalanceConfirmed(order) : false;
   const evidenceFileId = evidence.stored.delivery_photo ?? null;
@@ -281,11 +307,9 @@ export default function DeliveryProofScreen() {
   // Hidden while the balance or the code holds the package: the rider has just
   // been told not to hand anything over, so the receipt is not held either.
   const receiptCard = Boolean(order && owesAcknowledgementReceipt(order) && !balanceHeld && !codeHeld);
-  const cashJob = order ? isCashOrder(order) : false;
+  const cashJob = isCashTrip(order);
   const amounts = cashAmountsOf(order);
-  const orderCash = useOrderCash(cashJob ? order : null);
-  const noShow = useCashNoShowRecord(cashJob ? id : null, order, orderCash.detail);
-  const noShowReported = Boolean(cashJob && noShow?.reportedAtMs);
+  const noShowReported = orderCash.hold;
   // Nothing is read for the receipt while the step shows the update instead.
   const receipt = useAcknowledgementReceipt(receiptCard && !noShowReported && !needsUpdate ? order : null, {
     onOrder: adoptOrder,
@@ -298,33 +322,6 @@ export default function DeliveryProofScreen() {
   // the receipt it issued is read back instead (`cashMark`).
   const collectedOnServer = Boolean(orderCash.detail?.collectedAt) || order?.cash?.status === "collected";
   const cashDue = cashJob && receipt.load.status === "cash_due" && !collectedOnServer;
-
-  const [previousId, setPreviousId] = useState(id);
-  if (previousId !== id) {
-    setPreviousId(id);
-    resetCode();
-    setRefusal(null);
-    setEscalated(false);
-    setEscalateError(null);
-    setSubmitError(null);
-    setReminded(false);
-    setPhotoConsent(false);
-    setPromptOpen(false);
-    setNameProblem(signerNameProblem(""));
-    setSigned(false);
-    setInked(false);
-    setSignatureUpload(UPLOAD_IDLE);
-    setSignatureFileId(null);
-    setCashReceived(false);
-    setCollectAttempt(null);
-    setDeliveryKey(null);
-  }
-
-  useEffect(() => {
-    signatureUploadRef.current = UPLOAD_IDLE;
-    signerNameRef.current = "";
-    receiptInkRef.current = null;
-  }, [id]);
 
   // The card follows the door photo: by then the package is in the client's
   // hands, which is when the lines are said.
@@ -419,7 +416,7 @@ export default function DeliveryProofScreen() {
           : null;
 
   async function collectCash() {
-    if (!order || !amounts || !orderCash.detail || !evidenceFileId || collectBlocked || busy) return;
+    if (!cashDue || noShowReported || !order || !amounts || !orderCash.detail || !evidenceFileId || collectBlocked || busy) return;
     // The same door photo is the same intent: resend the first request exactly.
     const attempt =
       collectAttempt?.body.evidenceFileId === evidenceFileId
@@ -459,7 +456,7 @@ export default function DeliveryProofScreen() {
       : receiptDeliveryHold(receipt.stage, receipt.load, who) ?? codeBlock ?? evidenceBlockReason(
           evidence.evidence,
           evidence.upload,
-          toOffice
+          officeStop
             ? "Photograph the package where you left it at the office. If the camera will not open, capture a signature instead."
             : "Photograph the package at the door. If the camera will not open, capture a signature instead.",
         ) ?? (digitalReceipt
@@ -521,7 +518,7 @@ export default function DeliveryProofScreen() {
       };
       // A cash delivery settles money, so it carries a key; the same body keeps the same key.
       const bodyText = JSON.stringify(body);
-      const key = cashJob ? (deliveryKey?.body === bodyText ? deliveryKey.key : newIdempotencyKey("delivery")) : undefined;
+      const key = isCashOrder(order) ? (deliveryKey?.body === bodyText ? deliveryKey.key : newIdempotencyKey("delivery")) : undefined;
       if (key) setDeliveryKey({ body: bodyText, key });
       const updated = key ? await api.recordDelivery(order.id, body, key) : await api.recordDelivery(order.id, body);
       // Adopted here as well, so the receipt is gone before the screen is.
@@ -545,7 +542,7 @@ export default function DeliveryProofScreen() {
       setSubmitError(
         api.tripRefusal(
           e,
-          toOffice
+          officeStop
             ? "The drop-off was not recorded. Do not leave until it shows as recorded — try again."
             : "The delivery was not recorded. Do not leave until it shows as recorded — try again.",
         ),
@@ -626,15 +623,16 @@ export default function DeliveryProofScreen() {
     <View {...followStep.stepProps("evidence")}>
       <EvidenceCapture
         key={id}
-        title={toOffice ? "Evidence at the office" : "Evidence at the door"}
+        title={officeStop ? "Evidence at the office" : "Evidence at the door"}
+        photoLabel={officeStop ? "Photo at the office" : "Photo at the door"}
         purpose="GRIDGO keeps this with the job as the record that the package was handed over."
         instruction={
-          toOffice
+          officeStop
             ? "Photograph the package where you leave it, with the shelf or counter in frame. It is both your proof the job reached GRIDGO Office and the supplier's proof the job was fulfilled."
             : "Photograph the package with the door or gate number in frame. It is both your proof of handover and the supplier's proof the job was fulfilled."
         }
         evidence={evidence.evidence}
-        upload={evidence.upload}
+        upload={pickupUpload(evidence.upload, officePickup)}
         captureError={evidence.captureError}
         cameraBlocked={evidence.cameraBlocked}
         onTakePhoto={() => void evidence.takePhoto()}
@@ -690,6 +688,25 @@ export default function DeliveryProofScreen() {
     );
   }
 
+  if (order && noShowReported) {
+    return (
+      <Screen edges={[]}>
+        <FormScroll contentClassName="gg-page gap-4 py-6" stickyActionHeight={actionBarHeight}>
+          <CashReturnNotice
+            order={order}
+            stage={orderCash.stage}
+            error={orderCash.error}
+            onRefresh={() => { void orderCash.reload(); reopenOrder(); }}
+          />
+          {orderCash.stage === "returning" ? <NavigateButton order={order} stopKind="dropoff" returning /> : null}
+        </FormScroll>
+        <StickyActionBar onHeight={setActionBarHeight}>
+          <PrimaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} size="large" />
+        </StickyActionBar>
+      </Screen>
+    );
+  }
+
   return (
     <Screen edges={[]}>
       {promptShown ? (
@@ -729,9 +746,9 @@ export default function DeliveryProofScreen() {
             />
           ) : null}
 
-          {order ? (
+          {order && destination ? (
             <>
-              <TripStepHeader order={order} stopKind="dropoff" stopLabel={tripDestination(order).label} navigate />
+              <TripStepHeader order={order} stopKind="dropoff" stopLabel={destination.label} navigate />
 
               {group ? (
                 <View className="gap-3">
@@ -740,7 +757,7 @@ export default function DeliveryProofScreen() {
                 </View>
               ) : null}
 
-              {tripDestination(order).kind === "client" ? (
+              {destination.kind === "client" ? (
                 <View className="gg-card">
                   <DeliveryPinDetails order={order} />
                 </View>
@@ -754,15 +771,6 @@ export default function DeliveryProofScreen() {
                   body="GRIDGO cannot close a delivery with a balance due until Operations has confirmed it. Do not hand the package over — call Operations, and check again once they have."
                   actionLabel="Check again"
                   onAction={() => void reload()}
-                />
-              ) : null}
-
-              {noShowReported ? (
-                <InlineNotice
-                  tone="warning"
-                  icon="clock"
-                  title="No-show reported"
-                  body="Operations has your report. Take the package to GRIDGO Office. When they confirm it is back, the shop payment returns to your wallet."
                 />
               ) : null}
 
@@ -793,7 +801,7 @@ export default function DeliveryProofScreen() {
                         onSignedChange={setSigned}
                         onInkChange={signatureChanged}
                         onDrawingChange={setDrawing}
-                        upload={signatureUpload}
+                        upload={pickupUpload(signatureUpload, officePickup)}
                         onClear={() => {
                           receiptInkRef.current = null;
                           padRef.current?.clear();
@@ -834,7 +842,7 @@ export default function DeliveryProofScreen() {
                   icon="circle-x"
                   title="Photo storage is offline"
                   body={
-                    toOffice
+                    officeStop
                       ? "Evidence cannot reach the server, so this drop-off cannot be proven yet. Do not leave the package — tell Operations."
                       : "Evidence cannot reach the server, so this delivery cannot be proven yet. Do not hand the package over — tell Operations."
                   }
@@ -842,6 +850,15 @@ export default function DeliveryProofScreen() {
               ) : null}
 
               {cashJob && (noShowReported || receipt.stage === "at_door") ? null : evidenceCard}
+
+              {preview && !cashJob && !toOffice && order.state === "out_for_delivery" ? (
+                <SecondaryButton
+                  sticker="h-headset"
+                  label={group ? "Host is not here · Chat with GRIDGO" : "Client is not here · Chat with GRIDGO"}
+                  onPress={() => router.push("/chat")}
+                  disabled={busy || escalating}
+                />
+              ) : null}
 
               {reminderCard ? (
                 <View {...followStep.stepProps("reminder")} testID="handoff-reminder-step">
@@ -860,8 +877,8 @@ export default function DeliveryProofScreen() {
                 <InlineNotice
                   tone="error"
                   icon="circle-x"
-                  title={toOffice ? "Drop-off not recorded" : "Delivery not recorded"}
-                  body={submitError.message}
+                  title={officeStop ? "Drop-off not recorded" : "Delivery not recorded"}
+                  body={refusalText(submitError, officePickup)}
                   {...refusalAction(submitError)}
                 />
               ) : null}
@@ -893,7 +910,7 @@ export default function DeliveryProofScreen() {
             label={
               busy
                 ? "Recording…"
-                : toOffice
+                : officeStop
                   ? "Confirm drop-off"
                   : withoutPackagePhoto
                     ? "Confirm delivery without the package photo"
@@ -918,7 +935,7 @@ export default function DeliveryProofScreen() {
               ? "Sending signature…"
               : signatureUpload.phase === "processing"
                 ? "Checking file…"
-                : toOffice
+                : officeStop
                   ? "Recording the drop-off…"
                   : "Recording the delivery…"
         }

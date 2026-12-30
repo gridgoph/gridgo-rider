@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Maximize2 } from "lucide-react-native";
 import { useEffect, useMemo, useRef } from "react";
 import { Text, View } from "react-native";
@@ -16,6 +17,8 @@ type Props = {
   pickupKind?: MapPinKind;
   dropoffKind?: MapPinKind;
   focus?: "pickup" | "dropoff" | null;
+  /** Refit the office return after the active delivery changed destination. */
+  returning?: boolean;
   /** GeoJSON [lon, lat] route coordinates. */
   routeCoordinates?: LonLat[];
   rider?: LatLng | null;
@@ -81,6 +84,7 @@ export function TripMap({
   pickupKind = "shop",
   dropoffKind = "client",
   focus = null,
+  returning = false,
   routeCoordinates = [],
   rider = null,
   riderAccuracy = null,
@@ -96,6 +100,7 @@ export function TripMap({
   onExpand,
   chromeLeft,
 }: Props) {
+  const preview = useDesignPreview();
   const theme = useThemeName();
   const colors = useThemeColors();
   const frameRef = useRef<MapFrameHandle>(null);
@@ -103,6 +108,7 @@ export function TripMap({
 
   const model: MapModel = useMemo(
     () => ({
+      preview,
       theme: theme === "dark" ? "dark" : "light",
       pickup: isValidLatLng(pickup) ? pickup : null,
       dropoff: isValidLatLng(dropoff) ? dropoff : null,
@@ -111,6 +117,7 @@ export function TripMap({
       pickupKind,
       dropoffKind,
       focus,
+      returning,
       routeCoordinates,
       routeColor: colors.actionYellow,
       rider: isValidLatLng(rider) ? rider : null,
@@ -130,6 +137,7 @@ export function TripMap({
     }),
     [
       theme,
+      preview,
       pickup,
       dropoff,
       pickupLabel,
@@ -137,6 +145,7 @@ export function TripMap({
       pickupKind,
       dropoffKind,
       focus,
+      returning,
       routeCoordinates,
       colors.actionYellow,
       rider,
@@ -154,7 +163,7 @@ export function TripMap({
   );
 
   // Initial HTML — rebuild when theme flips so tile set swaps cleanly.
-  const html = useMemo(() => buildMapHtml(model), [model.theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  const html = useMemo(() => buildMapHtml(model), [model.theme, model.preview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!readyRef.current) return;

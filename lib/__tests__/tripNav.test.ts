@@ -1,3 +1,6 @@
+import { redelivery } from "@/test/redelivery";
+import { arrivalCopy, shouldAnnounceArrival } from "@/lib/arrival";
+import { tripStepAction } from "@/lib/tripSteps";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import type { Order } from "@/lib/api";
 import * as api from "@/lib/api";
@@ -7,6 +10,7 @@ import {
   nextStop,
   snapRouteOrigin,
   tripDestination,
+  tripLocationAudience,
   tripShop,
 } from "@/lib/tripNav";
 
@@ -70,10 +74,10 @@ describe("tripShop / tripDestination", () => {
     expect(stop.navTitle).toBe("TO GRIDGO OFFICE");
   });
 
-  it("treats a drop-off on the office pin as GRIDGO Office", () => {
+  it("keeps the office-pin fallback for a legacy order with no mode", () => {
     const stop = tripDestination(
       order({
-        fulfillmentMode: "delivery",
+        fulfillmentMode: undefined,
         dropoff: { ...GRIDGO_OFFICE },
       }),
     );
@@ -179,6 +183,39 @@ describe("client delivery pin", () => {
     confirmedAt: "2026-10-15T06:00:00Z", point: pinPoint, notes: "", receiverName: "Alex", changeUsed: true,
   };
 
+  it("keeps explicit door delivery even at the office coordinates without a pin record", () => {
+    const job = order({ fulfillmentMode: "delivery", dropoff: { ...GRIDGO_OFFICE, label: "Front desk" } });
+    expect(tripDestination(job)).toMatchObject({ kind: "client", label: "Front desk" });
+  });
+
+  it.each(["delivery", undefined] as const)("keeps a confirmed client 22 m from the office, mode %s", (fulfillmentMode) => {
+    const point = { lat: GRIDGO_OFFICE.lat + 0.0002, lng: GRIDGO_OFFICE.lng, label: "North gate" };
+    const job = order({
+      state: "out_for_delivery", fulfillmentMode, dropoff: point, deliveryPin: { ...pin, point },
+    });
+    expect(isGridgoOfficePoint(point)).toBe(true);
+    const stop = nextStop(job, "delivery_proof")!;
+    expect(stop).toMatchObject({
+      kind: "client", point: { lat: point.lat, lng: point.lng }, label: "North gate",
+      navTitle: "TO THE CLIENT", overline: "NEXT STOP · CONFIRMED DROP-OFF",
+    });
+    expect(shouldAnnounceArrival({
+      stop, orderId: job.id, rider: point, accuracyMetres: 6, freshness: "live",
+    })).toMatchObject({ inside: true, kind: "client", key: "ord_1:client", distanceMetres: 0 });
+    expect(arrivalCopy(stop)).toMatchObject({
+      question: "You've arrived at the client", consequence: "North gate. Hand the package to the client.",
+    });
+    expect(tripStepAction(job, "delivery_proof", "hand_over")).toMatchObject({ label: "Hand over and sign" });
+  });
+
+  it("uses the paid leg over the original shop and pin, including for a home printer", () => {
+    const job = order({ ...redelivery, printerType: "home", deliveryPin: pin, dropoff: pinPoint });
+    expect(tripShop(job)).toMatchObject({ kind: "office", cardKind: "pickup", label: "GRIDGO Office" });
+    expect(tripDestination(job)).toMatchObject({
+      kind: "client", cardKind: "dropoff", label: "Dropoff", point: { lat: 7.07, lng: 125.61 },
+    });
+  });
+
   it("navigates to the final pin and names the receiver", () => {
     const stop = nextStop(order({ state: "out_for_delivery", deliveryPin: pin }), "delivery_proof");
     expect(stop?.point).toEqual({ lat: pinPoint.lat, lng: pinPoint.lng });
@@ -195,4 +232,15 @@ describe("client delivery pin", () => {
     expect(stop.overline).toBe("NEXT STOP · CLIENT");
     expect(stop.heading).toBe("Hand the package to the client");
   });
+});
+
+it("names the location audience without changing the sharing window for office trips", () => {
+  const hub = { fulfillmentMode: "pickup" as const };
+  expect(tripLocationAudience({ ...hub, state: "rider_assigned" })).toBe("shop");
+  for (const state of ["picked_up", "out_for_delivery"]) {
+    expect(tripLocationAudience({ ...hub, state })).toBe("gridgo");
+    expect(tripLocationAudience({ ...redelivery, state })).toBe("client");
+    expect(tripLocationAudience({ fulfillmentMode: "delivery", dropoff: GRIDGO_OFFICE, state })).toBe("client");
+  }
+  expect(tripLocationAudience({ ...hub, state: "awaiting_collection" })).toBeNull();
 });

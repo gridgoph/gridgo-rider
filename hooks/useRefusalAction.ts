@@ -11,7 +11,7 @@ type NoticeAction = { actionLabel?: string; onAction?: () => void };
  * screen the rider is standing on. Proof steps replace one another, as they do
  * when the rider walks them in order; "Back to the trip" leaves the step.
  */
-export function useRefusalAction(orderId: string | null, here: RefusalStep | null) {
+export function useRefusalAction(orderId: string | null, here: RefusalStep | null, office = false) {
   const router = useRouter();
 
   return function actionFor(refusal: RiderRefusal | null): NoticeAction {
@@ -19,7 +19,7 @@ export function useRefusalAction(orderId: string | null, here: RefusalStep | nul
     if (!step || step === here || !orderId) return {};
     const target = REFUSAL_STEP_ACTION[step];
     return {
-      actionLabel: target.label,
+      actionLabel: office && step === "handoff" ? "Open the office signature" : target.label,
       onAction: () => {
         if (target.pathname) {
           router.replace({ pathname: target.pathname, params: { orderId } });

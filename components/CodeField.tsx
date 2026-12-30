@@ -41,6 +41,8 @@ type Props = {
   onChangeText: (next: string) => void;
   /** Digits expected. Clerk emails six. */
   length?: number;
+  /** Spoken handover codes must never suggest a sign-in code. */
+  autofill?: boolean;
   /** Draw the row as refused. Pair with a message; colour never carries it alone. */
   invalid?: boolean;
   disabled?: boolean;
@@ -56,6 +58,7 @@ export function CodeField({
   value,
   onChangeText,
   length = 6,
+  autofill = true,
   invalid = false,
   disabled = false,
   onComplete,
@@ -143,9 +146,9 @@ export function CodeField({
         editable={!disabled}
         autoFocus={autoFocus}
         keyboardType="number-pad"
-        textContentType="oneTimeCode"
-        autoComplete="sms-otp"
-        importantForAutofill="yes"
+        textContentType={autofill ? "oneTimeCode" : "none"}
+        autoComplete={autofill ? "sms-otp" : "off"}
+        importantForAutofill={autofill ? "yes" : "no"}
         maxLength={length}
         // Backspace deletes the last digit wherever the rider tapped.
         selection={{ start: value.length, end: value.length }}

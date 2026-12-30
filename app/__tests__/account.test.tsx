@@ -1,3 +1,4 @@
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
 const focusCallbacks: (() => void)[] = [];
@@ -70,6 +71,14 @@ describe("the rider's account", () => {
 
   afterEach(async () => {
     await view?.unmount();
+  });
+
+  it("preview opens real destinations from the sticker list", async () => {
+    view = await render(<DesignPreview.Provider value><AccountScreen /></DesignPreview.Provider>);
+    for (const [label, path] of [["Your details", "/rider-details"], ["Past jobs", "/past-jobs"], ["Settings", "/settings"], ["Your data", "/privacy"], ["Legal & Privacy", "/legal"]]) {
+      await fireEvent.press(screen.getByText(label!));
+      expect(jest.requireMock("expo-router").router.push).toHaveBeenLastCalledWith(path);
+    }
   });
 
   it("shows the Clerk photo and name, and opens the details screen from the card", async () => {

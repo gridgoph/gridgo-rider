@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import {
   ArrowDownToLine,
   Banknote,
@@ -62,6 +64,7 @@ const ROW_ICONS: Record<WalletRow["icon"], LucideIcon> = {
 export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
   const colors = useThemeColors();
   const { width, fontScale } = useWindowDimensions();
+  const preview = useDesignPreview();
   const stacked = width / fontScale < 300;
 
   if (!wallet) {
@@ -86,7 +89,12 @@ export function WalletCard({ wallet, error, cashOn, onRetry, onTopup }: Props) {
     <View className="gap-6" testID="wallet-card">
       <View className="gg-card gap-4">
         <View className="gap-1" accessibilityRole="text" accessibilityLabel={`Wallet balance, ${api.formatPhp(balanceMinor)}`}>
-          <Text className="text-body text-text-secondary">Wallet balance</Text>
+          {preview ? (
+            <View className="flex-row items-center gap-3">
+              <Sticker name="cash" size={36} />
+              <Text className="text-body-lg font-bold text-text-primary">{cashOn ? "Cash wallet" : "Wallet balance"}</Text>
+            </View>
+          ) : <Text className="text-body text-text-secondary">Wallet balance</Text>}
           <Text
             className={stacked ? "text-h2 text-text-primary" : "text-display text-text-primary"}
             style={{ fontVariant: ["tabular-nums"] }}

@@ -52,8 +52,8 @@ export type ArrivalVerdict =
 const notifiedKeys = new Set<string>();
 const sheetedKeys = new Set<string>();
 
-export function arrivalKey(orderId: string, kind: NextStopKind): string {
-  return `${orderId}:${kind}`;
+export function arrivalKey(orderId: string, kind: NextStopKind, legId?: string): string {
+  return legId ? `${orderId}:redelivery:${legId}:${kind}` : `${orderId}:${kind}`;
 }
 
 /** Test seam — production never needs to forget an arrival in the same session. */
@@ -82,6 +82,7 @@ export function claimArrivalSheet(key: string): boolean {
  */
 export function shouldAnnounceArrival(input: {
   orderId: string | null | undefined;
+  legId?: string;
   stop: NextStop | null | undefined;
   rider: LatLng | null | undefined;
   accuracyMetres: number | null | undefined;
@@ -97,7 +98,7 @@ export function shouldAnnounceArrival(input: {
     return { inside: false, reason: "no-stop", key: null, distanceMetres: null };
   }
 
-  const key = arrivalKey(orderId, stop.kind);
+  const key = arrivalKey(orderId, stop.kind, input.legId);
 
   if (!isValidLatLng(stop.point)) {
     return { inside: false, reason: "no-point", key, distanceMetres: null };
@@ -140,7 +141,9 @@ export function arrivalCopy(stop: NextStop): ArrivalCopy {
   if (stop.kind === "office") {
     return {
       question: "You've arrived at GRIDGO Office",
-      consequence: `${stop.label}. Leave the finished job at the GRIDGO counter.`,
+      consequence: stop.returning ? stop.heading : stop.cardKind === "pickup"
+        ? `${stop.label}. Pick up the prepaid job at the GRIDGO counter.`
+        : `${stop.label}. Leave the finished job at the GRIDGO counter.`,
       confirmLabel: "Got it",
       cancelLabel: "Close",
     };

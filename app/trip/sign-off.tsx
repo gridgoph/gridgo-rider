@@ -30,6 +30,7 @@ export default function SignOffScreen() {
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
 
+  const office = order?.activeTrip?.kind === "redelivery";
   const prompt = order?.pickupChecklist?.signOffPrompt?.trim();
 
   return (
@@ -59,11 +60,11 @@ export default function SignOffScreen() {
 
             {prompt ? (
               <View className="gap-3 rounded-card border-2 border-accent bg-surface p-6">
-                <Text className="text-overline text-text-muted">SAY THIS TO THE SUPPLIER</Text>
+                <Text className="text-overline text-text-muted">{office ? "SAY THIS TO OFFICE STAFF" : "SAY THIS TO THE SUPPLIER"}</Text>
                 <Text
                   className="text-h1 text-text-primary"
                   accessibilityRole="text"
-                  accessibilityLabel={`Say to the supplier: ${prompt}`}
+                  accessibilityLabel={`Say to ${office ? "office staff" : "the supplier"}: ${prompt}`}
                 >
                   {prompt}
                 </Text>
@@ -71,9 +72,8 @@ export default function SignOffScreen() {
             ) : null}
 
             <Text className="text-body text-text-secondary">
-              Out loud, to whoever signed. The signature is the record; this is how the
-              supplier hears the check is done and closed, so the handover ends as a
-              conversation and not a form.
+              {office ? "Say this out loud to the person who signed so they know the check is complete."
+                : "Out loud, to whoever signed. The signature is the record; this is how the supplier hears the check is done and closed, so the handover ends as a conversation and not a form."}
             </Text>
           </>
         ) : null}

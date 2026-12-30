@@ -1,17 +1,6 @@
-import type { Order } from "@/lib/api";
+import { tripDestination } from "@/lib/tripNav";
+import type { Order, WalletDelivery } from "@/lib/api";
 import { riderPay, riderPayDetail } from "@/lib/riderPay";
-
-/**
- * What a shift is worth.
- *
- * This file tracks the rider's own fees. (Cash-on-delivery figures live in
- * `lib/cash.ts`.)
- *
- * Everything is derived from the orders the API already returns for this rider,
- * because the demo backend has no payouts endpoint. The screen says so. That
- * number is the rider's share of each delivery fee (`riderPay`), not the gross
- * the client paid — GRIDGO keeps the rest.
- */
 
 /** Order states that mean the delivery happened and the fee is earned. */
 export const DELIVERED_STATES = [
@@ -55,6 +44,13 @@ export function isDeliveredState(state: string): boolean {
 
 /** When the delivery actually landed, from the timeline where possible. */
 export function deliveredAt(order: Order): string {
+  const proof = order.deliveryEvidence;
+  if (proof?.recordedAt && proof.riderId === order.riderId) return proof.recordedAt;
+  // Collection by the client can open the issue window days after the rider left.
+  if (!order.cash) {
+    const hub = order.timeline.find((entry) => entry.state === "awaiting_collection");
+    if (hub) return hub.at;
+  }
   const delivered = [...order.timeline]
     .reverse()
     .find((entry) => entry.state === "delivered" || entry.state === "issue_window_open");
@@ -76,26 +72,34 @@ export function isSameLocalDay(iso: string, nowMs: number): boolean {
 /**
  * Build the earnings view for one rider.
  *
- * Orders that are not this rider's, or that never reached a delivered state,
- * contribute nothing — an accepted job is not income.
+ * The wallet lists the last 100 completed deliveries, one row per order.
+ * Match by order so collection, payout and repeated reads never add a second
+ * fare. Older deliveries and the map still use the order projection.
  */
 export function summariseEarnings(
   orders: Order[],
   riderId: string | null,
   nowMs: number = Date.now(),
+  deliveries: readonly WalletDelivery[] = [],
 ): EarningsSummary {
   const entries: EarningsEntry[] = [];
+  const saved = new Map(deliveries.map((row) => [row.orderId, row]));
 
   for (const order of orders) {
     if (!riderId || order.riderId !== riderId) continue;
-    if (!isDeliveredState(order.state)) continue;
+    const row = saved.get(order.id);
+    // A cash return also enters awaiting_collection. The advance and any
+    // later repayment are wallet movements, never proof of a delivery.
+    if (order.cash && !row?.redeliveryId && !order.activeTrip && order.cash.status !== "collected") continue;
+    const hub = !order.cash && order.state === "awaiting_collection";
+    if (!row && !hub && !isDeliveredState(order.state)) continue;
 
-    const pay = riderPay(order);
+    const pay = riderPay(row ?? order);
     entries.push({
       orderId: order.id,
       title: order.title,
-      dropoff: order.dropoff?.label?.trim() || order.address || "Client address",
-      at: deliveredAt(order),
+      dropoff: tripDestination(order).label,
+      at: row?.completedAt ?? deliveredAt(order),
       feeMinor: pay.earnedMinor,
       deliveryFeeMinor: pay.deliveryFeeMinor,
       detail: riderPayDetail(pay),

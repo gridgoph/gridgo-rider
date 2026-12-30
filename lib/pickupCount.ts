@@ -157,7 +157,7 @@ export function toCountPayload(
  * Why the count holds the checklist, before any other reason. Null when the
  * count is complete (or there is none to take).
  */
-export function countBlockReason(mode: CountMode, counts: CountDraft | undefined): string | null {
+export function countBlockReason(mode: CountMode, counts: CountDraft | undefined, office = false): string | null {
   if (mode.kind === "unavailable") {
     return "This order has no count to check against. Call Operations before you take anything.";
   }
@@ -165,6 +165,7 @@ export function countBlockReason(mode: CountMode, counts: CountDraft | undefined
   const left = uncountedItems(mode.items, counts);
   if (left.length === 0) return null;
   if (left.length === 1) {
+    if (office && mode.items.length === 1) return "Count the pieces with office staff and type the number.";
     return mode.items.length === 1
       ? "Count the pieces with the supplier and type the number."
       : `Count left: ${left[0].itemName}.`;

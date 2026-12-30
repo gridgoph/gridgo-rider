@@ -1,10 +1,12 @@
 import type { CashAmounts, Order, WalletActivity } from "@/lib/api";
+import { redelivery } from "@/test/redelivery";
 import {
   cashAcceptKey,
   cashAmountsOf,
   cashEnabled,
   cashSlipRows,
   cashStage,
+  returnFare,
   chipPesos,
   deltaLabel,
   isCashOrder,
@@ -34,6 +36,16 @@ function cashOrder(patch: Partial<Order> = {}): Pick<Order, "cash" | "cashAmount
     ...patch,
   } as Pick<Order, "cash" | "cashAmounts" | "state">;
 }
+
+describe("returned cash jobs", () => {
+  it("keeps an unknown credit amount blank and never applies a return to the next prepaid ride", () => {
+    const job = cashOrder({ state: "awaiting_collection", cashAmounts: null });
+    expect(returnFare(job)).toEqual({ label: "Check Wallet", minor: null });
+    const paid = { ...job, cash: { ...job.cash!, status: "no_show_repaid" as const } };
+    expect(returnFare(paid)).toEqual({ label: "Fare credited", minor: null });
+    expect(returnFare({ ...redelivery, state: "delivered" })).toBeNull();
+  });
+});
 
 describe("a cash job's amounts", () => {
   it("are the server's centavos, untouched", () => {
@@ -99,6 +111,13 @@ describe("where a cash job's money stands", () => {
   it("knows a returned no-show from the order alone", () => {
     const order = cashOrder({ state: "awaiting_collection", cash: { method: "cash", version: 9, status: "online_repayment_required", noShowWaitSeconds: 600 } });
     expect(cashStage(order, null)).toBe("returned");
+  });
+
+  it("keeps a repaid no-show returned until the API supplies the new prepaid leg", () => {
+    const job = { ...redelivery, state: "rider_assigned" };
+    expect(cashStage({ ...job, activeTrip: undefined }, null)).toBe("returned");
+    expect(cashStage(job, { ...unpaid, noShowApprovedAt: "2026-11-18T02:00:00Z" })).toBe("none");
+    expect(cashAmountsOf(job)).toBeNull();
   });
 
   it("says nothing before the cash record has loaded, and nothing for an online job", () => {

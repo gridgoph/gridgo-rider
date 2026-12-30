@@ -1,7 +1,9 @@
 import { riderAction, type RiderAction } from "@/lib/riderAction";
 import type { TripPhase } from "@/lib/riderOrder";
 
-const ORDER = "ord_1";
+import { redelivery } from "@/test/redelivery";
+
+const ORDER = { id: "ord_1" };
 
 const ALL_PHASES: TripPhase[] = [
   "pickup_checks",
@@ -22,8 +24,8 @@ const ALL_PHASES: TripPhase[] = [
  * absence is a test failure here rather than something each assertion has to
  * narrow away.
  */
-function actionFor(phase: TripPhase, orderId: string | null = ORDER): RiderAction {
-  const action = riderAction(phase, orderId);
+function actionFor(phase: TripPhase, order: typeof ORDER | null = ORDER): RiderAction {
+  const action = riderAction(phase, order);
   if (!action) throw new Error(`expected an action for phase "${phase}"`);
   return action;
 }
@@ -32,6 +34,18 @@ describe("the raised centre disc is an action, not a destination", () => {
   it("walks a rider_packs counter: packed photo, then the shop's signature", () => {
     expect(actionFor("pickup_pack")).toMatchObject({ route: "/trip/pack", needsOrderId: true });
     expect(actionFor("pickup_sign")).toMatchObject({ route: "/trip/handoff", needsOrderId: true });
+  });
+
+  it("speaks the office at the right end of each journey", () => {
+    const hub = { ...ORDER, fulfillmentMode: "pickup" as const };
+    const prepaid = { ...ORDER, ...redelivery };
+    for (const phase of ["pickup_checks", "pickup_pack", "pickup_sign"] as const) {
+      expect(riderAction(phase, prepaid)?.spoken).toMatch(/office/i);
+      expect(riderAction(phase, hub)?.spoken).toMatch(/shop/i);
+    }
+    expect(riderAction("start_delivery", prepaid)?.spoken).toContain("the client");
+    expect(riderAction("start_delivery", hub)?.spoken).toContain("GRIDGO Office");
+    expect(riderAction("delivery_proof", hub)?.label).toBe("Drop off");
   });
 
   it("names the next step of the job with a verb, and routes to it", () => {

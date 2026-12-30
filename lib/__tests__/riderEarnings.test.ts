@@ -1,4 +1,5 @@
-import type { Order } from "@/lib/api";
+import { redelivery } from "@/test/redelivery";
+import type { Order, WalletDelivery } from "@/lib/api";
 import {
   deliveredAt,
   earningsDayLabel,
@@ -187,6 +188,52 @@ describe("what a shift is worth", () => {
     expect(deliveredAt(withTimeline)).toBe("2026-08-08T10:00:00+08:00");
     // So it does not land in today's total two days later.
     expect(summariseEarnings([withTimeline], "user_rider", NOW).todayMinor).toBe(0);
+  });
+});
+
+describe("saved delivery earnings", () => {
+  const at = "2026-08-08T10:00:00+08:00";
+  const saved: WalletDelivery = {
+    orderId: "ord", completedAt: at, deliveryFeeMinor: 2500, riderPayoutMinor: 2125,
+    riderCommissionBps: 8500, gridgoDeliveryShareMinor: 375, commissionFree: false,
+    serviceFeeCustodyMinor: 0, shopDeductionCustodyMinor: 0,
+  };
+  const hub = order({ state: "awaiting_collection", fulfillmentMode: "pickup" });
+
+  it("counts a hub drop once on its saved day even after collection", () => {
+    for (const state of ["awaiting_collection", "issue_window_open", "completed"]) {
+      const result = summariseEarnings([{ ...hub, state }], "user_rider", NOW, [saved, saved]);
+      expect(result).toMatchObject({ todayMinor: 0, allTimeMinor: 2125 });
+      expect(result.entries[0].dropoff).toMatch(/^GRIDGO Office/);
+      expect(result.entries).toEqual([expect.objectContaining({ at, feeMinor: 2125, deliveryFeeMinor: 2500 })]);
+    }
+    expect(summariseEarnings([hub], "other", NOW, [saved]).entries).toEqual([]);
+    expect(summariseEarnings([hub], "user_rider", NOW, [{ ...saved, riderPayoutMinor: 0 }]).allTimeMinor).toBe(0);
+  });
+
+  it("uses the proof or hub timeline before a later issue window outside the wallet page", () => {
+    const collected = order({ timeline: [
+      { at, state: "awaiting_collection", by: "user_rider", note: "" },
+      { at: hub.updatedAt, state: "issue_window_open", by: "client", note: "" },
+    ] });
+    expect(summariseEarnings([hub], "user_rider", NOW).todayMinor).toBe(10000);
+    expect(deliveredAt(collected)).toBe(at);
+    expect(deliveredAt({ ...hub, deliveryEvidence: {
+      recordedAt: at, riderId: "user_rider", fileId: "proof", evidenceType: "photo",
+    } })).toBe(at);
+  });
+
+  it("keeps a cash return out of deliveries and counts only a completed second leg", () => {
+    const returned = { ...hub, cash: redelivery.cash };
+    const unpaid = { ...returned, cash: { ...returned.cash, status: "online_repayment_required" as const } };
+    expect(summariseEarnings([unpaid], "user_rider", NOW).entries).toEqual([]);
+    expect(summariseEarnings([returned], "user_rider", NOW).entries).toEqual([]);
+    const second = order(redelivery);
+    const row = { ...saved, redeliveryId: redelivery.activeTrip.id };
+    expect(summariseEarnings([second], "user_rider", NOW, [row]).allTimeMinor).toBe(2125);
+    expect(summariseEarnings([second], "user_rider", NOW).allTimeMinor).toBe(7120);
+    const collected = order({ cash: { ...redelivery.cash, status: "collected" } });
+    expect(summariseEarnings([collected], "user_rider", NOW, [saved]).allTimeMinor).toBe(2125);
   });
 });
 

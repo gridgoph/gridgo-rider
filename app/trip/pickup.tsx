@@ -1,7 +1,8 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { ArtworkPanel } from "@/components/ArtworkPanel";
 import { ProductionSpecifications } from "@/components/ProductionSpecifications";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { BlockingOverlay } from "@/components/BlockingOverlay";
@@ -25,7 +26,7 @@ import { useOrderCash } from "@/hooks/useOrderCash";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useThemeColors } from "@/hooks/useTheme";
-import { useTripOrder } from "@/hooks/useTripOrder";
+import { usePickupOrder } from "@/hooks/usePickupOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import * as api from "@/lib/api";
 import type { PickupCountItem } from "@/lib/api";
@@ -56,7 +57,7 @@ import { cashStage } from "@/lib/cash";
 import { formatCheckedAt } from "@/lib/handoffSignature";
 import { isHomePrinter } from "@/lib/homePrinter";
 import { pickupLabel } from "@/lib/riderOrder";
-import type { RiderRefusal } from "@/lib/riderRefusals";
+import { pickupUpload, refusalText, type RiderRefusal } from "@/lib/riderRefusals";
 import {
   arrivedPackedAt,
   canMarkArrivedPacked,
@@ -94,15 +95,22 @@ import { useTripProof } from "@/store/tripProof";
  * checks.
  */
 export default function PickupChecklistScreen() {
-  const router = useRouter();
-  const colors = useThemeColors();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
-  const { order, setOrder, loading, error: loadError, reload } = useTripOrder(id);
+  const trip = usePickupOrder(id);
+  return <PickupChecklistForm key={trip.draftKey} trip={trip} />;
+}
+
+function PickupChecklistForm({ trip }: { trip: ReturnType<typeof usePickupOrder> }) {
+  const preview = useDesignPreview();
+  const router = useRouter();
+  const colors = useThemeColors();
+  const { id, draftKey, order, setOrder, loading, error: loadError, reload } = trip;
   // A step this build is too old for shows the update; the trip stays as it is.
   const needsUpdate = useCustodyNeedsUpdate(order);
   // A cash job pays the shop before the checks; the server refuses them until then.
   const orderCash = useOrderCash(order);
+  const office = order?.activeTrip?.kind === "redelivery";
   const shopUnpaid = order ? cashStage(order, orderCash.detail) === "pay_shop" : false;
   const setActiveOrder = useActiveTrip((s) => s.setOrder);
 
@@ -114,24 +122,17 @@ export default function PickupChecklistScreen() {
   const saveCount = useTripProof((s) => s.saveCount);
   const markChecked = useTripProof((s) => s.markChecked);
   const clearChecklist = useTripProof((s) => s.clearChecklist);
-  const hydrated = useTripProof((s) => s.hydrated);
-  const hydrate = useTripProof((s) => s.hydrate);
-
-  const [answers, setAnswers] = useState<ChecklistAnswers>(() => ({ ...EMPTY_ANSWERS }));
-  const [counts, setCounts] = useState<CountDraft>({});
-  const [failureNote, setFailureNote] = useState("");
+  const [draft] = useState(() => draftKey ? getChecklist(draftKey) : null);
+  const [answers, setAnswers] = useState<ChecklistAnswers>(() => draft?.answers ?? { ...EMPTY_ANSWERS });
+  const [counts, setCounts] = useState<CountDraft>(() => draft?.counts ?? {});
+  const [failureNote, setFailureNote] = useState(draft?.failureNote ?? "");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [submitError, setSubmitError] = useState<RiderRefusal | null>(null);
-  const refusalAction = useRefusalAction(id, "pickup");
-  const [restoredFor, setRestoredFor] = useState<string | null>(null);
+  const refusalAction = useRefusalAction(id, "pickup", office);
   // The action bar rides above the keyboard, so the escalation note has to
   // clear the bar as well as the keyboard to stay readable while it is typed.
   const [actionBarHeight, setActionBarHeight] = useState(0);
-
-  useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
 
   // Back from the "already packed" sheet, read the job again so the mark it
   // recorded shows here. The first focus is the load itself.
@@ -143,20 +144,6 @@ export default function PickupChecklistScreen() {
     }, [reload]),
   );
 
-  // Six answers half-given survive the app being killed at the counter.
-  // Restored on render, once per job, so the first frame after hydration
-  // already shows them rather than a blank list that fills in a beat later.
-  const restored = Boolean(id) && restoredFor === id;
-  if (hydrated && id && !restored) {
-    const draft = getChecklist(id);
-    if (draft) {
-      setAnswers(draft.answers);
-      setFailureNote(draft.failureNote);
-      setCounts(draft.counts ?? {});
-    }
-    setRestoredFor(id);
-  }
-
   const evidence = useProofEvidence({
     orderId: id ?? "",
     step: "pickup",
@@ -167,9 +154,9 @@ export default function PickupChecklistScreen() {
   const mode = order ? countMode(order) : ({ kind: "legacy" } as const);
   const flow = order?.handoverFlow ?? null;
   const packs = order ? ridersPack(order) : false;
-  const checks = useMemo(() => pickupChecksFor(flow), [flow]);
+  const checks = useMemo(() => pickupChecksFor(flow, office), [flow, office]);
   // Four groups over the six checks; rows are numbered in the order worked.
-  const groups = pickupCheckGroups(flow);
+  const groups = pickupCheckGroups(flow, office);
   const workOrder = groups.flatMap((group) => group.codes);
   const inspectedId = order ? currentInspectionId(order) : null;
   const packedBeforeCheck = order ? arrivedPackedAt(order) : null;
@@ -185,19 +172,21 @@ export default function PickupChecklistScreen() {
     ? "Loading the job."
     : !canRunPickupChecks(order)
       ? "Pickup checks are unavailable. Return to the trip for the current step or Operations update."
-      : !restored
+      : !draftKey
         ? "Restoring your pickup checks…"
-        : (countBlockReason(mode, counts) ??
+        : (countBlockReason(mode, counts, office) ??
           checklistBlockReason(
             effective,
             { note: failureNote, evidenceStored: Boolean(evidenceFileId) },
             flow,
+            office,
           ));
 
   const consequence = checklistConsequence(
     effective,
     mode.kind === "count" ? draftCountProblem(mode.items, counts) : null,
     flow,
+    office,
   );
 
   // Stable, so a digit typed into one count redraws that field and the rows it
@@ -205,33 +194,40 @@ export default function PickupChecklistScreen() {
   const answer = useCallback(
     (code: (typeof checks)[number]["code"], passed: boolean) => {
       setAnswers((current) => ({ ...current, [code]: passed }));
-      if (id) answerCheck(id, code, passed);
+      if (draftKey) answerCheck(draftKey, code, passed);
     },
-    [id, answerCheck],
+    [draftKey, answerCheck],
   );
 
   const count = useCallback(
     (item: PickupCountItem, counted: number | null) => {
       const key = countKey(item.lineItemId);
       setCounts((current) => ({ ...current, [key]: counted }));
-      if (id) saveCount(id, key, counted);
+      if (draftKey) saveCount(draftKey, key, counted);
     },
-    [id, saveCount],
+    [draftKey, saveCount],
   );
 
   const countCheck = useMemo(() => {
     const quantity = checks.find((check) => check.code === "quantity_match");
     const counted = order != null && countMode(order).kind !== "legacy";
     const unpacked = order != null && ridersPack(order);
+    if (quantity && counted && office) {
+      return {
+        ...quantity,
+        label: "Count the pieces",
+        verify: `Count every piece${unpacked ? " unpacked" : ""} with office staff. Type what you counted for each line.`,
+      };
+    }
     return quantity && counted
       ? { ...quantity, label: "Count the pieces", verify: unpacked ? COUNT_VERIFY_UNPACKED : COUNT_VERIFY }
       : quantity;
-  }, [checks, order]);
+  }, [checks, order, office]);
 
   async function submit() {
-    if (!order || blocked || submitting.current) return;
+    if (!order || !draftKey || blocked || submitting.current) return;
     if (passing && !packs) {
-      markChecked(order.id);
+      markChecked(draftKey);
       /*
         Six passes are not sent from here. The supplier still has to sign on
         this phone, and the server records the checks and the signature in
@@ -257,7 +253,7 @@ export default function PickupChecklistScreen() {
           : undefined,
       );
       setActiveOrder(result.order);
-      clearChecklist(order.id);
+      clearChecklist(draftKey);
       if (passing && result.order.pickupChecklist?.status === "inspected") {
         // Recorded, and still at the shop. Packing is the next step, not a
         // confirmation of this one, so it replaces this screen.
@@ -344,9 +340,19 @@ export default function PickupChecklistScreen() {
               />
             ) : null}
 
-            {packs ? <HandoverSteps current="check" home={isHomePrinter(order)} /> : null}
+            {packs ? <HandoverSteps current="check" home={isHomePrinter(order)} office={office} /> : null}
 
-            {packs ? (
+            {office ? (
+              <Text className="text-body text-text-secondary">
+                Count and check every piece with office staff. {packs ? "Check unpacked, then watch them pack. " : ""}
+                If a check fails, leave the job there and report it to Operations.
+              </Text>
+            ) : preview ? (
+              <Text className="text-body text-text-secondary">
+                {packs ? "Count and check the unpacked pieces with the shop. Then watch them pack." : "Count the pieces and do all six checks with the shop."}
+                {" If a check fails, leave the job there. Send a photo and note to Operations."}
+              </Text>
+            ) : packs ? (
               <Text className="text-body-lg text-text-secondary">
                 Check the items before anything is packed. Count the pieces and run all six
                 checks together with the shop. Then the shop packs them in front of you. If
@@ -363,6 +369,7 @@ export default function PickupChecklistScreen() {
             <TripActionNotice
               orderId={order.id}
               step="arrived_packed"
+              office={office}
               onRetry={() => router.push({ pathname: "/trip/arrived-packed", params: { orderId: order.id } })}
             />
 
@@ -373,12 +380,12 @@ export default function PickupChecklistScreen() {
                     Already packed when you arrived?
                   </Text>
                   <Text className="text-body text-text-secondary">
-                    Record it before you check, then ask the shop to unpack every piece. It goes
-                    on the shop&apos;s record.
+                    {office ? "This reports the original shop. Ask office staff to unpack every piece for the checks."
+                      : "Record it before you check, then ask the shop to unpack every piece. It goes on the shop's record."}
                   </Text>
                 </View>
                 <SecondaryButton
-                  label="The shop packed it already"
+                  label={office ? "Report early packing by the shop" : "The shop packed it already"}
                   onPress={() =>
                     router.push({ pathname: "/trip/arrived-packed", params: { orderId: order.id } })
                   }
@@ -392,7 +399,7 @@ export default function PickupChecklistScreen() {
                 tone="warning"
                 icon="triangle-alert"
                 title="Recorded: packed before your check"
-                body={`Recorded at ${formatCheckedAt(packedBeforeCheck) ?? "the counter"}. Ask the shop to unpack every piece, then check them below.`}
+                body={`Recorded at ${formatCheckedAt(packedBeforeCheck) ?? "the counter"}. Ask ${office ? "office staff" : "the shop"} to unpack every piece, then check them below.`}
               />
             ) : null}
 
@@ -401,7 +408,7 @@ export default function PickupChecklistScreen() {
                 tone="info"
                 icon="info"
                 title="You already checked these items"
-                body={`Recorded at ${formatCheckedAt(order.pickupChecklist?.completedAt ?? null) ?? "the counter"}. Checking again replaces it, and the packed photo and the shop's signature are taken again after it.`}
+                body={`Recorded at ${formatCheckedAt(order.pickupChecklist?.completedAt ?? null) ?? "the counter"}. Checking again replaces it, and the packed photo and ${office ? "office signature" : "the shop's signature"} are taken again after it.`}
               />
             ) : null}
 
@@ -410,7 +417,8 @@ export default function PickupChecklistScreen() {
                 tone="info"
                 icon="info"
                 title="Operations has answered"
-                body="Count again and run all six together with the supplier, on the batch in front of you now."
+                body={office ? "Count again and run all six checks with office staff on the batch in front of you."
+                  : "Count again and run all six together with the supplier, on the batch in front of you now."}
               />
             ) : null}
 
@@ -476,7 +484,8 @@ export default function PickupChecklistScreen() {
                   tone="error"
                   icon="circle-x"
                   title="Do not transport this package"
-                  body="Leave it at the shop. GRIDGO records the fault against the supplier and alerts Operations — then tells you what to do next."
+                  body={office ? "Leave it at GRIDGO Office. GRIDGO records the fault against the supplier and alerts Operations."
+                    : "Leave it at the shop. GRIDGO records the fault against the supplier and alerts Operations — then tells you what to do next."}
                 />
 
                 <EvidenceCapture
@@ -485,7 +494,7 @@ export default function PickupChecklistScreen() {
                   instruction="Photograph the fault itself — the misprint, the tear, the short count on the counter."
                   purpose="Operations and the shop see this photo, so the fault can be fixed before the job travels."
                   evidence={evidence.evidence}
-                  upload={evidence.upload}
+                  upload={pickupUpload(evidence.upload, office)}
                   captureError={evidence.captureError}
                   cameraBlocked={evidence.cameraBlocked}
                   onTakePhoto={() => void evidence.takePhoto()}
@@ -501,7 +510,7 @@ export default function PickupChecklistScreen() {
                     value={failureNote}
                     onChangeText={(next) => {
                       setFailureNote(next);
-                      if (id) saveFailureNote(id, next);
+                      if (draftKey) saveFailureNote(draftKey, next);
                     }}
                     editable={!busy}
                     multiline
@@ -523,7 +532,7 @@ export default function PickupChecklistScreen() {
                 tone="error"
                 icon="circle-x"
                 title="Checks not recorded"
-                body={submitError.message}
+                body={refusalText(submitError, office)}
                 {...refusalAction(submitError)}
               />
             ) : null}
@@ -540,7 +549,7 @@ export default function PickupChecklistScreen() {
       {order && !escalated ? (
         <StickyActionBar onHeight={setActionBarHeight} note={blocked || consequence}>
           <PrimaryButton
-            label={busy ? "Recording…" : checklistActionLabel(effective, flow)}
+            label={busy ? "Recording…" : checklistActionLabel(effective, flow, office)}
             onPress={() => void submit()}
             disabled={busy || Boolean(blocked)}
             size="large"

@@ -1,3 +1,4 @@
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { ApiError, type Order } from "@/lib/api";
@@ -129,6 +130,21 @@ describe("the spoken handover code at the door", () => {
     api.getHandover.mockResolvedValue({ otpRequired: true });
     api.escalateHandover.mockResolvedValue(undefined);
     api.recordDelivery.mockResolvedValue({ ...atDoor, state: "issue_window_open" });
+  });
+
+  it("preview keeps a spoken code separate from login autofill and retries a refusal with the same evidence", async () => {
+    await render(<DesignPreview.Provider value><DeliveryProofScreen /></DesignPreview.Provider>);
+    const field = await screen.findByTestId("handover-digits");
+    expect(field.props.autoComplete).toBe("off");
+    await enterCode("0012");
+    expect(isDisabled(proceed())).toBe(true);
+    await refuseCode();
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    await enterAndConfirm("001234");
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
+    expect(api.recordDelivery).toHaveBeenLastCalledWith("ord_1", expect.objectContaining({
+      otp: "001234", evidenceFileId: "fil_door", evidenceType: "photo",
+    }));
   });
 
   it("starts empty, uses a numeric keypad, and has no rider code or match buttons", async () => {

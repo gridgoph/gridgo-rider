@@ -73,7 +73,7 @@ export function orderStateLabel(state: string): string {
  */
 export function orderStateChip(
   order: Pick<Order, "state" | "pickupChecklist"> &
-    Partial<Pick<Order, "riderId" | "handoverFlow" | "shopHandover" | "riderAssignedAt">>,
+    Partial<Pick<Order, "riderId" | "handoverFlow" | "shopHandover" | "riderAssignedAt" | "activeTrip">>,
 ): {
   label: string;
   tone: "success" | "warning" | "error" | "info" | "neutral";
@@ -88,7 +88,10 @@ export function orderStateChip(
   if (order.state === "rider_assigned") {
     const step = handoverStep({ riderId: null, ...order });
     if (step === "pack") return { label: "Checked, pack next", tone: "info", icon: "clock" };
-    if (step === "sign") return { label: "Packed, shop signs next", tone: "info", icon: "clock" };
+    if (step === "sign") {
+      const office = order.activeTrip?.kind === "redelivery";
+      return { label: office ? "Packed, office staff sign next" : "Packed, shop signs next", tone: "info", icon: "clock" };
+    }
   }
 
   switch (order.state) {
@@ -444,13 +447,15 @@ export function stopLatLng(stop: OrderStop | null | undefined): LatLng | null {
  * barangay until the job is the rider's (`lib/homePrinter.ts`).
  */
 export function pickupLabel(
-  order: Pick<Order, "pickup" | "zone"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
+  order: Pick<Order, "pickup" | "zone" | "activeTrip"> & Partial<Pick<Order, "printerType" | "barangay" | "supplierContact">>,
 ): string {
+  if (order.activeTrip?.kind === "redelivery") return order.activeTrip.pickup?.label?.trim() || "GRIDGO Office";
   if (isHomePrinter(order)) return homePickupLabel(order);
   return order.pickup?.label?.trim() || "Supplier print shop";
 }
 
 /** Drop-off label from API / address field. */
-export function dropoffLabel(order: Pick<Order, "dropoff" | "address">): string {
-  return order.dropoff?.label?.trim() || order.address || "Client address";
+export function dropoffLabel(order: Pick<Order, "dropoff" | "address" | "activeTrip">): string {
+  const stop = order.activeTrip?.kind === "redelivery" ? order.activeTrip.dropoff : order.dropoff;
+  return stop?.label?.trim() || order.address || "Client address";
 }

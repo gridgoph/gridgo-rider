@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -150,14 +152,16 @@ function PastJobRow({
   onPress: () => void;
 }) {
   const colors = useThemeColors();
+  const preview = useDesignPreview();
   const when = earningsDayLabel(entry.at);
   const failed = entry.state === "cancelled";
+  const amount = entry.feeMinor == null ? "" : `, ${api.formatPhp(entry.feeMinor)}`;
 
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${entry.title}${entry.deliveryPart ? `, ${entry.deliveryPart}` : ""}, ${entry.statusLabel}, ${when}, ${api.formatPhp(entry.feeMinor)}`}
+      accessibilityLabel={`${entry.title}${entry.deliveryPart ? `, ${entry.deliveryPart}` : ""}, ${entry.dropoff}, ${entry.statusLabel}, ${when}${amount}`}
       accessibilityHint="Opens this job's trail"
       className={
         last
@@ -166,11 +170,12 @@ function PastJobRow({
       }
       style={({ pressed }) => (pressed ? { opacity: 0.6 } : undefined)}
     >
+      {preview ? <Sticker name="document" size={32} /> : null}
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-body-lg text-text-primary" numberOfLines={1}>
           {entry.title}
         </Text>
-        <Text className="text-body text-text-secondary" numberOfLines={1}>
+        <Text className="text-body text-text-secondary" numberOfLines={2}>
           {entry.pickup} → {entry.dropoff}
         </Text>
         <Text className="text-caption text-text-muted">
@@ -178,7 +183,7 @@ function PastJobRow({
         </Text>
       </View>
       <View className="items-end gap-0.5">
-        {failed ? (
+        {entry.feeMinor == null ? null : failed ? (
           <Text className="text-h3 text-text-primary">{api.formatPhp(entry.feeMinor)}</Text>
         ) : (
           <EarningAmount minor={entry.feeMinor} size="h3" />

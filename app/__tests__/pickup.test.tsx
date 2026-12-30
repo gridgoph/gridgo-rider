@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { redelivery } from "@/test/redelivery";
+import { DesignPreview } from "@/hooks/useDesignPreview";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { spacing } from "@/constants/theme";
 import type { Order, PickupCheckCode } from "@/lib/api";
 import { useActiveTrip } from "@/store/activeTrip";
-import { useTripProof } from "@/store/tripProof";
+import { invalidate } from "@/lib/live";
+import { useSession } from "@/store/session";
+import { pickupDraftKey, useTripProof } from "@/store/tripProof";
 
 const mockRouter = { back: jest.fn(), replace: jest.fn(), push: jest.fn() };
 
@@ -152,6 +156,10 @@ function escalatedFrom(order: Order, counted: number): Order {
   };
 }
 
+beforeEach(() => {
+  useSession.setState({ user: { id: "user_rider", role: "rider" } } as never);
+});
+
 describe("the count and six checks at the counter", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -159,6 +167,103 @@ describe("the count and six checks at the counter", () => {
     api.getOrder.mockResolvedValue(atShop);
     useActiveTrip.setState({ order: atShop, loaded: true, loading: false, error: null });
     useTripProof.setState({ hydrated: true, checklists: {} });
+  });
+
+  it.each([true, false])("requires fresh physical counts and checks for each office pickup, preview %s", async (preview) => {
+    const job: Order = { ...atShop, handoverFlow: "rider_packs" };
+    api.getOrder.mockResolvedValue(job);
+    const open = () => render(<DesignPreview.Provider value={preview}><PickupChecklistScreen /></DesignPreview.Provider>);
+    await open();
+    await screen.findByText("Business cards");
+    await fireEvent.changeText(cardsField(), "200");
+    await fireEvent.changeText(flyersField(), "50");
+    await answerOthers();
+
+    api.getOrder.mockResolvedValue({ ...job, ...redelivery });
+    await act(async () => { invalidate("orders", job.id); });
+    const next = () => screen.getByRole("button", { name: /Confirm all six checks|Next, office staff pack/ });
+    await screen.findByText(/This reports the original shop/);
+    expect(next()).toBeDisabled();
+    expect(cardsField().props.value).toBe("");
+    expect(flyersField().props.value).toBe("");
+    await fireEvent.press(next());
+    expect(api.submitPickupChecklist).not.toHaveBeenCalled();
+    await fireEvent.changeText(cardsField(), "200");
+    await fireEvent.changeText(flyersField(), "50");
+    expect(next()).toBeDisabled();
+    await answerOthers();
+    expect(next()).toBeEnabled();
+    await screen.unmount();
+
+    api.getOrder.mockResolvedValue({ ...job, ...redelivery, activeTrip: { ...redelivery.activeTrip, id: "next" } });
+    await open();
+    await screen.findByText(/This reports the original shop/);
+    expect(next()).toBeDisabled();
+    expect(cardsField().props.value).toBe("");
+    await screen.unmount();
+
+    const officeJob = { ...job, ...redelivery };
+    api.getOrder.mockResolvedValue(officeJob);
+    api.submitPickupChecklist.mockResolvedValueOnce({
+      order: { ...officeJob, pickupChecklist: { ...escalatedFrom(job, 200).pickupChecklist!, status: "inspected" } },
+    });
+    await open();
+    await screen.findByText("Next, office staff pack");
+    await fireEvent.press(next());
+    expect(api.submitPickupChecklist).toHaveBeenCalledTimes(1);
+    expect(api.submitPickupChecklist).toHaveBeenCalledWith(job.id, expect.any(Array), [
+      { lineItemId: "cline_cards", countedQuantity: 200 },
+      { lineItemId: "cline_flyers", countedQuantity: 50 },
+    ], undefined);
+    await screen.unmount();
+
+    api.getOrder.mockResolvedValue(job);
+    await open();
+    await screen.findByText("Business cards");
+    expect(cardsField().props.value).toBe("200");
+    expect(flyersField().props.value).toBe("50");
+  });
+
+  it("keeps a different rider's counts out of a reassigned job", async () => {
+    await render(<PickupChecklistScreen />);
+    await screen.findByText("Business cards");
+    await fireEvent.changeText(cardsField(), "193");
+    await act(async () => {
+      useSession.setState({ user: { id: "next_rider", role: "rider" } } as never);
+    });
+    expect(screen.getByText("Check your assigned job on the map.")).toBeTruthy();
+    expect(screen.queryByText("Business cards")).toBeNull();
+    await screen.unmount();
+    api.getOrder.mockResolvedValue({ ...atShop, riderId: "next_rider" });
+    await render(<PickupChecklistScreen />);
+    await screen.findByText("Business cards");
+    expect(cardsField().props.value).toBe("");
+  });
+
+  it.each([true, false])("keeps the office counter and original reporting responsibility separate, preview %s", async (preview) => {
+    api.getOrder.mockResolvedValue({
+      ...atShop, ...redelivery, handoverFlow: "rider_packs", pickupCountItems: atShop.pickupCountItems!.slice(0, 1),
+    });
+    await render(<DesignPreview.Provider value={preview}><PickupChecklistScreen /></DesignPreview.Provider>);
+    await screen.findByText("Count the pieces with office staff and type the number.");
+    expect(screen.getByText(/This reports the original shop/)).toBeTruthy();
+    expect(screen.queryByText("Pay the shop first")).toBeNull();
+    await fireEvent.changeText(cardsField(), "200");
+    await answerOthers();
+    expect(screen.getByRole("button", { name: "Next, office staff pack" })).toBeEnabled();
+    expect(screen.getByText(/GRIDGO records the check. Watch office staff/)).toBeTruthy();
+  });
+
+  it("preview still needs every count, and a short count requires escalation", async () => {
+    await render(<DesignPreview.Provider value><PickupChecklistScreen /></DesignPreview.Provider>);
+    await screen.findByText("Business cards");
+    await answerOthers();
+    expect(actionButton()).toBeDisabled();
+    await fireEvent.changeText(cardsField(), "199");
+    await fireEvent.changeText(flyersField(), "50");
+    expect(screen.getByText("Do not transport this package")).toBeTruthy();
+    expect(actionButton()).toBeDisabled();
+    expect(api.submitPickupChecklist).not.toHaveBeenCalled();
   });
 
   it("shows one empty count per line, with the item and what is expected", async () => {
@@ -196,7 +301,7 @@ describe("the count and six checks at the counter", () => {
       pathname: "/trip/handoff",
       params: { orderId: "ord_1" },
     });
-    const draft = useTripProof.getState().getChecklist("ord_1");
+    const draft = useTripProof.getState().getChecklist(pickupDraftKey(atShop, atShop.riderId)!);
     expect(draft?.counts).toEqual({ cline_cards: 200, cline_flyers: 50 });
     expect(draft?.completedAt).toEqual(expect.any(String));
   });
@@ -254,7 +359,7 @@ describe("the count and six checks at the counter", () => {
     expect(screen.getByText("Twenty cards missing from the second box")).toBeTruthy();
     expect(mockRouter.back).not.toHaveBeenCalled();
     expect(useActiveTrip.getState().order?.pickupChecklist?.status).toBe("failed_escalated");
-    expect(useTripProof.getState().getChecklist("ord_1")).toBeNull();
+    expect(useTripProof.getState().getChecklist(pickupDraftKey(atShop, atShop.riderId)!)).toBeNull();
     expect(screen.queryByLabelText(/pieces counted of/i)).toBeNull();
   });
 
@@ -475,7 +580,7 @@ describe("a rider_packs job: the items are checked unpacked", () => {
       pathname: "/trip/pack",
       params: { orderId: "ord_1" },
     });
-    expect(useTripProof.getState().getChecklist("ord_1")).toBeNull();
+    expect(useTripProof.getState().getChecklist(pickupDraftKey(packsJob, packsJob.riderId)!)).toBeNull();
   });
 
   it("says when the packed arrival is already recorded, and stops offering it", async () => {

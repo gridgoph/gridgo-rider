@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useRouter } from "expo-router";
 import { Minimize2 } from "lucide-react-native";
 import { Text, View } from "react-native";
@@ -7,12 +8,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Screen } from "@/components/Screen";
 import { TripMap } from "@/components/TripMap";
 import { useRiderAction } from "@/hooks/useRiderAction";
-import { useTripLocation } from "@/store/tripLocation";
-import { useRoute } from "@/hooks/useRoute";
-import { useSnappedOrigin } from "@/hooks/useSnappedOrigin";
+import { useTripMapGuidance } from "@/hooks/useTripMapGuidance";
 import { useThemeColors } from "@/hooks/useTheme";
-import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
-import { routeSummaryLabel } from "@/lib/osrm";
+import { tripShop } from "@/lib/tripNav";
 import { useActiveTrip } from "@/store/activeTrip";
 
 /**
@@ -36,50 +34,34 @@ const CLOSE_CONTROL_GUTTER = 16;
 const MAP_CHROME_LEFT = CLOSE_CONTROL_GUTTER + CLOSE_CONTROL_WIDTH + 8;
 
 export default function TripMapScreen() {
+  const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
 
   const trip = useActiveTrip((s) => s.order);
-  const { phase } = useRiderAction();
+  const { destination, heading } = useRiderAction();
   const shop = trip ? tripShop(trip) : null;
-  const destination = trip ? tripDestination(trip) : null;
-  const heading = trip ? nextStop(trip, phase) : null;
 
-  const riderLocation = useTripLocation();
-  const routeFrom = useSnappedOrigin(riderLocation.coords);
-  const { route } = useRoute({
-    from: routeFrom,
-    to: heading?.point ?? null,
-    enabled: Boolean(trip) && Boolean(heading?.point) && Boolean(routeFrom),
-  });
+  const { map } = useTripMapGuidance(trip, heading?.point ?? null);
 
   return (
-    <Screen edges={[]}>
+    <Screen edges={preview ? ["left", "right"] : []}>
       <View className="flex-1">
         <TripMap
           pickup={shop?.point ?? null}
           dropoff={destination?.point ?? null}
           pickupLabel={shop?.label ?? "Shop"}
           dropoffLabel={destination?.label ?? "Client"}
-          pickupKind="shop"
+          pickupKind={shop?.kind ?? "shop"}
           dropoffKind={destination?.kind === "office" ? "office" : "client"}
           focus={heading?.cardKind ?? null}
-          routeCoordinates={route?.coordinates ?? []}
-          routeUnavailable={Boolean(route && !route.routed)}
-          rider={riderLocation.coords}
-          riderAccuracy={riderLocation.accuracy}
-          riderHeading={riderLocation.heading}
+          returning={heading?.returning}
+          {...map}
           navTitle={heading?.navTitle ?? null}
           safeTop={insets.top}
+          safeBottom={preview ? insets.bottom : 0}
           chromeLeft={MAP_CHROME_LEFT}
-          navSummary={
-            !routeFrom
-              ? "Waiting for GPS"
-              : route
-                ? routeSummaryLabel(route)
-                : "Measuring the road…"
-          }
         />
 
         {/*

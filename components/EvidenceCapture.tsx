@@ -1,3 +1,5 @@
+import { Sticker } from "@/components/Sticker";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Image } from "expo-image";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
@@ -21,6 +23,7 @@ import {
 type Props = {
   /** What the evidence is of, in the rider's words. */
   title: string;
+  photoLabel?: string;
   instruction: string;
   /** Why GRIDGO asks for it, in one line (`WhyWeAsk`). */
   purpose?: string;
@@ -52,6 +55,7 @@ type Props = {
  */
 export function EvidenceCapture({
   title,
+  photoLabel,
   instruction,
   purpose,
   evidence,
@@ -66,6 +70,7 @@ export function EvidenceCapture({
   failureAction,
   disabled = false,
 }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const [signing, setSigning] = useState(false);
   const [signed, setSigned] = useState(false);
@@ -207,14 +212,20 @@ export function EvidenceCapture({
         </View>
       ) : (
         <View className="gap-3">
-          <View className="items-center gap-2 rounded-field border border-dashed border-outline bg-surface-variant px-4 py-8">
+          <View className={preview ? "flex-row items-center gap-3 rounded-card border border-dashed border-outline bg-surface p-3" :
+            "items-center gap-2 rounded-field border border-dashed border-outline bg-surface-variant px-4 py-8"}>
+            {preview ? <Sticker name="photo" size={36} /> : null}
+            {preview ? (
+              <Text className="min-w-0 flex-1 text-body text-text-secondary">Take a photo and wait for GRIDGO to save it.</Text>
+            ) : <>
             <Text className="text-body-lg text-text-primary">No evidence yet</Text>
             <Text className="text-center text-caption text-text-muted">
               Nothing is recorded until a file reaches the server.
             </Text>
+            </>}
           </View>
 
-          <SecondaryButton label="Open the camera" onPress={onTakePhoto} disabled={disabled} />
+          <SecondaryButton sticker="h-camera" label={preview && photoLabel ? photoLabel : "Open the camera"} onPress={onTakePhoto} disabled={disabled} />
 
           {/*
             The signature route appears only after the camera has actually

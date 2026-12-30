@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 
-import type { PickupCheckCode } from "@/lib/api";
+import type { Order, PickupCheckCode } from "@/lib/api";
 import type { SignatureDraft } from "@/lib/handoffSignature";
 import { allAnswered, EMPTY_ANSWERS, type ChecklistAnswers } from "@/lib/pickupChecklist";
 import type { CountDraft } from "@/lib/pickupCount";
@@ -42,6 +42,28 @@ export type ChecklistDraft = {
   signature?: SignatureDraft;
 };
 
+// Redelivery reuses the order and line IDs. Only this assignment can attest
+// to the pieces on the counter or the person who handed them over.
+export function pickupDraftKey(order: Order, riderId: string | null): string | null {
+  if (!riderId || order.riderId !== riderId || (order.activeTrip && !order.activeTrip.id)) return null;
+  return JSON.stringify([order.id, riderId, order.activeTrip?.id, order.riderAssignedAt]);
+}
+
+// An order-only draft has no owner. Even a recent edit can come from the
+// previous rider's stale screen. Keep only the tuples written by pickupDraftKey.
+function isScopedKey(key: string): boolean {
+  try {
+    const scope: unknown = JSON.parse(key);
+    if (!Array.isArray(scope) || scope.length !== 4) return false;
+    const [order, rider, leg, assigned] = scope;
+    return typeof order === "string" && !!order && typeof rider === "string" && !!rider
+      && (leg === null || (typeof leg === "string" && !!leg))
+      && (assigned === null || typeof assigned === "string");
+  } catch {
+    return false;
+  }
+}
+
 type Persisted = {
   checklists: Record<string, ChecklistDraft>;
 };
@@ -49,15 +71,15 @@ type Persisted = {
 type TripProofState = Persisted & {
   hydrated: boolean;
   hydrate: () => Promise<void>;
-  getChecklist: (orderId: string) => ChecklistDraft | null;
-  answerCheck: (orderId: string, code: PickupCheckCode, passed: boolean) => void;
-  saveFailureNote: (orderId: string, note: string) => void;
+  getChecklist: (draftKey: string) => ChecklistDraft | null;
+  answerCheck: (draftKey: string, code: PickupCheckCode, passed: boolean) => void;
+  saveFailureNote: (draftKey: string, note: string) => void;
   /** One line's count; null clears it. Never prefilled from the expected number. */
-  saveCount: (orderId: string, key: string, counted: number | null) => void;
+  saveCount: (draftKey: string, key: string, counted: number | null) => void;
   /** Stamp the moment the checks and count were finished. */
-  markChecked: (orderId: string) => void;
-  saveSignature: (orderId: string, patch: Partial<SignatureDraft>) => void;
-  clearChecklist: (orderId: string) => void;
+  markChecked: (draftKey: string) => void;
+  saveSignature: (draftKey: string, patch: Partial<SignatureDraft>) => void;
+  clearChecklist: (draftKey: string) => void;
 };
 
 const EMPTY_SIGNATURE: SignatureDraft = {
@@ -84,14 +106,14 @@ export const useTripProof = create<TripProofState>((set, get) => {
     );
   }
 
-  function update(orderId: string, patch: Partial<ChecklistDraft>) {
-    const current = get().checklists[orderId] ?? emptyDraft();
+  function update(draftKey: string, patch: Partial<ChecklistDraft>) {
+    const current = get().checklists[draftKey] ?? emptyDraft();
     const next: ChecklistDraft = {
       ...current,
       ...patch,
       updatedAt: new Date().toISOString(),
     };
-    set({ checklists: { ...get().checklists, [orderId]: next } });
+    set({ checklists: { ...get().checklists, [draftKey]: next } });
     persist();
   }
 
@@ -103,9 +125,12 @@ export const useTripProof = create<TripProofState>((set, get) => {
       if (get().hydrated) return;
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) {
+        if (raw && !get().hydrated) {
           const parsed = JSON.parse(raw) as Partial<Persisted>;
-          set({ checklists: parsed.checklists ?? {} });
+          const drafts = Object.entries(parsed.checklists ?? {});
+          const scoped = drafts.filter(([key]) => isScopedKey(key));
+          set({ checklists: Object.fromEntries(scoped) });
+          if (scoped.length !== drafts.length) persist();
         }
       } catch {
         // Corrupt or absent store — start clean rather than crash at the counter.
@@ -114,36 +139,36 @@ export const useTripProof = create<TripProofState>((set, get) => {
       }
     },
 
-    getChecklist: (orderId) => get().checklists[orderId] ?? null,
+    getChecklist: (draftKey) => get().checklists[draftKey] ?? null,
 
-    answerCheck: (orderId, code, passed) => {
-      const current = get().checklists[orderId] ?? emptyDraft();
+    answerCheck: (draftKey, code, passed) => {
+      const current = get().checklists[draftKey] ?? emptyDraft();
       const answers = { ...current.answers, [code]: passed };
-      update(orderId, {
+      update(draftKey, {
         answers,
         completedAt: allAnswered(answers) ? new Date().toISOString() : null,
       });
     },
 
-    saveFailureNote: (orderId, note) => update(orderId, { failureNote: note }),
+    saveFailureNote: (draftKey, note) => update(draftKey, { failureNote: note }),
 
-    saveCount: (orderId, key, counted) => {
-      const current = get().checklists[orderId] ?? emptyDraft();
-      update(orderId, { counts: { ...current.counts, [key]: counted }, completedAt: null });
+    saveCount: (draftKey, key, counted) => {
+      const current = get().checklists[draftKey] ?? emptyDraft();
+      update(draftKey, { counts: { ...current.counts, [key]: counted }, completedAt: null });
     },
 
-    markChecked: (orderId) => update(orderId, { completedAt: new Date().toISOString() }),
+    markChecked: (draftKey) => update(draftKey, { completedAt: new Date().toISOString() }),
 
-    saveSignature: (orderId, patch) => {
-      const current = get().checklists[orderId] ?? emptyDraft();
+    saveSignature: (draftKey, patch) => {
+      const current = get().checklists[draftKey] ?? emptyDraft();
       const signature: SignatureDraft = { ...(current.signature ?? EMPTY_SIGNATURE), ...patch };
-      update(orderId, { signature });
+      update(draftKey, { signature });
     },
 
-    clearChecklist: (orderId) => {
-      if (!get().checklists[orderId]) return;
+    clearChecklist: (draftKey) => {
+      if (!get().checklists[draftKey]) return;
       const next = { ...get().checklists };
-      delete next[orderId];
+      delete next[draftKey];
       set({ checklists: next });
       persist();
     },

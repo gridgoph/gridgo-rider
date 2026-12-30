@@ -1,3 +1,4 @@
+import { refusalText } from "@/lib/riderRefusals";
 import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 
@@ -29,6 +30,7 @@ export default function ArrivedPackedSheet() {
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
   const busy = action?.status === "pending";
+  const office = order?.activeTrip?.kind === "redelivery";
   const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function record() {
@@ -37,7 +39,7 @@ export default function ArrivedPackedSheet() {
       order.id,
       "arrived_packed",
       () => api.markArrivedPacked(order.id),
-      "It was not recorded. Try again, or tell Operations in the shop chat.",
+      office ? "It was not recorded. Try again or tell Operations." : "It was not recorded. Try again, or tell Operations in the shop chat.",
     );
     if (result === "done") dismiss();
   }
@@ -70,7 +72,9 @@ export default function ArrivedPackedSheet() {
   return (
     <ConfirmSheetBody
       question="Record that it was already packed?"
-      body={`GRIDGO notes on ${isHomePrinter(order) ? "the home printer" : shopDisplayName(order)}'s record that the job was packed before you could check it, and tells Operations. This cannot be undone.`}
+      body={order.activeTrip?.kind === "redelivery"
+        ? "GRIDGO records this against the original shop and tells Operations. This cannot be undone."
+        : `GRIDGO notes on ${isHomePrinter(order) ? "the home printer" : shopDisplayName(order)}'s record that the job was packed before you could check it, and tells Operations. This cannot be undone.`}
       confirmLabel="Yes, it was packed"
       cancelLabel="Not packed"
       busy={busy}
@@ -83,12 +87,12 @@ export default function ArrivedPackedSheet() {
           tone="error"
           icon="circle-x"
           title="Not recorded"
-          body={submitError.message}
+          body={refusalText(submitError, office)}
           {...(submitError.step ? { actionLabel: "Go back", onAction: close } : {})}
         />
       ) : (
         <Text className="text-caption text-text-muted">
-          You still check every piece. Ask the shop to unpack it, then run the six checks.
+          You still check every piece. Ask {order.activeTrip?.kind === "redelivery" ? "office staff" : "the shop"} to unpack it, then run the six checks.
         </Text>
       )}
     </ConfirmSheetBody>

@@ -1,3 +1,4 @@
+import type { LocationAudience } from "@/lib/tripNav";
 import * as Battery from "expo-battery";
 import * as Location from "expo-location";
 import { useCallback, useEffect, useState } from "react";
@@ -63,7 +64,7 @@ export function useLocationHealth({
   watcher,
 }: {
   enabled: boolean;
-  watcher: "shop" | "client";
+  watcher: LocationAudience;
 }): { issues: LocationIssue[]; fix: (fix: LocationFix) => Promise<void> } {
   const [health, setHealth] = useState<LocationHealthInput | null>(null);
 

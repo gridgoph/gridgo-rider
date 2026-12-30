@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 
 import type * as api from "@/lib/api";
 import { noShowFromServer } from "@/lib/cash";
@@ -24,22 +24,31 @@ export function useCashNoShowRecord(orderId: string | null, order: api.Order | n
   const riderId = useSession((s) => s.user?.id ?? null);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    if (orderId) void hydrate();
+  }, [hydrate, orderId]);
 
   const current = Boolean(detail) && (applied == null || (detail?.version ?? -1) >= applied);
   const verdict = hydrated && orderId && order?.id === orderId && current ? noShowFromServer(record, order, detail, riderId) : null;
-  const version = detail?.version ?? null;
+  // A legacy read without the report field cannot validate a cached
+  // return. Keep the timestamps, without upgrading their version.
+  const unconfirmed = record?.reportedAtMs && detail?.noShowReportedAt === undefined && verdict?.kind !== "clear";
+  const version = unconfirmed ? null : detail?.version ?? null;
   const kind = verdict?.kind ?? null;
   const next = verdict?.kind === "adopt" ? verdict.record : null;
   const startedAtMs = next?.startedAtMs ?? null;
   const reportedAtMs = next?.reportedAtMs ?? null;
-  useEffect(() => {
+  const settled = Boolean(detail?.collectedAt || detail?.noShowApprovedAt || order?.cash?.status === "collected");
+  // A keep verdict means the existing timestamp already matches the server.
+  const confirmedStart = detail?.noShowStartedAt ? record?.startedAtMs : undefined;
+  const contactMethod = record?.contactMethod ?? null;
+  // Publish a rejection before any screen can offer collection with old proof.
+  // A completed collection still needs the same door photo for handover.
+  useLayoutEffect(() => {
     if (!orderId || !kind || version == null) return;
-    if (kind === "keep") replace(orderId, undefined, version);
-    else if (kind === "clear") replace(orderId, null, version);
-    else if (startedAtMs != null) replace(orderId, { startedAtMs, contactMethod: record?.contactMethod ?? null, reportedAtMs }, version);
-  }, [orderId, kind, version, startedAtMs, reportedAtMs]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (kind === "keep") replace(orderId, undefined, version, confirmedStart);
+    else if (kind === "clear") replace(orderId, null, version, settled ? "settled" : null);
+    else if (startedAtMs != null) replace(orderId, { startedAtMs, contactMethod, reportedAtMs }, version);
+  }, [orderId, kind, version, startedAtMs, reportedAtMs, contactMethod, confirmedStart, settled, replace]);
 
   // Until the replacement lands, show the server's answer rather than the stale record.
   if (verdict?.kind === "clear") return undefined;

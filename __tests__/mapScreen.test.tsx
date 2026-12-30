@@ -1,3 +1,8 @@
+import { redelivery } from "@/test/redelivery";
+import { useArrivalAlert } from "@/hooks/useArrivalAlert";
+import { resetArrivalMemory } from "@/lib/arrival";
+import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -6,6 +11,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { MapStatusStrip } from "@/components/MapStatusStrip";
 import MapScreen from "@/app/(tabs)/map";
+import { useCashNoShow } from "@/store/cashNoShow";
+import CashNoShowScreen from "@/app/trip/no-show";
 import ApprovedScreen from "@/app/apply/approved";
 import type { Order } from "@/lib/api";
 import type { RiderApplication } from "@/lib/riderOnboarding";
@@ -13,6 +20,7 @@ import { useActiveTrip } from "@/store/activeTrip";
 import { useRiderApply } from "@/store/riderApply";
 import { resetRiderOnlineForTests, setRiderOnline } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
+import { resetTripActionsForTests, runTripAction } from "@/store/tripActions";
 import { useTripArrivals } from "@/store/tripArrivals";
 import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { useOfferOpening } from "@/store/offerOpening";
@@ -26,7 +34,7 @@ let mockFocused = true;
 let mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
-  router: { push: jest.fn(), replace: jest.fn() },
+  router: { push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn() },
   useRouter: () => jest.requireMock("expo-router").router,
   useFocusEffect: (callback: () => void) => {
     const { useEffect } = jest.requireActual<typeof import("react")>("react");
@@ -49,8 +57,16 @@ jest.mock("@/lib/api", () => ({
   getOperatingStatus: jest.fn(),
   getActiveOrder: jest.fn(),
   getOrderCash: jest.fn(),
+  getOrder: jest.fn(),
+  reportCashNoShow: jest.fn(),
   getRiderApplication: jest.fn(),
   getRiderCommissionFree: jest.fn(),
+}));
+
+jest.mock("@/components/CashPhotoField", () => ({ CashPhotoField: () => null }));
+const mockClearPhoto = jest.fn();
+jest.mock("@/hooks/useCashPhoto", () => ({
+  useCashPhoto: () => ({ phase: "stored", fileId: "fil_wait", forget: jest.fn(), clear: mockClearPhoto }),
 }));
 
 jest.mock("@/components/BrowseMap", () => {
@@ -61,19 +77,23 @@ jest.mock("@/components/BrowseMap", () => {
       onSelectPlace,
       onGroup,
       fanInsetBottom,
+      safeBottom,
       stops,
     }: {
       places: { id: string; badge?: number }[];
-      stops?: { pickupId?: string | null } | null;
+      stops?: { pickupId?: string | null; pickupKind: string; dropoffKind: string } | null;
       onSelectPlace?: (id: string) => void;
       onGroup?: (ids: string[]) => void;
       fanInsetBottom?: number;
+      safeBottom?: number;
     }) => (
       <View>
         <Pressable testID="browse-map" accessibilityLabel="City map" onPress={() => onSelectPlace?.("user_lovis_printshop")} />
         {/* The page asks for a list when a building's fan would not fit on screen. */}
         <Pressable testID="browse-map-group" onPress={() => onGroup?.(["user_lovis_printshop", "user_same_building"])} />
+        <Text testID="map-bottom">{String(safeBottom)}</Text>
         <Text testID="map-fan-foot">{String(fanInsetBottom ?? "")}</Text>
+        <Text testID="offer-pins">{stops ? `${stops.pickupKind} to ${stops.dropoffKind}` : ""}</Text>
         <Text testID="map-pickup-shop">{String(stops?.pickupId ?? "")}</Text>
         <Text testID="map-pins">{places.map(place => place.id).join(",")}</Text>
         <Text testID="map-badges">
@@ -111,12 +131,14 @@ jest.mock("@/hooks/useDispatchHours", () => ({ useDispatchHours: () => mockHours
   The notification shade, as expo-notifications reports it. An FCM row drawn
   while the app was closed comes back with no data on Android, only its tag.
 */
+const mockSchedule = jest.fn(async () => "arrival");
 let mockPresented: unknown[] = [];
 // A tray lookup the test answers itself, to act while it is out.
 let mockTrayLookup: Promise<unknown[]> | null = null;
 const mockDismiss = jest.fn(async (_id: string) => undefined);
 jest.mock("@/lib/expoNotifications", () => ({
   loadExpoNotifications: () => ({
+    scheduleNotificationAsync: mockSchedule,
     getPresentedNotificationsAsync: async () => mockTrayLookup ?? mockPresented,
     dismissNotificationAsync: (id: string) => mockDismiss(id),
   }),
@@ -240,6 +262,7 @@ beforeEach(async () => {
   resetRiderOnlineForTests();
   useRiderApply.getState().reset();
   useRiderApply.setState({ awaitingApproval: {} });
+  resetTripActionsForTests();
   useTripArrivals.setState({ byOrder: {} });
   useSession.setState({ user: rider, loading: false, error: null, authSource: "clerk" } as never);
   // The trip read has answered for this rider and found no job (Accept needs that).
@@ -417,6 +440,32 @@ describe("the map home", () => {
     await waitFor(() => expect(screen.getByTestId("map-badges").props.children).toBe("user_lovis_printshop:1"));
     // The offer's pickup marker stands for that shop: the map keeps it out of every group.
     expect(screen.getByTestId("map-pickup-shop").props.children).toBe("user_lovis_printshop");
+  });
+
+  it("preview reserves a map above the cash controls and reports the entire foot including recenter", async () => {
+    setRiderOnline(rider.id, true);
+    api.listDispatchOffers.mockResolvedValue({
+      offers: [{ ...offered, cash: { method: "cash", version: 1, status: "reserved", noShowWaitSeconds: 600 },
+        cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 } }],
+      serverTime: SERVER_NOW,
+    });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    const sheet = await screen.findByTestId("offer-sheet");
+    const layout = (id: string, height: number) => fireEvent(screen.getByTestId(id), "layout", {
+      nativeEvent: { layout: { x: 0, y: 0, width: 390, height } },
+    });
+    await layout("browse-map", 756);
+    await layout("map-status", 72);
+    await layout("map-foot", 540);
+    expect(sheet).toHaveStyle({ maxHeight: 756 - 72 - 60 - 204 });
+    expect(screen.getByTestId("map-bottom")).toHaveTextContent("540");
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    await layout("browse-map", 560);
+    expect(sheet).toHaveStyle({ maxHeight: 320 });
+    expect(screen.getByText("Confirm cash below ↓")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("cash-offer-have-cash"));
+    expect(screen.queryByText("Confirm cash below ↓")).toBeNull();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
   });
 
   it("bounds a cash offer above the tabs and scrolls only its details below the countdown", async () => {
@@ -682,6 +731,81 @@ describe("the map home", () => {
     });
   });
 
+  it.each([true, false])("pins the counter on a hub offer, preview %s", async (preview) => {
+    const offer = { ...offered, fulfillmentMode: "pickup", dropoff: null };
+    api.listDispatchOffers.mockResolvedValue({ offers: [offer], serverTime: SERVER_NOW });
+    setRiderOnline(rider.id, true);
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    const sheet = within(await screen.findByTestId("offer-sheet"));
+    expect(sheet.getByText(GRIDGO_OFFICE.label)).toBeTruthy();
+    expect(screen.getByTestId("offer-pins")).toHaveTextContent("shop to office");
+  });
+
+  it("offers prepaid redelivery from the office and keeps custody separate from the original cash return", async () => {
+    const offer = { ...offered, ...redelivery };
+    const accepted: Order = {
+      ...offer, riderId: rider.id, state: "rider_assigned", handoverFlow: "rider_packs",
+      pickupChecklist: {
+        status: "passed", completedBy: rider.id, completedAt: "2026-11-17T01:00:00Z",
+        checks: [], evidenceFileIds: [], failureNote: null, escalationId: null, signOffPrompt: null,
+      },
+    };
+    useTripArrivals.setState({ byOrder: { [offer.id]: { shop: true, destination: true } } });
+    api.listDispatchOffers.mockResolvedValueOnce({ offers: [offer], serverTime: SERVER_NOW });
+    api.acceptOffer.mockResolvedValue(accepted);
+    api.recordShopMilestone.mockResolvedValue(accepted);
+    setRiderOnline(rider.id, true);
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    const sheet = within(await screen.findByTestId("offer-sheet"));
+    expect(sheet.getByText("GRIDGO Office")).toBeTruthy();
+    expect(sheet.getByText("Prepaid redelivery")).toBeTruthy();
+    expect(sheet.queryByTestId("sticker-store")).toBeNull();
+    expect(sheet.getAllByTestId("sticker-pin")).toHaveLength(2);
+    expect(sheet.getByText("₱71.20")).toBeTruthy();
+    expect(sheet.queryByTestId("cash-offer-have-cash")).toBeNull();
+    expect(sheet.queryByText(/from shop to drop-off/)).toBeNull();
+    expect(screen.getByTestId("map-badges")).toHaveTextContent("gridgo-office:1");
+    expect(screen.getByTestId("offer-pins")).toHaveTextContent("office to client");
+    await fireEvent.press(sheet.getByText("Accept"));
+    expect(api.acceptOffer).toHaveBeenCalledWith(offer.id, "dof_1", { idempotencyKey: "rider-accept-dof_1" });
+    const { lat, lng } = redelivery.activeTrip.pickup;
+    expect(mockTripMapProps).toMatchObject({
+      pickup: { lat, lng }, pickupKind: "office", dropoff: { lat: 7.07, lng: 125.61 }, focus: "pickup",
+    });
+    expect(api.recordShopMilestone).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText("I am at GRIDGO Office"));
+    expect(api.recordShopMilestone).not.toHaveBeenCalled();
+    expect(api.recordArrival).not.toHaveBeenCalled();
+    expect(useTripArrivals.getState().byOrder[redelivery.activeTrip.id]).toEqual({ shop: true, destination: false });
+    await fireEvent.press(screen.getByText("Start the pickup check"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/pickup", params: { orderId: offer.id } });
+    expect(api.getOrderCash).not.toHaveBeenCalled();
+    await act(async () => useActiveTrip.getState().setOrder({ ...accepted, state: "out_for_delivery" }));
+    api.recordArrival.mockResolvedValue({ ...accepted, state: "out_for_delivery" });
+    await fireEvent.press(screen.getByText("I am at the client"));
+    expect(api.recordArrival).toHaveBeenCalledTimes(1);
+    expect(api.recordArrival).toHaveBeenCalledWith(offer.id);
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/delivery", params: { orderId: offer.id } });
+    await act(async () => useActiveTrip.getState().setOrder({ ...accepted, state: "issue_window_open" }));
+    expect(screen.getByText("Delivered")).toBeTruthy();
+    expect(screen.getByText("₱71.20")).toBeTruthy();
+    expect(screen.queryByText(/back in your wallet/)).toBeNull();
+  });
+
+  it("preview goes online and accepts the same reserved offer from its sticker sheet", async () => {
+    const accepted = order({ id: "ord_offer", state: "rider_assigned", riderId: rider.id });
+    api.acceptOffer.mockResolvedValue(accepted);
+    api.recordShopMilestone.mockResolvedValue(accepted);
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    expect(screen.queryByTestId("online-switch")).toBeNull();
+    await fireEvent.press(screen.getByTestId("map-status"));
+    await screen.findByTestId("offer-sheet");
+    expect(screen.getByTestId("sticker-scooter")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Accept" }));
+    expect(api.acceptOffer).toHaveBeenCalledWith("ord_offer", "dof_1");
+    expect(api.recordShopMilestone).toHaveBeenCalledWith("ord_offer", "heading_to_shop");
+  });
+
   it("accepts with the offer id, then tells the shop the rider is on the way", async () => {
     setRiderOnline(rider.id, true);
     const accepted = order({ id: "ord_offer", state: "rider_assigned", riderId: rider.id });
@@ -810,6 +934,167 @@ describe("on a job", () => {
     setRiderOnline(rider.id, true);
   });
 
+  const atDoor = (version: number, status: "due" | "online_repayment_required" | "no_show_repaid" = "due"): Order => ({
+    ...assigned, state: status === "due" ? "out_for_delivery" : "awaiting_collection",
+    fulfillmentMode: "delivery", dropoff: { lat: 7.07, lng: 125.61, label: "North gate" },
+    deliveryMilestones: [{ code: "arrived", status: "completed", at: SERVER_NOW, label: "Arrived" }],
+    cash: { method: "cash", version, status, noShowWaitSeconds: 60 },
+    cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 },
+  });
+
+  it.each([true, false])("follows a report back to Map and restores the client after rejection, preview %s", async preview => {
+    const job = atDoor(5);
+    mockParams = { orderId: job.id };
+    useActiveTrip.setState({ order: job });
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    const waiting = { version: 5, shopPaidAt: SERVER_NOW, noShowStartedAt: "2026-11-18T02:55:00Z", noShowReportedAt: null };
+    api.getOrder.mockResolvedValue(job);
+    api.getOrderCash.mockResolvedValue(waiting);
+    api.reportCashNoShow.mockResolvedValue({ cash: { version: 6, status: "due" } });
+    const view = await renderMap(<DesignPreview.Provider value={preview}><CashNoShowScreen /></DesignPreview.Provider>);
+    await fireEvent.changeText(await screen.findByLabelText("What happened at the door"), "No answer after two calls");
+    await fireEvent.press(screen.getByText("Report no-show"));
+    await fireEvent.press(await screen.findByText("Back to the map"));
+    expect(jest.requireMock("expo-router").router.dismissTo).toHaveBeenCalledWith("/map");
+    // The previous GET predates the successful POST. Never let it reopen collection.
+    await view.rerender(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    expect(screen.queryByText("Collect cash and sign")).toBeNull();
+    expect(screen.getByText(/client may still see your location/)).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "office", dropoffLabel: GRIDGO_OFFICE.label });
+    expect(screen.getByLabelText(preview ? "Turns to GRIDGO Office" : "Navigate to GRIDGO Office in your maps app")).toBeTruthy();
+    expect(screen.getByText("Check return status")).toBeTruthy();
+    api.getOrderCash.mockResolvedValue({ ...waiting, version: 7, noShowStartedAt: null });
+    await fireEvent.press(screen.getByText("Check return status"));
+    expect(mockRefreshTrip).toHaveBeenCalledWith(rider.id, "refresh");
+    expect(await screen.findByText("Collect cash and sign")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "client", dropoffLabel: "North gate" });
+    await fireEvent.press(screen.getByText("Collect cash and sign"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/delivery", params: { orderId: job.id } });
+    expect(api.recordArrival).not.toHaveBeenCalled();
+  });
+
+  it("sends one office arrival to the sheet and notification, then resumes the client leg on rejection", async () => {
+    function MapWithArrival() {
+      useArrivalAlert();
+      return <MapScreen />;
+    }
+    resetArrivalMemory();
+    const previous = AppState.currentState;
+    Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
+    try {
+      mockAskConfirm.mockResolvedValue(false);
+      useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+      const job = atDoor(6);
+      useActiveTrip.setState({ order: job });
+      useTripLocation.setState({ coords: job.dropoff, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+      api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW,
+        noShowStartedAt: "2026-11-18T02:55:00Z", noShowReportedAt: SERVER_NOW });
+      await renderMap(<MapWithArrival />);
+      await screen.findByText("Check return status");
+      expect(mockSchedule).not.toHaveBeenCalled();
+      await act(async () => useTripLocation.setState({ coords: GRIDGO_OFFICE }));
+      expect(mockSchedule).toHaveBeenCalledWith(expect.objectContaining({
+        content: expect.objectContaining({
+          title: expect.stringContaining("GRIDGO Office"),
+          body: expect.stringContaining("Return the package to Operations"),
+          data: { type: "arrival", orderId: job.id, kind: "office" },
+        }),
+      }));
+      expect(mockAskConfirm).toHaveBeenCalledWith(expect.objectContaining({ consequence: expect.stringContaining("Return the package to Operations") }));
+      api.getOrderCash.mockResolvedValue({ version: 7, shopPaidAt: SERVER_NOW, noShowStartedAt: null, noShowReportedAt: null });
+      await act(async () => useActiveTrip.getState().setOrder(atDoor(7)));
+      await screen.findByText("Collect cash and sign");
+      expect(mockSchedule).toHaveBeenCalledTimes(1);
+      await act(async () => useTripLocation.setState({ coords: job.dropoff }));
+      expect(mockSchedule).toHaveBeenLastCalledWith(expect.objectContaining({
+        content: expect.objectContaining({ data: { type: "arrival", orderId: job.id, kind: "client" } }),
+      }));
+    } finally {
+      Object.defineProperty(AppState, "currentState", { value: previous, configurable: true });
+      resetArrivalMemory();
+    }
+  });
+
+  it.each([true, false])("rechecks a report after relaunch before routing or announcing, preview %s", async preview => {
+    function RelaunchedMap() {
+      useArrivalAlert();
+      return <DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>;
+    }
+    resetArrivalMemory();
+    const job = atDoor(7);
+    useCashNoShow.setState({ byOrder: {}, hydrated: false, serverVersion: {} });
+    await AsyncStorage.setItem("gridgo.cashNoShow.v1", JSON.stringify({
+      [job.id]: { startedAtMs: Date.now() - 90000, reportedAtMs: Date.now() - 20000, contactMethod: "call" },
+    }));
+    useActiveTrip.setState({ order: job });
+    useTripLocation.setState({ coords: GRIDGO_OFFICE, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+    let fail!: (error: Error) => void;
+    const slow = new Promise((_, reject) => { fail = reject; });
+    api.getOrderCash.mockReturnValue(slow);
+    await renderMap(<RelaunchedMap />);
+    await waitFor(() => expect(useCashNoShow.getState().byOrder[job.id]?.reportedAtMs).toBeTruthy());
+    expect(mockTripMapProps.dropoff).toBeNull();
+    expect(screen.getAllByLabelText("Online")).toHaveLength(1);
+    expect(mockSchedule).not.toHaveBeenCalled();
+    await act(async () => fail(new Error("Offline")));
+    expect(screen.getByText("Check trip status")).toBeTruthy();
+    expect(screen.queryByText(/Return to|Collect cash and sign/)).toBeNull();
+    expect(mockAskConfirm).not.toHaveBeenCalled();
+    api.getOrderCash.mockResolvedValue({ version: 7, shopPaidAt: SERVER_NOW, noShowStartedAt: null, noShowReportedAt: null });
+    await fireEvent.press(screen.getByText("Check trip status"));
+    expect(await screen.findByText("Collect cash and sign")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffLabel: "North gate" });
+    expect(mockSchedule).not.toHaveBeenCalled();
+  });
+
+  it("uses live distance after rejection and never equates a milestone with physical arrival", async () => {
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    useActiveTrip.setState({ order: atDoor(6) });
+    api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW, noShowStartedAt: SERVER_NOW, noShowReportedAt: SERVER_NOW });
+    useTripLocation.setState({ coords: { lat: 7.08, lng: 125.62 }, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await screen.findByText("Check return status");
+    mockRouteResult.route = { routed: true, coordinates: [[125.62, 7.08], [125.61, 7.07]], distanceMetres: 1500, durationSeconds: 300, turns: [] };
+    api.getOrderCash.mockResolvedValue({ version: 7, shopPaidAt: SERVER_NOW, noShowStartedAt: null, noShowReportedAt: null });
+    await act(async () => useActiveTrip.getState().setOrder(atDoor(7)));
+    await screen.findByText("Collect cash and sign");
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/1\.5 km to the client/);
+    await act(async () => useTripLocation.setState({ permission: "denied", coords: null }));
+    expect(screen.getByTestId("ride-guide")).not.toHaveTextContent(/You're at/);
+    await act(async () => useTripLocation.setState({ coords: atDoor(7).dropoff, permission: "granted", fixAtMs: Date.now(), accuracy: 8 }));
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/You're at the client/);
+  });
+
+  it("offers a retry without client directions when the current cash record is missing", async () => {
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    useActiveTrip.setState({ order: atDoor(6) });
+    api.getOrderCash.mockRejectedValueOnce(new Error("Offline"));
+    await renderMap(<MapScreen />);
+    expect(await screen.findByText("Check trip status")).toBeTruthy();
+    expect(screen.queryByText("Collect cash and sign")).toBeNull();
+    expect(mockTripMapProps?.dropoff).toBeNull();
+    api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW, noShowReportedAt: SERVER_NOW });
+    await fireEvent.press(screen.getByText("Check trip status"));
+    expect(await screen.findByText("Check return status")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "office" });
+  });
+
+  it.each([true, false])("recovers a server report then shows approved and repaid returns, preview %s", async preview => {
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    useActiveTrip.setState({ order: atDoor(6) });
+    api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW,
+      noShowStartedAt: "2026-11-18T02:55:00Z", noShowReportedAt: SERVER_NOW });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    expect(await screen.findByText("Check return status")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffKind: "office" });
+    await act(async () => useActiveTrip.getState().setOrder(atDoor(7, "online_repayment_required")));
+    expect(screen.getByText(/Fare pending/)).toBeTruthy();
+    expect(screen.queryByText("You earned")).toBeNull();
+    await act(async () => useActiveTrip.getState().setOrder(atDoor(9, "no_show_repaid")));
+    expect(screen.getByText(/Fare credited/)).toBeTruthy();
+    expect(screen.getByText("₱96.00")).toBeTruthy();
+  });
+
   it.each([320, 360])("keeps the rail above a scrollable cash pickup at %i dp and 2×", async (width) => {
     const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
       .mockReturnValue({ width, height: 800, scale: 2, fontScale: 2 });
@@ -903,6 +1188,198 @@ describe("on a job", () => {
     expect(screen.getByRole("button", { name: "I'm at the shop" })).toBeTruthy();
   });
 
+  it.each([true, false])("keeps the door pin, rail and arrival 22 m from the office, preview %s", async (preview) => {
+    const point = { lat: GRIDGO_OFFICE.lat + 0.0002, lng: GRIDGO_OFFICE.lng, label: "North gate" };
+    const job: Order = {
+      ...assigned, fulfillmentMode: "delivery", dropoff: point,
+      deliveryPin: {
+        point, confirmedAt: SERVER_NOW, requestedAt: SERVER_NOW, status: "confirmed",
+        version: 1, receiverName: "Front desk", notes: "", changeUsed: false,
+      },
+    };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    const checkClient = () => {
+      expect(screen.getByTestId("trip-rail")).toHaveTextContent(/To client/);
+      expect(screen.getByTestId("trip-rail")).not.toHaveTextContent(/To office/);
+      expect(mockTripMapProps).toMatchObject({
+        dropoff: { lat: point.lat, lng: point.lng }, dropoffKind: "client", dropoffLabel: point.label,
+      });
+    };
+    checkClient();
+    const onRoad = { ...job, state: "out_for_delivery" };
+    await act(async () => useActiveTrip.getState().setOrder(onRoad));
+    checkClient();
+    expect(screen.getByLabelText(/To client/)).toBeTruthy();
+    expect(screen.getByText("North gate")).toBeTruthy();
+    expect(screen.getByLabelText(preview ? "Turns to the client" : "Navigate to the client in your maps app")).toBeTruthy();
+    api.recordArrival.mockResolvedValueOnce(onRoad);
+    await fireEvent.press(screen.getByText(preview ? "I am at the client" : "I'm at the client"));
+    expect(api.recordArrival).toHaveBeenCalledWith(job.id);
+    expect(screen.getByText("Hand over and sign")).toBeTruthy();
+  });
+
+  it.each([true, false])("shows the hub as the destination on both legs, preview %s", async (preview) => {
+    const job: Order = { ...assigned, fulfillmentMode: "pickup" };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    const checkHub = () => {
+      const rail = screen.getByTestId("trip-rail");
+      expect(rail).toHaveTextContent(/To shop/);
+      expect(rail).toHaveTextContent(/To office/);
+      expect(rail).not.toHaveTextContent(/To client/);
+      expect(mockTripMapProps).toMatchObject({ pickupKind: "shop", dropoffKind: "office" });
+    };
+    checkHub();
+    expect(screen.getByLabelText(preview ? "Turns to the shop" : "Navigate to the shop in your maps app")).toBeTruthy();
+    expect(screen.getByLabelText(/To shop/)).toBeTruthy();
+    await act(async () => useActiveTrip.getState().setOrder({ ...job, state: "out_for_delivery" }));
+    checkHub();
+    expect(screen.getByLabelText(preview ? "Turns to GRIDGO Office" : "Navigate to GRIDGO Office in your maps app")).toBeTruthy();
+    expect(screen.getByLabelText("Call the client")).toBeTruthy();
+    expect(screen.getByLabelText(/To office/)).toBeTruthy();
+    await fireEvent.press(screen.getByText(preview ? "I am at GRIDGO Office" : "I'm at GRIDGO Office"));
+    expect(screen.getByText("Drop it off")).toBeTruthy();
+    expect(api.recordArrival).not.toHaveBeenCalled();
+  });
+
+  it("keeps an office arrival local to this leg despite an older shop milestone", async () => {
+    const job: Order = {
+      ...assigned, ...redelivery,
+      deliveryMilestones: [{ code: "at_shop", label: "At the shop", status: "completed", at: SERVER_NOW }],
+    };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<MapScreen />);
+    expect(await screen.findByLabelText("Trip step 1 of 4: To office.")).toBeTruthy();
+    expect(screen.getByTestId("trip-rail")).toHaveTextContent(/To office/);
+    await fireEvent.press(await screen.findByText("I'm at GRIDGO Office"));
+    expect(api.recordShopMilestone).not.toHaveBeenCalled();
+    expect(api.recordArrival).not.toHaveBeenCalled();
+    expect(screen.getByText("Start the pickup check")).toBeTruthy();
+    await act(async () => useActiveTrip.getState().setOrder({
+      ...job, activeTrip: { ...redelivery.activeTrip, id: "next_leg" },
+    }));
+    expect(screen.getByText("I'm at GRIDGO Office")).toBeTruthy();
+  });
+
+  it.each([true, false])("keeps the office signer after the start sheet closes, preview %s", async (preview) => {
+    const job: Order = {
+      ...assigned, ...redelivery, state: "picked_up",
+      pickupChecklist: {
+        status: "passed", completedBy: rider.id, completedAt: SERVER_NOW, checks: [],
+        evidenceFileIds: [], failureNote: null, escalationId: null, signOffPrompt: "Check complete.",
+      },
+    };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    expect(await screen.findByText("Say this to office staff before you ride")).toBeTruthy();
+    await act(async () => {
+      await runTripAction(job.id, "start", async () => {
+        throw Object.assign(new Error(), { code: "handoff_signature_required" });
+      }, "Try again");
+    });
+    expect(screen.getByText(/Ask office staff to sign on your phone/)).toBeTruthy();
+    expect(screen.queryByText(/The shop has not signed/)).toBeNull();
+    expect(screen.queryByText(/The package is yours/)).toBeNull();
+    expect(screen.queryByText("Check complete.")).toBeNull();
+    expect(screen.queryByText("Ready to set off")).toBeNull();
+    if (preview) expect(screen.getByText("Signature needed")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/start", params: { orderId: job.id } });
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "picked_up" }));
+    expect(screen.getByText(/The shop has not signed/)).toBeTruthy();
+  });
+
+  it("uses the same live progress for the heading, turn list and ticket", async () => {
+    useActiveTrip.setState({ order: { ...assigned, pickup: { lat: 7.001, lng: 125.0004, label: "Pickup" } } });
+    mockRouteResult.route = { routed: true, coordinates: [[125, 7], [125.0004, 7], [125.0004, 7.001]],
+      distanceMetres: 155, durationSeconds: 50, turns: [{ atMetres: 44, instruction: "Turn left" },
+        { atMetres: 155, instruction: "Reach your stop" }] };
+    useTripLocation.setState({ coords: { lat: 7.0001, lng: 125.0004 }, fixAtMs: Date.now(), permission: "granted", accuracy: 10 });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    const guide = screen.getByTestId("ride-guide");
+    expect(guide).toHaveTextContent(/100 m to the shop/);
+    expect(guide).toHaveTextContent(/100 m · Reach your stop/);
+    expect(screen.getByTestId("trip-panel")).toHaveTextContent(/100 m · 1 min/);
+    await fireEvent.press(screen.getByText("Turns"));
+    expect(screen.queryByText(/155 m/)).toBeNull();
+    expect(screen.queryByText(/Turn left/)).toBeNull();
+  });
+
+  it("removes the road, turns and group time hint together 50 m off-route", async () => {
+    useActiveTrip.setState({ order: {
+      ...assigned, state: "out_for_delivery", dropoff: { lat: 7.07, lng: 125.62, label: "Door" },
+      groupOrder: { id: "group", memberCount: 3, hostName: "Host" },
+    } });
+    const road = [[125.61, 7.07], [125.62, 7.07]];
+    mockRouteResult.route = {
+      routed: true, coordinates: road, distanceMetres: 1100, durationSeconds: 300,
+      turns: [{ atMetres: 200, instruction: "Turn right" }],
+    };
+    useTripLocation.setState({ coords: { lat: 7.0703, lng: 125.61 }, fixAtMs: Date.now(), permission: "granted" });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    expect(mockTripMapProps.routeCoordinates).toEqual(road);
+    expect(screen.getByText(/The map says about 5 min/)).toBeTruthy();
+    expect(screen.getByText(/Turn right/)).toBeTruthy();
+
+    await act(async () => useTripLocation.setState({ coords: { lat: 7.07045, lng: 125.61 } }));
+    expect(mockTripMapProps.routeCoordinates).toEqual([]);
+    expect(mockTripMapProps.riderStale).toBe(false);
+    expect(screen.queryByText(/The map says/)).toBeNull();
+    expect(screen.queryByText(/Turn right/)).toBeNull();
+    expect(screen.getByText(/The group gets one notice/)).toBeTruthy();
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/Waiting for a new route/);
+  });
+
+  it("preview provides turns, the real arrival and the existing pickup check", async () => {
+    const job = { ...assigned, pickup: { lat: 7.08, lng: 125.62, label: "Pickup" } };
+    useActiveTrip.setState({ order: job });
+    api.recordShopMilestone.mockResolvedValue(job);
+    mockRouteResult.route = { routed: true, coordinates: [[125.61, 7.07], [125.62, 7.08]],
+      distanceMetres: 1560, durationSeconds: 300, turns: [{ atMetres: 200, instruction: "Turn right" }] };
+    useTripLocation.setState({ coords: { lat: 7.07, lng: 125.61 }, fixAtMs: Date.now(), permission: "granted", accuracy: 10 });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/200 m · Turn right/);
+    expect(within(screen.getByTestId("trip-scroll")).getByTestId("trip-rail")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Turns"));
+    expect(screen.getByText("Open in Maps")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Close"));
+    await fireEvent.press(screen.getByText("Details"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/details", params: { orderId: job.id } });
+    await fireEvent.press(screen.getByText("I am at the shop"));
+    expect(api.recordShopMilestone).toHaveBeenCalledWith(job.id, "at_shop");
+    await fireEvent.press(screen.getByText("Check with the shop"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/pickup", params: { orderId: job.id } });
+  });
+
+  it("preview keeps a receipt after the active trip clears without delaying reconciliation", async () => {
+    api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "issue_window_open" }));
+    await act(async () => useActiveTrip.getState().setOrder(null));
+    expect(screen.getByText("Delivered")).toBeTruthy();
+    expect(useActiveTrip.getState().order).toBeNull();
+    await fireEvent.press(screen.getByText("Back to the map"));
+    expect(screen.queryByText("Delivered")).toBeNull();
+  });
+
+  it("does not bring a dismissed receipt back when the refresh resolves", async () => {
+    api.listDispatchOffers.mockResolvedValue({ offers: [], serverTime: SERVER_NOW });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "issue_window_open" }));
+    await fireEvent.press(screen.getByText("Back to the map"));
+    await act(async () => useActiveTrip.getState().setOrder(null));
+    expect(screen.queryByText("Delivered")).toBeNull();
+  });
+
+  it("preview yields the receipt to the next offer", async () => {
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await act(async () => useActiveTrip.getState().setOrder({ ...assigned, state: "issue_window_open" }));
+    await act(async () => useActiveTrip.getState().setOrder(null));
+    expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+    expect(screen.queryByText("Delivered")).toBeNull();
+  });
+
   it("tells the shop the rider arrived, then moves on to the check", async () => {
     api.recordShopMilestone.mockResolvedValue(assigned);
     await renderMap(<MapScreen />);
@@ -925,7 +1402,19 @@ describe("on a job", () => {
   });
 
   describe("the position on the map always carries its age", () => {
-    const routed = { routed: true, coordinates: [[125.61, 7.07], [125.62, 7.08]], distanceMeters: 2000, durationSeconds: 300 };
+    const routed = { routed: true, coordinates: [[125.61, 7.07], [125.62, 7.08]], distanceMetres: 2000, durationSeconds: 300 };
+
+    beforeEach(() => {
+      useActiveTrip.setState({ order: { ...assigned, pickup: { lat: 7.08, lng: 125.62, label: "Pickup" } } });
+    });
+
+    it("does not draw a cached road if the assigned pickup has no pin", async () => {
+      useActiveTrip.setState({ order: assigned });
+      mockRouteResult.route = routed;
+      useTripLocation.setState({ coords: { lat: 7.07, lng: 125.61 }, fixAtMs: Date.now(), permission: "granted" });
+      await renderMap(<MapScreen />);
+      expect(mockTripMapProps.routeCoordinates).toEqual([]);
+    });
 
     it("shows a live fix's age and draws the route from it", async () => {
       mockRouteResult.route = routed;

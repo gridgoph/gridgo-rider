@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { Circle, CircleDot, TriangleAlert } from "lucide-react-native";
 import { Text, View } from "react-native";
 
@@ -34,6 +35,7 @@ type Props = {
  * here — and the panel says so, rather than letting it time out unseen.
  */
 export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOutcome, loadError, limitLine, blockedLine, keepAliveLine, onToggle }: Props) {
+  const preview = useDesignPreview();
   const colors = useThemeColors();
   const title = !canWork ? "Not taking jobs yet" : online ? "You're online" : "You're offline";
   const body = !canWork
@@ -50,9 +52,12 @@ export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOut
             ? "An offer is waiting for you. Go online to see it before it times out."
             : "Go online to get delivery offers on the map.";
 
+  // The preview has one switch, in the header. Keep every exceptional message.
+  if (preview && canWork && !lastOutcome && !loadError && !limitLine &&
+      !(online ? closedLine || keepAliveLine : offerWaiting)) return null;
   return (
     <View className="gap-2 rounded-t-card border border-b-0 border-outline bg-surface px-4 pb-4 pt-3" testID="online-panel">
-      <View className="flex-row items-center gap-3">
+      {!preview ? <View className="flex-row items-center gap-3">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
           {online && canWork ? (
             <CircleDot size={20} color={colors.success} strokeWidth={2.5} />
@@ -64,7 +69,7 @@ export function OnlinePanel({ online, canWork, offerWaiting, closedLine, lastOut
           </Text>
         </View>
         <OnlineSwitch online={online && canWork} disabled={!canWork} onToggle={onToggle} />
-      </View>
+      </View> : null}
       {lastOutcome ? (
         <Text className="text-body font-bold text-text-primary" accessibilityLiveRegion="polite">
           {lastOutcome}

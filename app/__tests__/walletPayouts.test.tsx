@@ -1,3 +1,4 @@
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import type { Order, RiderPayout, RiderPayoutSummary, WalletDelivery } from "@/lib/api";
@@ -137,6 +138,16 @@ describe("Wallet: daily payouts", () => {
     api.getSettings.mockResolvedValue({ issueWindowHours: 24, deliveryFeeBands: [], cash: { enabled: false } });
     api.getRiderPayoutAccount.mockResolvedValue({ payoutAccount: account, consentWording: "I authorize GRIDGO." });
     api.listRiderPayouts.mockResolvedValue({ payouts: [paid], nextOffset: null });
+  });
+
+  it("preview keeps today's earnings separate from payouts, preserves holds and opens payout details", async () => {
+    api.getRiderWallet.mockResolvedValue(walletRead(summary(), [delivery("ord_a", "on_hold")]));
+    await render(<DesignPreview.Provider value><WalletScreen /></DesignPreview.Provider>);
+    expect(await screen.findByTestId("today-ticket")).toHaveTextContent(/EARNED TODAY/);
+    expect(screen.getByText("On hold")).toBeTruthy();
+    expect(screen.queryByTestId("wallet-card")).toBeNull();
+    await fireEvent.press(screen.getByText("Payout details"));
+    expect(router.push).toHaveBeenCalledWith("/wallet/payout");
   });
 
   it("leads with To be paid, the next payout time, Paid, and the way to Payout details", async () => {

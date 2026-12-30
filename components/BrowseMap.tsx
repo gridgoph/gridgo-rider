@@ -1,3 +1,4 @@
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useEffect, useMemo, useRef } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
@@ -5,11 +6,12 @@ import { MapFrame, type MapFrameHandle } from "@/components/MapFrame";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useThemeColors, useThemeName } from "@/hooks/useTheme";
 import { groupablePlaces, parseBrowseMapMessage, stopSizes } from "@/lib/browseMap";
-import { isValidLatLng, type LatLng } from "@/lib/geo";
+import { isValidLatLng, type LatLng, type LonLat } from "@/lib/geo";
 import { buildMapHtml, type MapModel, type MapPlace, type MapView } from "@/lib/mapHtml";
 import { pinGroupsFor } from "@/lib/pinGroups";
 
 type Props = {
+  offerRoad?: LonLat[];
   places: readonly MapPlace[];
   selectedPlaceId?: string | null;
   rider?: LatLng | null;
@@ -33,7 +35,9 @@ type Props = {
     pickup: LatLng | null;
     dropoff: LatLng | null;
     pickupLabel: string;
+    pickupKind?: "office" | "shop";
     dropoffLabel: string;
+    dropoffKind?: "office" | "client";
     /** The shop the pickup marker stands for: drawn under it as always, never counted in a group. */
     pickupId?: string | null;
   } | null;
@@ -54,6 +58,7 @@ type Props = {
  */
 export function BrowseMap({
   places,
+  offerRoad,
   selectedPlaceId = null,
   rider = null,
   riderHeading = null,
@@ -67,6 +72,7 @@ export function BrowseMap({
   fanInsetBottom,
   onGroup,
 }: Props) {
+  const preview = useDesignPreview();
   const theme = useThemeName();
   const colors = useThemeColors();
   const frameRef = useRef<MapFrameHandle>(null);
@@ -88,15 +94,16 @@ export function BrowseMap({
 
   const model: MapModel = useMemo(
     () => ({
+      preview,
       theme: theme === "dark" ? "dark" : "light",
       pickup: stops && isValidLatLng(stops.pickup) ? stops.pickup : null,
       dropoff: stops && isValidLatLng(stops.dropoff) ? stops.dropoff : null,
       pickupLabel: stops?.pickupLabel ?? "",
       dropoffLabel: stops?.dropoffLabel ?? "",
-      pickupKind: "shop",
-      dropoffKind: "client",
+      pickupKind: stops?.pickupKind ?? "shop",
+      dropoffKind: stops?.dropoffKind ?? "client",
       stopSizes: stops ? stopSizes(stops.pickupLabel, stops.dropoffLabel, textScale) : null,
-      routeCoordinates: [],
+      routeCoordinates: offerRoad ?? [],
       routeColor: colors.actionYellow,
       rider: isValidLatLng(rider) ? rider : null,
       riderHeading,
@@ -111,10 +118,10 @@ export function BrowseMap({
       safeTop,
       safeBottom,
     }),
-    [theme, colors.actionYellow, rider, riderHeading, riderStale, places, selectedPlaceId, placeGroups, fanInsetBottom, reduceMotion, view, stops, textScale, safeTop, safeBottom],
+    [preview, offerRoad, theme, colors.actionYellow, rider, riderHeading, riderStale, places, selectedPlaceId, placeGroups, fanInsetBottom, reduceMotion, view, stops, textScale, safeTop, safeBottom],
   );
 
-  const html = useMemo(() => buildMapHtml(model), [model.theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  const html = useMemo(() => buildMapHtml(model), [model.theme, model.preview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!readyRef.current) return;

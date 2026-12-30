@@ -16,12 +16,13 @@ import { isValidLatLng, type LatLng } from "@/lib/geo";
  * handed the job over rather than offering a name.
  */
 
-type HomeFields = Partial<Pick<Order, "printerType" | "barangay" | "supplierContact" | "pickup">>;
+type HomeFields = Partial<Pick<Order, "activeTrip" | "printerType" | "barangay" | "supplierContact" | "pickup">>;
 
 /** The note the rider reads before they ride to someone's home. */
 export const HOME_DISCREET_NOTE = "This is a private home, please be discreet.";
 
 export function isHomePrinter(order: HomeFields): boolean {
+  if (order.activeTrip?.kind === "redelivery") return false;
   return order.printerType === "home" || order.supplierContact?.printerType === "home";
 }
 
@@ -112,5 +113,5 @@ const HOME_SIGNER: SignerCopy = {
 };
 
 export function signerCopy(order: HomeFields): SignerCopy {
-  return isHomePrinter(order) ? HOME_SIGNER : SHOP_SIGNER;
+  return order.activeTrip?.kind === "redelivery" || isHomePrinter(order) ? HOME_SIGNER : SHOP_SIGNER;
 }

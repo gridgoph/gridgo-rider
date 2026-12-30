@@ -9,7 +9,7 @@ import { checkDefinition } from "@/lib/pickupChecklist";
 import { recordedCountLines, verdictLabel } from "@/lib/pickupCount";
 
 type Props = {
-  order: Pick<Order, "pickupChecklist" | "pickupCountItems">;
+  order: Pick<Order, "activeTrip" | "handoverFlow" | "pickupChecklist" | "pickupCountItems">;
 };
 
 /**
@@ -22,6 +22,7 @@ type Props = {
  * failed check, the count against what was expected, and the rider's note.
  */
 export function PickupBlockedPanel({ order }: Props) {
+  const office = order.activeTrip?.kind === "redelivery";
   const colors = useThemeColors();
   const record = order.pickupChecklist;
   const failed = (record?.checks ?? []).filter((check) => !check.passed);
@@ -34,7 +35,7 @@ export function PickupBlockedPanel({ order }: Props) {
         tone="error"
         icon="circle-x"
         title="Pickup blocked. Operations has been alerted."
-        body="Leave the package at the shop. Operations and the shop have what you found. When it is sorted you get an alert here — then count and check again from the start."
+        body={order.activeTrip?.kind === "redelivery" ? "Leave the package at GRIDGO Office and wait for Operations." : "Leave the package at the shop. Operations and the shop have what you found. When it is sorted you get an alert here — then count and check again from the start."}
       />
 
       <View className="gg-card-flush" accessibilityRole="summary">
@@ -48,7 +49,7 @@ export function PickupBlockedPanel({ order }: Props) {
         </View>
 
         {failed.map((check) => {
-          const failure = checkDefinition(check.code).failure;
+          const failure = checkDefinition(check.code, office ? order.handoverFlow : null, office).failure;
           return (
             <View key={check.code} className="gap-3 border-b border-outline-subtle p-4">
               <View className="flex-row items-start gap-3">

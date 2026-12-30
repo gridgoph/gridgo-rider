@@ -11,7 +11,7 @@ import { useAttention } from "@/hooks/useAttention";
 import { useLocationHealth } from "@/hooks/useLocationHealth";
 import { locationNeedsAttention, useTripFixFreshness } from "@/hooks/useTripFixFreshness";
 import { useApproval } from "@/hooks/useApproval";
-import { locationAudience } from "@/lib/riderOrder";
+import { tripLocationAudience } from "@/lib/tripNav";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useTripLocation } from "@/store/tripLocation";
 
@@ -25,7 +25,7 @@ import { useTripLocation } from "@/store/tripLocation";
 export default function AttentionScreen() {
   const trip = useActiveTrip((s) => s.order);
   const canWork = useApproval().canWork;
-  const audience = trip ? locationAudience(trip.state) : null;
+  const audience = trip ? tripLocationAudience(trip) : null;
   const health = useLocationHealth({ enabled: canWork && audience != null, watcher: audience ?? "client" });
   const freshness = useTripFixFreshness(trip, canWork);
   const accuracy = useTripLocation((s) => s.accuracy);

@@ -1,13 +1,16 @@
+import { refusalText } from "@/lib/riderRefusals";
 import { useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 
 import { ConfirmSheetBody } from "@/components/ConfirmSheetBody";
+import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
+import { useCashJourney } from "@/hooks/useCashJourney";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
-import { dropoffLabel } from "@/lib/riderOrder";
+import { isOfficePickup, tripDestination } from "@/lib/tripNav";
 import { clearTripActionFailure, runTripAction, useTripAction } from "@/store/tripActions";
 
 /**
@@ -23,10 +26,12 @@ export default function StartDeliverySheet() {
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
   // The request is the job's, not this sheet's (`store/tripActions.ts`).
+  const cash = useCashJourney(order);
   const action = useTripAction(id, "start");
   // A job offer closes this sheet, unanswered, so the offer can be seen.
   const { dismiss } = useTripSheetYield(action);
   const busy = action?.status === "pending";
+  const office = order != null && isOfficePickup(order);
   const submitError = action?.status === "failed" ? action.refusal : null;
 
   async function start() {
@@ -35,7 +40,7 @@ export default function StartDeliverySheet() {
       order.id,
       "start",
       () => api.transitionOrder(order.id, "out_for_delivery"),
-      "The trip did not start. Try again before you leave the shop.",
+      office ? "Try starting the trip again before you leave GRIDGO Office." : "The trip did not start. Try again before you leave the shop.",
     );
     if (result === "done") dismiss();
   }
@@ -65,10 +70,22 @@ export default function StartDeliverySheet() {
     );
   }
 
+  if (cash.hold) {
+    return (
+      <View className="px-4 pt-4">
+        <CashReturnNotice order={order} stage={cash.stage} error={cash.error} onRefresh={() => void cash.reload()} />
+      </View>
+    );
+  }
+
+  const destination = tripDestination(order);
+  const toOffice = destination.kind === "office";
   return (
     <ConfirmSheetBody
-      question="Set off for the client?"
-      body={`GRIDGO starts sharing your position with the client and tells them you are on the way to ${dropoffLabel(order)}.`}
+      question={toOffice ? "Set off for GRIDGO Office?" : "Set off for the client?"}
+      body={toOffice
+        ? "Take the package to the GRIDGO counter. The client will collect it there."
+        : `GRIDGO starts sharing your position with the client and tells them you are on the way to ${destination.label}.`}
       confirmLabel="Yes, I am leaving now"
       cancelLabel="Not yet"
       busy={busy}
@@ -81,12 +98,14 @@ export default function StartDeliverySheet() {
           tone="error"
           icon="circle-x"
           title="Trip not started"
-          body={submitError.message}
+          body={refusalText(submitError, office)}
           {...(submitError.step ? { actionLabel: "Back to the trip", onAction: close } : {})}
         />
       ) : (
         <Text className="text-caption text-text-muted">
-          Sharing stops the moment the delivery is closed. Nothing is kept on this phone.
+          {toOffice
+            ? "GRIDGO receives your location until drop-off. Nothing is kept on this phone."
+            : "Sharing stops the moment the delivery is closed. Nothing is kept on this phone."}
         </Text>
       )}
     </ConfirmSheetBody>

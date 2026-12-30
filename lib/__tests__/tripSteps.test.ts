@@ -1,3 +1,4 @@
+import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import type { Order } from "@/lib/api";
 import { currentTripStep, tripRail, tripStepAction, tripStepNote, TRIP_STEPS } from "@/lib/tripSteps";
 
@@ -66,6 +67,15 @@ describe("the one button", () => {
   it("offers nothing to tap while a failed check is held", () => {
     expect(tripStepAction(trip(), "pickup_blocked", "check")).toEqual({ kind: "none" });
     expect(tripStepNote(trip(), "pickup_blocked", "check")).toMatch(/Operations has it/);
+  });
+
+  it("keeps the stop consistent for old jobs and explicit doors at the same coordinates", () => {
+    const old = trip({ fulfillmentMode: null, dropoff: GRIDGO_OFFICE });
+    expect(tripRail("hand_over", false, false, true)[3].label).toBe("Drop off");
+    expect(tripStepAction(old, "delivery_proof", "to_client")).toMatchObject({ label: "I'm at GRIDGO Office" });
+    expect(tripStepNote(old, "delivery_proof", "to_client")).toBe("Ride to GRIDGO Office.");
+    const door = trip({ fulfillmentMode: "delivery", dropoff: GRIDGO_OFFICE });
+    expect(tripStepNote(door, "delivery_proof", "to_client")).toContain("Ride to the client");
   });
 
   it("starts the delivery, records arrival, then opens the handover", () => {

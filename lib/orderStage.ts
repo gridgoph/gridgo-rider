@@ -1,4 +1,6 @@
 import type { Order } from "@/lib/api";
+import { isHomePrinter } from "@/lib/homePrinter";
+import { isOfficeDestination, isOfficePickup, type TripStopFields } from "@/lib/tripNav";
 import { isTransportBlocked } from "@/lib/riderOrder";
 
 /**
@@ -71,7 +73,7 @@ function stageIndexForState(state: string): number {
 
 /** Where this job stands, in rider terms. */
 export function orderStage(
-  order: Pick<Order, "state" | "pickupChecklist"> & {
+  order: Pick<Order, "state" | "pickupChecklist"> & TripStopFields & {
     timeline?: { state: string }[];
   },
 ): OrderStage {
@@ -86,21 +88,22 @@ export function orderStage(
     };
   }
 
+  const pickup = isOfficePickup(order) ? "GRIDGO Office" : isHomePrinter(order) ? "the home printer" : "the shop";
   if (isTransportBlocked(order)) {
     return {
       index: 0,
       blocked: true,
-      summary: "Held at the shop after a failed check",
+      summary: `Held at ${pickup} after a failed check`,
     };
   }
 
   switch (order.state) {
     case "rider_assigned":
-      return { index: 0, blocked: false, summary: "Go to the shop for joint pickup checks" };
+      return { index: 0, blocked: false, summary: `Go to ${pickup} for joint pickup checks` };
     case "picked_up":
       return { index: 1, blocked: false, summary: "Checked, and with you" };
     case "out_for_delivery":
-      return { index: 2, blocked: false, summary: "On the way to the client" };
+      return { index: 2, blocked: false, summary: isOfficeDestination(order) ? "On the way to GRIDGO Office" : "On the way to the client" };
     case "awaiting_collection":
       return { index: 3, blocked: false, summary: "Left at GRIDGO Office" };
     case "delivered":

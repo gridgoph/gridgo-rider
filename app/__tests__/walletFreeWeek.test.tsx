@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react-native";
 
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import type { Order, WalletDelivery } from "@/lib/api";
 import type { CommissionFree } from "@/lib/riderOnboarding";
 import { useSession } from "@/store/session";
@@ -109,6 +110,15 @@ describe("Wallet: the commission-free week", () => {
     useSession.setState({ user: rider });
     api.listOrders.mockResolvedValue([order]);
     api.getSettings.mockResolvedValue({ issueWindowHours: 24, deliveryFeeBands: [], riderCommissionBps: 8_000 });
+  });
+
+  it.each([true, false])("shows the saved hub share before collection, preview %s", async (preview) => {
+    api.listOrders.mockResolvedValue([{ ...order, state: "awaiting_collection", fulfillmentMode: "pickup", timeline: [] }]);
+    api.getRiderWallet.mockResolvedValue(walletRead(undefined, [
+      { ...freeRow, commissionFree: false, riderPayoutMinor: 11920, riderCommissionBps: 8000 },
+    ]));
+    await render(<DesignPreview.Provider value={preview}><WalletScreen /></DesignPreview.Provider>);
+    expect(await screen.findByText(/₱119.20 across 1 delivery/)).toBeTruthy();
   });
 
   it("active: the card, the free row's fee and a GRIDGO share of zero, and the note on what comes after", async () => {
