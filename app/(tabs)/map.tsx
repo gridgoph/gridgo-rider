@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RideGuide } from "@/components/RideGuide";
 import { isHomePrinter } from "@/lib/homePrinter";
+import { ARRIVAL_RADIUS_METRES, shouldAnnounceArrival } from "@/lib/arrival";
 import { upcomingTurns } from "@/lib/roadTurns";
 import { AttentionChip } from "@/components/AttentionChip";
 import { BrowseMap } from "@/components/BrowseMap";
@@ -630,6 +631,17 @@ export default function MapHomeScreen() {
             : shownRoute
               ? routeSummaryLabel(remainingMetres == null ? shownRoute : { ...shownRoute, distanceMetres: remainingMetres })
               : "Measuring the route…";
+  // A previous handover milestone still unlocks proof when a return is
+  // rejected. Only the live fix can place the rider at that stop now.
+  const atStop = preview && (step === "check" || step === "hand_over")
+    && (remainingMetres == null || remainingMetres <= ARRIVAL_RADIUS_METRES)
+    && shouldAnnounceArrival({
+      orderId: trip?.id,
+      stop: heading,
+      rider: tripLocation.coords,
+      accuracyMetres: tripLocation.accuracy,
+      freshness: tripFreshness?.level ?? "off",
+    }).inside;
   const controls = (
     <MapStatusStrip
       offering={showOffer}
@@ -709,7 +721,7 @@ export default function MapHomeScreen() {
           onLayout={(event) => setTopHeight(Math.round(event.nativeEvent.layout.height))}
         >
           {preview && heading && step && step !== "done" ? (
-            <RideGuide home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} remainingMetres={remainingMetres} turns={turns}
+            <RideGuide atStop={atStop} home={Boolean(trip && isHomePrinter(trip))} step={step} stop={heading} remainingMetres={remainingMetres} turns={turns}
               summary={summary ?? "Waiting for your position…"} held={held} missingHandoff={missingHandoff} starting={!returnReview && phase === "start_delivery"} />
           ) : controls}
           {!preview && inTrip && !returnReview && step !== "done" ? (

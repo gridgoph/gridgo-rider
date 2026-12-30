@@ -13,6 +13,7 @@ import type { NextStop } from "@/lib/tripNav";
 import { tripRail, type TripStepKey } from "@/lib/tripSteps";
 
 type GuideProps = {
+  atStop: boolean;
   stop: NextStop;
   step: TripStepKey;
   remainingMetres: number | null;
@@ -24,14 +25,14 @@ type GuideProps = {
   home: boolean;
 };
 
-export function RideGuide({ stop, step, remainingMetres, turns, summary, held, starting, missingHandoff, home }: GuideProps) {
-  const atStop = step === "check" || step === "hand_over";
+export function RideGuide({ atStop, stop, step, remainingMetres, turns, summary, held, starting, missingHandoff, home }: GuideProps) {
   const place = stop.kind === "office" ? "GRIDGO Office" : stop.kind === "shop" && home ? "the home printer" : `the ${stop.kind}`;
   const title = missingHandoff ? "Signature needed" : held ? "Pickup on hold" : starting ? "Ready to set off" : atStop ? `You're at ${place}` :
-    remainingMetres != null ? `${formatDistanceMetres(remainingMetres)} to ${place}` : `Ride to ${place}`;
+    remainingMetres != null ? `${formatDistanceMetres(remainingMetres)} to ${place}` :
+    step === "hand_over" ? `Delivery to ${place}` : step === "check" ? `Pickup at ${place}` : `Ride to ${place}`;
   const detail = missingHandoff ? "Check the handoff before you ride" : held ? "Wait for Operations" : starting ? "Start the delivery when you ride" :
-    step === "check" ? "Finish the pickup steps below" :
-    step === "hand_over" ? "Keep the package until handover is recorded" : turns[0] ?? summary;
+    !atStop ? turns[0] ?? summary :
+    step === "check" ? "Finish the pickup steps below" : "Keep the package until handover is recorded";
   // The dots mark real trip stages, never simulated GPS progress.
   const lit = step === "to_shop" ? 1 : step === "check" ? 4 : step === "to_client" ? 6 : 9;
   return (

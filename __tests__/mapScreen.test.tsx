@@ -1046,6 +1046,24 @@ describe("on a job", () => {
     expect(mockSchedule).not.toHaveBeenCalled();
   });
 
+  it("uses live distance after rejection and never equates a milestone with physical arrival", async () => {
+    useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+    useActiveTrip.setState({ order: atDoor(6) });
+    api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW, noShowStartedAt: SERVER_NOW, noShowReportedAt: SERVER_NOW });
+    useTripLocation.setState({ coords: { lat: 7.08, lng: 125.62 }, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+    await renderMap(<DesignPreview.Provider value><MapScreen /></DesignPreview.Provider>);
+    await screen.findByText("Check return status");
+    mockRouteResult.route = { routed: true, coordinates: [[125.62, 7.08], [125.61, 7.07]], distanceMetres: 1500, durationSeconds: 300, turns: [] };
+    api.getOrderCash.mockResolvedValue({ version: 7, shopPaidAt: SERVER_NOW, noShowStartedAt: null, noShowReportedAt: null });
+    await act(async () => useActiveTrip.getState().setOrder(atDoor(7)));
+    await screen.findByText("Collect cash and sign");
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/1\.5 km to the client/);
+    await act(async () => useTripLocation.setState({ permission: "denied", coords: null }));
+    expect(screen.getByTestId("ride-guide")).not.toHaveTextContent(/You're at/);
+    await act(async () => useTripLocation.setState({ coords: atDoor(7).dropoff, permission: "granted", fixAtMs: Date.now(), accuracy: 8 }));
+    expect(screen.getByTestId("ride-guide")).toHaveTextContent(/You're at the client/);
+  });
+
   it("offers a retry without client directions when the current cash record is missing", async () => {
     useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
     useActiveTrip.setState({ order: atDoor(6) });
