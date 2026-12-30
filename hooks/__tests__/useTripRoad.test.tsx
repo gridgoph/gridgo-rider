@@ -96,3 +96,20 @@ it("keeps the ordinary 80 m behavior and does not refresh a direct-line fallback
   expect(request).toHaveBeenCalledTimes(3);
   expect(result.current.route?.routed).toBe(false);
 });
+
+it.each([false, true])("drops client directions and ETA while routing to the office (preview %s)", async (enabled) => {
+  const { result, rerender } = await renderHook((to: LatLng) => useTripRoad(fix, to, true), {
+    initialProps: stop, wrapper: enabled ? preview : undefined,
+  });
+  expect(result.current.route).toBe(road);
+  const office = north(500);
+  let resolve!: (value: RouteResult) => void;
+  request.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  await rerender(office);
+  expect(result.current.route).toBeNull();
+  const replacement: RouteResult = {
+    ...road, durationSeconds: 180, coordinates: [[fix.lng, fix.lat], [office.lng, office.lat]],
+  };
+  await act(async () => resolve(replacement));
+  expect(result.current.route).toBe(replacement);
+});

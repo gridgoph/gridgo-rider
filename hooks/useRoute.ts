@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-import { useDesignPreview } from "@/hooks/useDesignPreview";
 import type { LatLng } from "@/lib/geo";
 import { isValidLatLng } from "@/lib/geo";
 import { fetchRoute, type RouteResult } from "@/lib/osrm";
@@ -18,7 +17,6 @@ type Args = {
  * fallback. Never throws — trip UI stays usable offline.
  */
 export function useRoute({ from, to, enabled = true, steps = false }: Args) {
-  const preview = useDesignPreview();
   const key = `${from?.lat},${from?.lng}:${to?.lat},${to?.lng}:${steps}`;
   const [answer, setAnswer] = useState<{ key: string; route: RouteResult } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,6 +46,6 @@ export function useRoute({ from, to, enabled = true, steps = false }: Args) {
   }, [from?.lat, from?.lng, to?.lat, to?.lng, enabled, key, steps]);
 
   // Never present the previous stop’s directions while a new leg loads.
-  const route = preview && (!enabled || answer?.key !== key) ? null : answer?.route ?? null;
+  const route = enabled && answer?.key === key ? answer.route : null;
   return { route, loading };
 }
