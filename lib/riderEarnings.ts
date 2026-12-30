@@ -1,5 +1,5 @@
+import { tripDestination } from "@/lib/tripNav";
 import type { Order, WalletDelivery } from "@/lib/api";
-import { dropoffLabel } from "@/lib/riderOrder";
 import { riderPay, riderPayDetail } from "@/lib/riderPay";
 
 /** Order states that mean the delivery happened and the fee is earned. */
@@ -98,7 +98,7 @@ export function summariseEarnings(
     entries.push({
       orderId: order.id,
       title: order.title,
-      dropoff: dropoffLabel(order),
+      dropoff: tripDestination(order).label,
       at: row?.completedAt ?? deliveredAt(order),
       feeMinor: pay.earnedMinor,
       deliveryFeeMinor: pay.deliveryFeeMinor,

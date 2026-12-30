@@ -231,6 +231,9 @@ export default function DeliveryProofScreen() {
     evidence.upload.phase === "failed" ? riderRefusal(evidence.upload.code) : null,
   );
 
+  // Proof requirements follow the stored mode. Directions also cover older jobs with no mode.
+  const destination = order ? tripDestination(order) : null;
+  const officeStop = destination?.kind === "office";
   const toOffice = order ? endsAtOffice(order) : false;
   const balanceHeld = order ? !toOffice && !isBalanceConfirmed(order) : false;
   const evidenceFileId = evidence.stored.delivery_photo ?? null;
@@ -462,7 +465,7 @@ export default function DeliveryProofScreen() {
       : receiptDeliveryHold(receipt.stage, receipt.load, who) ?? codeBlock ?? evidenceBlockReason(
           evidence.evidence,
           evidence.upload,
-          toOffice
+          officeStop
             ? "Photograph the package where you left it at the office. If the camera will not open, capture a signature instead."
             : "Photograph the package at the door. If the camera will not open, capture a signature instead.",
         ) ?? (digitalReceipt
@@ -548,7 +551,7 @@ export default function DeliveryProofScreen() {
       setSubmitError(
         api.tripRefusal(
           e,
-          toOffice
+          officeStop
             ? "The drop-off was not recorded. Do not leave until it shows as recorded — try again."
             : "The delivery was not recorded. Do not leave until it shows as recorded — try again.",
         ),
@@ -629,11 +632,11 @@ export default function DeliveryProofScreen() {
     <View {...followStep.stepProps("evidence")}>
       <EvidenceCapture
         key={id}
-        title={toOffice ? "Evidence at the office" : "Evidence at the door"}
-        photoLabel={toOffice ? "Photo at the office" : "Photo at the door"}
+        title={officeStop ? "Evidence at the office" : "Evidence at the door"}
+        photoLabel={officeStop ? "Photo at the office" : "Photo at the door"}
         purpose="GRIDGO keeps this with the job as the record that the package was handed over."
         instruction={
-          toOffice
+          officeStop
             ? "Photograph the package where you leave it, with the shelf or counter in frame. It is both your proof the job reached GRIDGO Office and the supplier's proof the job was fulfilled."
             : "Photograph the package with the door or gate number in frame. It is both your proof of handover and the supplier's proof the job was fulfilled."
         }
@@ -733,9 +736,9 @@ export default function DeliveryProofScreen() {
             />
           ) : null}
 
-          {order ? (
+          {order && destination ? (
             <>
-              <TripStepHeader order={order} stopKind="dropoff" stopLabel={tripDestination(order).label} navigate />
+              <TripStepHeader order={order} stopKind="dropoff" stopLabel={destination.label} navigate />
 
               {group ? (
                 <View className="gap-3">
@@ -744,7 +747,7 @@ export default function DeliveryProofScreen() {
                 </View>
               ) : null}
 
-              {tripDestination(order).kind === "client" ? (
+              {destination.kind === "client" ? (
                 <View className="gg-card">
                   <DeliveryPinDetails order={order} />
                 </View>
@@ -838,7 +841,7 @@ export default function DeliveryProofScreen() {
                   icon="circle-x"
                   title="Photo storage is offline"
                   body={
-                    toOffice
+                    officeStop
                       ? "Evidence cannot reach the server, so this drop-off cannot be proven yet. Do not leave the package — tell Operations."
                       : "Evidence cannot reach the server, so this delivery cannot be proven yet. Do not hand the package over — tell Operations."
                   }
@@ -873,7 +876,7 @@ export default function DeliveryProofScreen() {
                 <InlineNotice
                   tone="error"
                   icon="circle-x"
-                  title={toOffice ? "Drop-off not recorded" : "Delivery not recorded"}
+                  title={officeStop ? "Drop-off not recorded" : "Delivery not recorded"}
                   body={refusalText(submitError, officePickup)}
                   {...refusalAction(submitError)}
                 />
@@ -906,7 +909,7 @@ export default function DeliveryProofScreen() {
             label={
               busy
                 ? "Recording…"
-                : toOffice
+                : officeStop
                   ? "Confirm drop-off"
                   : withoutPackagePhoto
                     ? "Confirm delivery without the package photo"
@@ -931,7 +934,7 @@ export default function DeliveryProofScreen() {
               ? "Sending signature…"
               : signatureUpload.phase === "processing"
                 ? "Checking file…"
-                : toOffice
+                : officeStop
                   ? "Recording the drop-off…"
                   : "Recording the delivery…"
         }

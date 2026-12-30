@@ -1,5 +1,6 @@
 import type { Order } from "@/lib/api";
-import { endsAtOffice, type TripPhase } from "@/lib/riderOrder";
+import { isOfficeDestination, isOfficePickup, type TripStopFields } from "@/lib/tripNav";
+import type { TripPhase } from "@/lib/riderOrder";
 import { HANDOVER_STEPS, ridersPack } from "@/lib/shopHandover";
 
 /**
@@ -33,7 +34,7 @@ export type JobProgress = {
   dropoffDone: boolean;
 };
 
-type ProgressOrder = Pick<Order, "fulfillmentMode" | "activeTrip"> & Partial<Pick<Order, "handoverFlow">>;
+type ProgressOrder = TripStopFields & Pick<Order, "handoverFlow">;
 
 /** Index of the step the phase is on; past the end once the job is closed. */
 function currentIndex(phase: TripPhase, packs: boolean, total: number): number {
@@ -58,12 +59,12 @@ function currentIndex(phase: TripPhase, packs: boolean, total: number): number {
 
 export function jobProgress(order: ProgressOrder, phase: TripPhase): JobProgress {
   const packs = ridersPack(order);
-  const office = endsAtOffice(order);
+  const office = isOfficeDestination(order);
   const labels: { key: JobStep["key"]; label: string }[] = [
     ...(packs
       ? HANDOVER_STEPS.map((item) => ({
           key: item.step,
-          label: item.step === "sign" && order.activeTrip?.kind === "redelivery" ? "Office signs" : item.label,
+          label: item.step === "sign" && isOfficePickup(order) ? "Office signs" : item.label,
         }))
       : [{ key: "check" as const, label: "Check and sign" }]),
     { key: "set_off", label: "Set off" },

@@ -1,3 +1,4 @@
+import { tripDestination } from "@/lib/tripNav";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, Text, View } from "react-native";
 
@@ -17,7 +18,6 @@ import { deliveryChatOf, deliveryChatRoute } from "@/lib/deliveryChat";
 import { pickupChatOf, pickupChatRoute } from "@/lib/pickupChat";
 import { orderStage } from "@/lib/orderStage";
 import {
-  dropoffLabel,
   orderStateChip,
   pickupLabel,
 } from "@/lib/riderOrder";
@@ -90,7 +90,7 @@ export default function PastJobScreen() {
 
             <View className="gg-card-flush px-4">
               <SpecRow label="Pickup" value={pickupLabel(order)} />
-              <SpecRow label="Drop-off" value={dropoffLabel(order)} />
+              <SpecRow label="Drop-off" value={tripDestination(order).label} />
               {/* A cancelled job paid nothing, so its share is neither called earnings nor marked. */}
               <RiderPayRows
                 order={order}

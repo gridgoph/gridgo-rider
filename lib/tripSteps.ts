@@ -2,6 +2,7 @@ import type { DeliveryMilestone, Order } from "@/lib/api";
 import { formatPhp } from "@/lib/api";
 import { cashAmountsOf, type CashStage } from "@/lib/cash";
 import { endsAtOffice, isPickupCleared, type TripPhase } from "@/lib/riderOrder";
+import { isOfficeDestination, isOfficePickup } from "@/lib/tripNav";
 import { receiverWord } from "@/lib/groupOrder";
 import { isHomePrinter } from "@/lib/homePrinter";
 
@@ -96,7 +97,7 @@ export function tripRail(
     ...s,
     label: (s.key === "to_shop" && officePickup) || (s.key === "to_client" && officeDropoff)
       ? "To office"
-      : s.label,
+      : s.key === "hand_over" && officeDropoff ? "Drop off" : s.label,
     status: i < index ? "done" : i === index ? (held ? "held" : "now") : "upcoming",
   }));
 }
@@ -126,8 +127,8 @@ export function tripStepAction(
   step: TripStepKey | "done" | null,
   cash: CashStage = "none",
 ): TripStepAction {
-  const office = endsAtOffice(order);
-  const redelivery = order.activeTrip?.kind === "redelivery";
+  const office = isOfficeDestination(order);
+  const redelivery = isOfficePickup(order);
   // A home printer is someone's home, not a shop: the same steps, said as such.
   const home = isHomePrinter(order);
   switch (step) {
@@ -154,7 +155,7 @@ export function tripStepAction(
         then: "/trip/delivery",
       };
     case "hand_over":
-      if (cash === "carry" && !office) return { kind: "open", label: "Collect cash and sign", route: "/trip/delivery" };
+      if (cash === "carry" && !endsAtOffice(order)) return { kind: "open", label: "Collect cash and sign", route: "/trip/delivery" };
       return { kind: "open", label: office ? "Drop it off" : "Hand over and sign", route: "/trip/delivery" };
     default:
       return { kind: "none" };
@@ -168,11 +169,11 @@ export function tripStepNote(
   step: TripStepKey | "done" | null,
   cash: CashStage = "none",
 ): string | null {
-  const office = endsAtOffice(order);
+  const office = isOfficeDestination(order);
   const amounts = cashAmountsOf(order);
   // A group order is handed to its host, who pays any cash for the whole group.
   const who = receiverWord(order);
-  if (order.activeTrip?.kind === "redelivery") {
+  if (isOfficePickup(order)) {
     if (step === "to_shop") return "Pick up the prepaid redelivery at GRIDGO Office.";
     if (step === "check") {
       if (phase === "pickup_blocked") return "Leave the package at GRIDGO Office and wait for Operations.";
@@ -187,12 +188,12 @@ export function tripStepNote(
       ? `Pay the shop exactly ${formatPhp(amounts.shopMinor)} in cash and photograph its receipt. Then check the job.`
       : "Pay the shop its exact price in cash and photograph its receipt. Then check the job.";
   }
-  if (cash === "carry" && step === "to_client" && !office && amounts) {
+  if (cash === "carry" && step === "to_client" && !endsAtOffice(order) && amounts) {
     return who === "host"
       ? `Ride to the host. They pay exactly ${formatPhp(amounts.collectMinor)} in cash for the whole group.`
       : `Ride to the client. At the door you collect exactly ${formatPhp(amounts.collectMinor)} in cash.`;
   }
-  if (cash === "carry" && step === "hand_over" && !office) {
+  if (cash === "carry" && step === "hand_over" && !endsAtOffice(order)) {
     return amounts
       ? `Collect exactly ${formatPhp(amounts.collectMinor)} in cash${who === "host" ? " from the host, for the whole group" : ""}. Then the ${who} signs the receipt on your phone.`
       : `Collect the ${who}'s exact total in cash. Then they sign the receipt on your phone.`;

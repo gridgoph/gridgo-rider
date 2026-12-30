@@ -50,6 +50,11 @@ describe("the past-jobs ledger", () => {
     expect(isPastJob(order({ id: "live", state: "rider_assigned" }), "user_rider")).toBe(false);
   });
 
+  it("keeps a stale checkout address out of the hub trip history", () => {
+    const hub = order({ id: "hub", state: "awaiting_collection", fulfillmentMode: "pickup" });
+    expect(listPastJobs([hub], "user_rider")[0].dropoff).toMatch(/^GRIDGO Office/);
+  });
+
   it("shows the rider's share when the API splits the fee, and the fee when it does not", () => {
     const entries = listPastJobs(
       [

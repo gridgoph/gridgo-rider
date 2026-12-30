@@ -1,7 +1,7 @@
+import { tripDestination } from "@/lib/tripNav";
 import type { Order } from "@/lib/api";
 import {
   deliveryPartLabel,
-  dropoffLabel,
   isActiveTripState,
   orderStateLabel,
   pickupLabel,
@@ -65,7 +65,7 @@ export function listPastJobs(orders: Order[], riderId: string | null): PastJobEn
       title: order.title,
       deliveryPart: deliveryPartLabel(order),
       pickup: pickupLabel(order),
-      dropoff: dropoffLabel(order),
+      dropoff: tripDestination(order).label,
       at: pastJobAt(order),
       feeMinor: riderPay(order).earnedMinor,
       state: order.state,

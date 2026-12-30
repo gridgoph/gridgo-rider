@@ -40,7 +40,6 @@ import { jobProgress } from "@/lib/jobProgress";
 import { checklistSummary } from "@/lib/pickupChecklist";
 import { useApproval } from "@/hooks/useApproval";
 import {
-  endsAtOffice,
   issueWindowLabel,
   locationAudience,
   orderStateChip,
@@ -187,10 +186,11 @@ export default function TripDetailsScreen() {
   }
 
   const chip = trip ? orderStateChip(trip) : null;
-  const officePickup = trip?.activeTrip?.kind === "redelivery";
+  const officePickup = shop?.kind === "office";
+  const officeDropoff = destination?.kind === "office";
   const cta = officePickup && phase === "pickup_checks" ? "Start the pickup check"
     : officePickup && phase === "pickup_sign" ? "Get the handoff signature"
-    : primaryActionLabel(phase, trip ? endsAtOffice(trip) : false);
+    : primaryActionLabel(phase, officeDropoff);
   const missingHandoff = useMissingHandoff(phase === "start_delivery" ? trip?.id ?? null : null);
   const signOff = trip && !missingHandoff && owesSignOff(trip) ? signOffPrompt(trip) : null;
   // Calls ride beside the conversations: the same two people, a narrower window.
@@ -322,8 +322,8 @@ export default function TripDetailsScreen() {
                 <InlineNotice
                   tone="success"
                   icon="circle-check"
-                  title="Delivered"
-                  body={`The client has ${issueWindowLabel(issueWindowHours)} to raise an issue. Nothing else is needed from you.`}
+                  title={officeDropoff ? "Dropped off at GRIDGO Office" : "Delivered"}
+                  body={officeDropoff ? "Your part is done." : `The client has ${issueWindowLabel(issueWindowHours)} to raise an issue. Nothing else is needed from you.`}
                   actionLabel="Back to the map"
                   onAction={() => router.replace("/(tabs)/map")}
                 />

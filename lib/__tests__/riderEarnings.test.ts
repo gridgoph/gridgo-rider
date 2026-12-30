@@ -204,6 +204,7 @@ describe("saved delivery earnings", () => {
     for (const state of ["awaiting_collection", "issue_window_open", "completed"]) {
       const result = summariseEarnings([{ ...hub, state }], "user_rider", NOW, [saved, saved]);
       expect(result).toMatchObject({ todayMinor: 0, allTimeMinor: 2125 });
+      expect(result.entries[0].dropoff).toMatch(/^GRIDGO Office/);
       expect(result.entries).toEqual([expect.objectContaining({ at, feeMinor: 2125, deliveryFeeMinor: 2500 })]);
     }
     expect(summariseEarnings([hub], "other", NOW, [saved]).entries).toEqual([]);
