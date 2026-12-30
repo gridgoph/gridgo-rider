@@ -700,7 +700,7 @@ export default function DeliveryProofScreen() {
   if (order && noShowReported) {
     return (
       <Screen edges={[]}>
-        <FormScroll contentClassName="gg-page gap-4 py-6">
+        <FormScroll contentClassName="gg-page gap-4 py-6" stickyActionHeight={actionBarHeight}>
           <CashReturnNotice
             order={order}
             stage={orderCash.stage}
@@ -708,8 +708,10 @@ export default function DeliveryProofScreen() {
             onRefresh={() => { void orderCash.reload(); reopenOrder(); }}
           />
           {orderCash.stage === "returning" ? <NavigateButton order={order} stopKind="dropoff" returning /> : null}
-          <PrimaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} />
         </FormScroll>
+        <StickyActionBar onHeight={setActionBarHeight}>
+          <PrimaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} size="large" />
+        </StickyActionBar>
       </Screen>
     );
   }
