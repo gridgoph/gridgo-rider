@@ -74,3 +74,12 @@ it("a newer read still overrides: the server's start time replaces the phone's",
   await waitFor(() => expect(useCashNoShow.getState().byOrder.ord_1?.startedAtMs).toBe(Date.parse(STARTED)));
   expect(useCashNoShow.getState().byOrder.ord_1?.contactMethod).toBe("call");
 });
+
+it("ignores late start and report replies once the next wait is underway", () => {
+  const store = useCashNoShow.getState();
+  store.replace("ord_1", { startedAtMs: 100, reportedAtMs: null, contactMethod: "call" }, 8);
+  store.started("ord_1", "message", 10, 5);
+  store.reported("ord_1", 20, 6);
+  expect(useCashNoShow.getState().byOrder.ord_1).toEqual({ startedAtMs: 100, reportedAtMs: null, contactMethod: "call" });
+  expect(useCashNoShow.getState().serverVersion.ord_1).toBe(8);
+});

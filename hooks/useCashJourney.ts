@@ -17,7 +17,10 @@ export function useCashJourney(order: Order | null) {
   let stage: CashStage = cashStage(job, current);
   const riding = job?.state === "out_for_delivery" || job?.state === "picked_up";
   if (riding && stage !== "returned" && stage !== "collected" && job.cash?.status !== "collected") {
-    if (record?.reportedAtMs) stage = "returning";
+    // A newer order version may be a rejection. Reusing the old report
+    // with that version would announce a second arrival at the office.
+    if (!current && applied != null && applied < minimum) stage = "checking";
+    else if (record?.reportedAtMs) stage = "returning";
     else if (!current) stage = "checking";
   }
   return {

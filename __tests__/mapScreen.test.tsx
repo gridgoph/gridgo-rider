@@ -1,4 +1,6 @@
 import { redelivery } from "@/test/redelivery";
+import { useArrivalAlert } from "@/hooks/useArrivalAlert";
+import { resetArrivalMemory } from "@/lib/arrival";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import { DesignPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
@@ -128,12 +130,14 @@ jest.mock("@/hooks/useDispatchHours", () => ({ useDispatchHours: () => mockHours
   The notification shade, as expo-notifications reports it. An FCM row drawn
   while the app was closed comes back with no data on Android, only its tag.
 */
+const mockSchedule = jest.fn(async () => "arrival");
 let mockPresented: unknown[] = [];
 // A tray lookup the test answers itself, to act while it is out.
 let mockTrayLookup: Promise<unknown[]> | null = null;
 const mockDismiss = jest.fn(async (_id: string) => undefined);
 jest.mock("@/lib/expoNotifications", () => ({
   loadExpoNotifications: () => ({
+    scheduleNotificationAsync: mockSchedule,
     getPresentedNotificationsAsync: async () => mockTrayLookup ?? mockPresented,
     dismissNotificationAsync: (id: string) => mockDismiss(id),
   }),
@@ -966,6 +970,48 @@ describe("on a job", () => {
     await fireEvent.press(screen.getByText("Collect cash and sign"));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/trip/delivery", params: { orderId: job.id } });
     expect(api.recordArrival).not.toHaveBeenCalled();
+  });
+
+  it("sends one office arrival to the sheet and notification, then resumes the client leg on rejection", async () => {
+    function MapWithArrival() {
+      useArrivalAlert();
+      return <MapScreen />;
+    }
+    resetArrivalMemory();
+    const previous = AppState.currentState;
+    Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
+    try {
+      mockAskConfirm.mockResolvedValue(false);
+      useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+      const job = atDoor(6);
+      useActiveTrip.setState({ order: job });
+      useTripLocation.setState({ coords: job.dropoff, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+      api.getOrderCash.mockResolvedValue({ version: 6, shopPaidAt: SERVER_NOW,
+        noShowStartedAt: "2026-11-18T02:55:00Z", noShowReportedAt: SERVER_NOW });
+      await renderMap(<MapWithArrival />);
+      await screen.findByText("Check return status");
+      expect(mockSchedule).not.toHaveBeenCalled();
+      await act(async () => useTripLocation.setState({ coords: GRIDGO_OFFICE }));
+      expect(mockSchedule).toHaveBeenCalledWith(expect.objectContaining({
+        content: expect.objectContaining({
+          title: expect.stringContaining("GRIDGO Office"),
+          body: expect.stringContaining("Return the package to Operations"),
+          data: { type: "arrival", orderId: job.id, kind: "office" },
+        }),
+      }));
+      expect(mockAskConfirm).toHaveBeenCalledWith(expect.objectContaining({ consequence: expect.stringContaining("Return the package to Operations") }));
+      api.getOrderCash.mockResolvedValue({ version: 7, shopPaidAt: SERVER_NOW, noShowStartedAt: null, noShowReportedAt: null });
+      await act(async () => useActiveTrip.getState().setOrder(atDoor(7)));
+      await screen.findByText("Collect cash and sign");
+      expect(mockSchedule).toHaveBeenCalledTimes(1);
+      await act(async () => useTripLocation.setState({ coords: job.dropoff }));
+      expect(mockSchedule).toHaveBeenLastCalledWith(expect.objectContaining({
+        content: expect.objectContaining({ data: { type: "arrival", orderId: job.id, kind: "client" } }),
+      }));
+    } finally {
+      Object.defineProperty(AppState, "currentState", { value: previous, configurable: true });
+      resetArrivalMemory();
+    }
   });
 
   it("offers a retry without client directions when the current cash record is missing", async () => {
