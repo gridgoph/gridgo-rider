@@ -1,4 +1,5 @@
 import { redelivery } from "@/test/redelivery";
+import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
 import { DesignPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { AppState, Platform } from "react-native";
@@ -996,6 +997,35 @@ describe("on a job", () => {
     expect(screen.getByTestId("trip-rail")).toBeTruthy();
     expect(screen.getByLabelText(/Trip step 1 of 4: To shop/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "I'm at the shop" })).toBeTruthy();
+  });
+
+  it.each([true, false])("keeps the door pin, rail and arrival 22 m from the office, preview %s", async (preview) => {
+    const point = { lat: GRIDGO_OFFICE.lat + 0.0002, lng: GRIDGO_OFFICE.lng, label: "North gate" };
+    const job: Order = {
+      ...assigned, fulfillmentMode: "delivery", dropoff: point,
+      deliveryPin: {
+        point, confirmedAt: SERVER_NOW, requestedAt: SERVER_NOW, status: "confirmed",
+        version: 1, receiverName: "Front desk", notes: "", changeUsed: false,
+      },
+    };
+    useActiveTrip.setState({ order: job });
+    await renderMap(<DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>);
+    const checkClient = () => {
+      expect(screen.getByTestId("trip-rail")).toHaveTextContent(/To client/);
+      expect(screen.getByTestId("trip-rail")).not.toHaveTextContent(/To office/);
+      expect(mockTripMapProps).toMatchObject({
+        dropoff: { lat: point.lat, lng: point.lng }, dropoffKind: "client", dropoffLabel: point.label,
+      });
+    };
+    checkClient();
+    const onRoad = { ...job, state: "out_for_delivery" };
+    await act(async () => useActiveTrip.getState().setOrder(onRoad));
+    checkClient();
+    expect(screen.getByText("North gate")).toBeTruthy();
+    api.recordArrival.mockResolvedValueOnce(onRoad);
+    await fireEvent.press(screen.getByText(preview ? "I am at the client" : "I'm at the client"));
+    expect(api.recordArrival).toHaveBeenCalledWith(job.id);
+    expect(screen.getByText("Hand over and sign")).toBeTruthy();
   });
 
   it("names the office destination before collecting a hub order at the shop", async () => {

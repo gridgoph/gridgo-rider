@@ -20,9 +20,7 @@
  */
 import type { Order } from "@/lib/api";
 import { isCashOrder } from "@/lib/cash";
-import { isValidLatLng } from "@/lib/geo";
-import { isGridgoOfficePoint } from "@/lib/tripNav";
-import { stopLatLng } from "@/lib/riderOrder";
+import { isOfficeDestination } from "@/lib/tripNav";
 
 export type DeliveryPinStatus = "confirmed" | "pending" | "none";
 
@@ -44,7 +42,7 @@ export type DeliveryPinView = {
 
 export type PinFields = Pick<
   Order,
-  "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff" | "deliveryMilestones" | "cash"
+  "activeTrip" | "deliveryPin" | "dropoffConfirmation" | "fulfillmentMode" | "dropoff" | "deliveryMilestones" | "cash"
 >;
 
 function trimmed(value: unknown): string | null {
@@ -76,10 +74,8 @@ export function pinConfirmedAtLabel(iso: string, now: Date | number = Date.now()
  * door (GRIDGO Office).
  */
 export function deliveryPinView(order: PinFields, now: Date | number = Date.now()): DeliveryPinView | null {
-  if (order.fulfillmentMode === "pickup") return null;
+  if (isOfficeDestination(order)) return null;
   const pin = order.deliveryPin;
-  const point = isValidLatLng(stopLatLng(pin?.point)) ? stopLatLng(pin?.point) : stopLatLng(order.dropoff);
-  if (isGridgoOfficePoint(point)) return null;
 
   if (pin) {
     const confirmed = pin.status === "confirmed";
