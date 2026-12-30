@@ -1,3 +1,4 @@
+import type { LocationAudience } from "@/lib/tripNav";
 /**
  * Why a rider's position might not be reaching the shop or the client, and
  * how to fix it on this phone.
@@ -53,8 +54,6 @@ export type LocationIssue = {
   action: { label: string; fix: LocationFix } | null;
 };
 
-type Watcher = "shop" | "client";
-
 function isNative(platform: string): boolean {
   return platform === "android" || platform === "ios";
 }
@@ -82,7 +81,7 @@ function settingsSteps(platform: string, want: "allow" | "precise"): string[] {
  * Only native phones are judged on the location switch, precision and
  * battery: a browser has none of those, so it is never told to find them.
  */
-export function locationIssues(input: LocationHealthInput, watcher: Watcher = "client"): LocationIssue[] {
+export function locationIssues(input: LocationHealthInput, watcher: LocationAudience = "client"): LocationIssue[] {
   const issues: LocationIssue[] = [];
   const { platform } = input;
   const native = isNative(platform);
@@ -135,7 +134,9 @@ export function locationIssues(input: LocationHealthInput, watcher: Watcher = "c
       key: "precise_off",
       severity: "limited",
       title: "Precise location is off",
-      body: `Your position can be off by a kilometre or more, so the ${watcher} sees you in the wrong place.`,
+      body: watcher === "gridgo"
+        ? "Your position on the map can be off by a kilometre or more."
+        : `Your position can be off by a kilometre or more, so the ${watcher} sees you in the wrong place.`,
       steps: settingsSteps(platform, "precise"),
       action: { label: "Open settings", fix: "open_app_settings" },
     });
@@ -179,19 +180,19 @@ export function locationIssues(input: LocationHealthInput, watcher: Watcher = "c
  */
 export function locationHealthHeadline(
   issues: LocationIssue[],
-  watcher: Watcher = "client",
+  watcher: LocationAudience = "client",
 ): { title: string; body: string; tone: "error" | "warning" } | null {
   if (issues.length === 0) return null;
   const blocking = issues.some((issue) => issue.severity === "blocking");
   const count = issues.length === 1 ? "this" : `these ${issues.length} things`;
   return blocking
     ? {
-        title: `The ${watcher} cannot see you coming`,
+        title: watcher === "gridgo" ? "GRIDGO cannot see your location" : `The ${watcher} cannot see you coming`,
         body: `Your location is not being shared. Fix ${count} to turn it back on.`,
         tone: "error",
       }
     : {
-        title: `Your location may stop reaching the ${watcher}`,
+        title: watcher === "gridgo" ? "Location sharing may stop" : `Your location may stop reaching the ${watcher}`,
         body: `Fix ${count} so sharing keeps going until the job is done.`,
         tone: "warning",
       };

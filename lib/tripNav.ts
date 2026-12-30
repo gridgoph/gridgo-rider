@@ -13,7 +13,7 @@ import { isHomePrinter } from "@/lib/homePrinter";
 import type { Order } from "@/lib/api";
 import { haversineMetres, isValidLatLng, type LatLng } from "@/lib/geo";
 import { GRIDGO_OFFICE, GRIDGO_OFFICE_LABEL } from "@/lib/gridgoOffice";
-import { activeStopKind, dropoffLabel, pickupLabel, stopLatLng, type TripPhase } from "@/lib/riderOrder";
+import { activeStopKind, dropoffLabel, locationAudience, pickupLabel, stopLatLng, type TripPhase } from "@/lib/riderOrder";
 
 /** How far the rider must move before we ask the road router again. */
 export const ROUTE_SNAP_METRES = 80;
@@ -55,6 +55,14 @@ export function isOfficeDestination(
   if (order.fulfillmentMode != null) return order.fulfillmentMode === "pickup";
   if (order.deliveryPin || order.dropoffConfirmation) return false;
   return isGridgoOfficePoint(stopLatLng(order.dropoff));
+}
+
+export type LocationAudience = "shop" | "client" | "gridgo";
+
+/** Copy only. The client tracking projection excludes trips to the counter. */
+export function tripLocationAudience(order: Pick<Order, "state"> & TripStopFields): LocationAudience | null {
+  const audience = locationAudience(order.state);
+  return audience === "client" && isOfficeDestination(order) ? "gridgo" : audience;
 }
 
 /**

@@ -41,7 +41,6 @@ import { checklistSummary } from "@/lib/pickupChecklist";
 import { useApproval } from "@/hooks/useApproval";
 import {
   issueWindowLabel,
-  locationAudience,
   orderStateChip,
   owesSignOff,
   primaryActionLabel,
@@ -49,7 +48,7 @@ import {
   zoneLabel,
 } from "@/lib/riderOrder";
 import { ridersPack } from "@/lib/shopHandover";
-import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
+import { nextStop, tripDestination, tripLocationAudience, tripShop } from "@/lib/tripNav";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useCall } from "@/store/call";
 import { useSession } from "@/store/session";
@@ -108,7 +107,7 @@ export default function TripDetailsScreen() {
 
   const needsGps = focused && Boolean(trip) && phase !== "complete" && phase !== "idle";
   const { map, freshness, sharing, statusLabel } = useTripMapGuidance(trip, heading?.point ?? null, needsGps);
-  const audience = trip ? locationAudience(trip.state) : null;
+  const audience = trip ? tripLocationAudience(trip) : null;
   // Read only while the job is tracked and this tab is in front of the rider.
   const locationHealth = useLocationHealth({
     enabled: focused && approval.canWork && audience != null,

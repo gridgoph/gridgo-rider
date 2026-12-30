@@ -10,6 +10,7 @@ import {
   nextStop,
   snapRouteOrigin,
   tripDestination,
+  tripLocationAudience,
   tripShop,
 } from "@/lib/tripNav";
 
@@ -231,4 +232,15 @@ describe("client delivery pin", () => {
     expect(stop.overline).toBe("NEXT STOP · CLIENT");
     expect(stop.heading).toBe("Hand the package to the client");
   });
+});
+
+it("names the location audience without changing the sharing window for office trips", () => {
+  const hub = { fulfillmentMode: "pickup" as const };
+  expect(tripLocationAudience({ ...hub, state: "rider_assigned" })).toBe("shop");
+  for (const state of ["picked_up", "out_for_delivery"]) {
+    expect(tripLocationAudience({ ...hub, state })).toBe("gridgo");
+    expect(tripLocationAudience({ ...redelivery, state })).toBe("client");
+    expect(tripLocationAudience({ fulfillmentMode: "delivery", dropoff: GRIDGO_OFFICE, state })).toBe("client");
+  }
+  expect(tripLocationAudience({ ...hub, state: "awaiting_collection" })).toBeNull();
 });

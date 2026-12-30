@@ -14,6 +14,14 @@ const keys = (input: Partial<LocationHealthInput>, watcher: "shop" | "client" = 
   locationIssues({ ...healthy, ...input }, watcher).map((issue) => issue.key);
 
 describe("locationIssues", () => {
+  it("does not imply client tracking on the way to the office", () => {
+    for (const setting of [{ precise: false }, { servicesEnabled: false }]) {
+      const issues = locationIssues({ ...healthy, ...setting }, "gridgo");
+      expect(issues.length).toBeGreaterThan(0);
+      expect(JSON.stringify([issues, locationHealthHeadline(issues, "gridgo")])).not.toMatch(/client|the gridgo/i);
+    }
+  });
+
   it("says nothing about a phone that can share", () => {
     expect(keys({})).toEqual([]);
     expect(locationHealthHeadline([], "client")).toBeNull();

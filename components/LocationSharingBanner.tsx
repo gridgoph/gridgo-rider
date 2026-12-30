@@ -1,3 +1,4 @@
+import type { LocationAudience } from "@/lib/tripNav";
 import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { MapPinned, TriangleAlert } from "lucide-react-native";
 import { Text, View } from "react-native";
@@ -11,14 +12,14 @@ type Props = {
   /** How old the position on the map is. Null when there is nothing to say. */
   freshness?: LocationFreshness | null;
   /**
-   * Who the position goes to (`locationAudience` in `lib/riderOrder.ts`): the
-   * shop on the way to pick up, the client after. Defaults to the client.
+   * The shop on the pickup leg, then GRIDGO or the client.
    */
-  audience?: "shop" | "client" | null;
+  audience?: LocationAudience | null;
 };
 
 /** The line that tells the rider who is watching, while it is true. */
-export function audienceLine(audience: "shop" | "client"): string {
+export function audienceLine(audience: LocationAudience): string {
+  if (audience === "gridgo") return "Only GRIDGO sees your location on the way to the office. Sharing continues in Maps or with your phone locked until drop-off.";
   return audience === "shop"
     ? "The shop sees you on the way to collect this job and stops seeing you once you pick it up. Sharing carries on if you switch to Maps or lock your phone; positions are not saved on this phone."
     : "Sharing carries on if you switch to Maps or lock your phone, until delivery. Closing GRIDGO stops it. Positions are not saved on this phone.";
@@ -39,7 +40,7 @@ export function audienceLine(audience: "shop" | "client"): string {
  */
 export function LocationSharingBanner({ sharing, freshness = null, audience = "client" }: Props) {
   const preview = useDesignPreview();
-  const watcher = audience === "shop" ? "shop" : "client";
+  const watcher = audience ?? "client";
   const colors = useThemeColors();
   const degraded = freshness?.level === "stale" || freshness?.level === "off";
 
@@ -56,19 +57,20 @@ export function LocationSharingBanner({ sharing, freshness = null, audience = "c
     doing something about is the broken fix.
   */
   const title = degraded
-    ? (freshness?.label ?? `Location is not reaching the ${watcher}`)
+    ? (freshness?.label ?? "Location sharing paused")
     : sharing
       ? watcher === "shop"
         ? "Sharing your location with the shop"
         : "Location sharing on"
       : "Location sharing paused";
 
+  const disclosure = sharing && !degraded ? audienceLine(watcher) : null;
   return (
     <View
       className={`flex-row items-start gap-3 rounded-card border bg-surface p-4 ${border}`}
       accessibilityRole="text"
       accessibilityLiveRegion="polite"
-      accessibilityLabel={[title, freshness?.label, freshness?.detail]
+      accessibilityLabel={[title, freshness?.label, freshness?.detail, watcher === "gridgo" ? disclosure : null]
         .filter(Boolean)
         .join(". ")}
     >
@@ -91,8 +93,8 @@ export function LocationSharingBanner({ sharing, freshness = null, audience = "c
         {freshness?.detail ? (
           <Text className="text-body text-text-secondary">{freshness.detail}</Text>
         ) : null}
-        {sharing && !degraded ? (
-          <Text className="text-caption text-text-muted">{audienceLine(watcher)}</Text>
+        {disclosure ? (
+          <Text className="text-caption text-text-muted">{disclosure}</Text>
         ) : null}
       </View>
     </View>

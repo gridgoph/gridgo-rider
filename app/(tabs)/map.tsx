@@ -55,8 +55,7 @@ import { routeSummaryLabel } from "@/lib/osrm";
 import { currentApproval, useApproval, useOwnApplication } from "@/hooks/useApproval";
 import { cashStage } from "@/lib/cash";
 import { summariseEarnings } from "@/lib/riderEarnings";
-import { locationAudience } from "@/lib/riderOrder";
-import { nextStop, tripDestination, tripShop } from "@/lib/tripNav";
+import { nextStop, tripDestination, tripLocationAudience, tripShop } from "@/lib/tripNav";
 import { currentTripStep, tripRail, tripStepAction } from "@/lib/tripSteps";
 import { useActiveTrip } from "@/store/activeTrip";
 import { isOpeningOffer, useOfferOpening } from "@/store/offerOpening";
@@ -440,7 +439,7 @@ export default function MapHomeScreen() {
     setView(viewOn(offerPickup.point, 14));
   }
 
-  const audience = trip ? locationAudience(trip.state) : null;
+  const audience = trip ? tripLocationAudience(trip) : null;
   const locationHealth = useLocationHealth({
     enabled: focused && approval.canWork && audience != null,
     watcher: audience ?? "client",
