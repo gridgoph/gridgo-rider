@@ -65,4 +65,22 @@ it("leaves a phone that already allows location alone, offer or not", async () =
   expect(location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
   expect(result.current.permission).toBe("granted");
   expect(location.watchPositionAsync).toHaveBeenCalledTimes(1);
+  expect(location.watchPositionAsync.mock.calls[0][0]).not.toHaveProperty("mayShowUserSettingsDialog");
+});
+
+it("keeps passive GPS watches from reopening Android accuracy settings on every resume", async () => {
+  location.getForegroundPermissionsAsync.mockResolvedValue({ status: "granted" } as never);
+  const { rerender } = await renderHook<ReturnType<typeof useRiderLocation>, { enabled: boolean }>(
+    ({ enabled }) => useRiderLocation({ enabled, avoidSettingsPrompt: true }),
+    { initialProps: { enabled: true } },
+  );
+  await settle();
+  await rerender({ enabled: false });
+  await rerender({ enabled: true });
+  await settle();
+  expect(location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  expect(location.watchPositionAsync).toHaveBeenCalledTimes(2);
+  for (const [options] of location.watchPositionAsync.mock.calls) {
+    expect(options).toMatchObject({ accuracy: Location.Accuracy.Balanced, mayShowUserSettingsDialog: false });
+  }
 });

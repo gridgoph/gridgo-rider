@@ -392,7 +392,7 @@ export default function MapHomeScreen() {
   }, [settledCover]);
 
   // The rider: their own fix while idle, the trip's tracked fix on a job.
-  const idleLocation = useRiderLocation({ enabled: focused && !inTrip });
+  const idleLocation = useRiderLocation({ enabled: focused && !inTrip, avoidSettingsPrompt: preview });
   // Published by the root-mounted `useTripTracking`, which owns GPS on a job.
   const tripLocation = useTripLocation();
   /*

@@ -187,6 +187,8 @@ Use StyleSheet or inline styles for:
 
 ## Rider design preview
 
+The preview map and trip watches use the rider's existing Android accuracy setting. A passive watch must not reopen Android's network location dialog after the rider dismisses it. Use the location card for an explicit settings change. Foreground permission, the visible trip service and the fix freshness rules are unchanged.
+
 The root reads only the authenticated rider's optional `user.designPreview.enabled === true` from `/auth/me`. Clerk adoption and enrollment already read it. Legacy login and storage discard it. The existing alert stream refreshes identity on start, foreground and reconciliation. An absent grant or failed read returns to the ordinary design. No screen is remounted to switch theme or preview. Keep application, build, custody and location checks independent of presentation.
 
 The trial uses Satoshi, 12px button corners, a 48px minimum for standard actions and the larger outdoor action size. The GO letters use the theme's `go` token. Bundled sticker paths are in `constants/riderStickers.ts`. Use `Sticker` inside labelled native controls. The four tabs retain platform padding, insets and trip visibility rules.

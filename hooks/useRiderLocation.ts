@@ -7,6 +7,8 @@ import { offerNeedsTheScreen, useLiveOffer } from "@/store/liveOffer";
 type Args = {
   /** When false, permission is not requested and watching stops. */
   enabled?: boolean;
+  /** Let the rider choose the settings action on the location card. */
+  avoidSettingsPrompt?: boolean;
 };
 
 export type RiderLocationState = {
@@ -37,7 +39,7 @@ export type RiderLocationState = {
  * Live device GPS for the map and location pings.
  * Coordinates stay in memory only — never written to storage.
  */
-export function useRiderLocation({ enabled = true }: Args = {}): RiderLocationState {
+export function useRiderLocation({ enabled = true, avoidSettingsPrompt = false }: Args = {}): RiderLocationState {
   const [coords, setCoords] = useState<LatLng | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
   /** Degrees from true north, or null while the phone cannot tell. */
@@ -134,6 +136,9 @@ export function useRiderLocation({ enabled = true }: Args = {}): RiderLocationSt
         const watcher = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
+            // Android backgrounds the app for this optional settings prompt.
+            // Returning from it restarts the watch and can reopen it forever.
+            ...(avoidSettingsPrompt ? { mayShowUserSettingsDialog: false } : {}),
             timeInterval: 8_000,
             // Zero, not a displacement: a rider standing at the counter or
             // stopped in traffic still needs a fresh fix, or the position
@@ -185,7 +190,7 @@ export function useRiderLocation({ enabled = true }: Args = {}): RiderLocationSt
       sub?.remove();
     };
   // `askAgain` re-runs a held-back ask once the offer has been answered or has ended.
-  }, [enabled, askAgain]);
+  }, [enabled, askAgain, avoidSettingsPrompt]);
 
   return { coords, accuracy, heading, speed, fixAtMs, permission, error };
 }

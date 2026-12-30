@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { useRiderLocation } from "@/hooks/useRiderLocation";
+import { riderPreview } from "@/hooks/useDesignPreview";
 import { useLocationSharing } from "@/hooks/useLocationSharing";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useSession } from "@/store/session";
@@ -31,7 +32,7 @@ export function useTripTracking(): void {
   const mine = Boolean(user && !accountHold(user) && trip && trip.riderId === user.id && canWork);
   const enabled = mine && foreground;
   const tracked = mine && Boolean(trip) && shouldShareLocation(trip?.state ?? "");
-  const location = useRiderLocation({enabled});
+  const location = useRiderLocation({ enabled, avoidSettingsPrompt: riderPreview(user) });
   const {sharing,lastError} = useLocationSharing({orderId:trip?.id ?? null,state:trip?.state ?? null,coords:location.coords,accuracy:location.accuracy,fixAtMs:location.fixAtMs,enabled});
   const {coords,accuracy,heading,speed,fixAtMs,permission,error} = location;
   useEffect(() => {
