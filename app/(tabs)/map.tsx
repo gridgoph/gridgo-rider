@@ -799,7 +799,7 @@ export default function MapHomeScreen() {
                 stop={heading}
                 routeSummary={summary}
                 turns={turns}
-                controls={preview && step !== "done" ? controls : null}
+                controls={preview && heading && step !== "done" ? controls : null}
                 position={tripFreshness}
                 busy={stepBusy}
                 error={returnReview ? cashError : stepError}

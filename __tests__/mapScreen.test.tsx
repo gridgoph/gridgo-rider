@@ -1034,6 +1034,7 @@ describe("on a job", () => {
     await renderMap(<RelaunchedMap />);
     await waitFor(() => expect(useCashNoShow.getState().byOrder[job.id]?.reportedAtMs).toBeTruthy());
     expect(mockTripMapProps.dropoff).toBeNull();
+    expect(screen.getAllByLabelText("Online")).toHaveLength(1);
     expect(mockSchedule).not.toHaveBeenCalled();
     await act(async () => fail(new Error("Offline")));
     expect(screen.getByText("Check trip status")).toBeTruthy();
