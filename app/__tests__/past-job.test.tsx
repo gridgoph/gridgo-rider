@@ -83,6 +83,24 @@ describe("a past job", () => {
     api.getOrder.mockResolvedValue(completed);
   });
 
+  it.each(["online_repayment_required", "no_show_repaid"] as const)("shows the office and actual fare status for %s", async status => {
+    const job = {
+      state: "awaiting_collection", cash: { method: "cash" as const, version: 8, status, noShowWaitSeconds: 60 },
+      cashAmounts: { shopMinor: 1000, collectMinor: 13000, gridgoMinor: 2400, riderMinor: 9600 },
+    };
+    api.getOrder.mockResolvedValue({ ...completed, ...job, timeline: [] });
+    await render(<PastJobScreen />);
+    expect(await screen.findByText(/GRIDGO Office/)).toBeTruthy();
+    expect(screen.queryByText(/Matina Crossing|You earned|₱100.00/)).toBeNull();
+    if (status === "no_show_repaid") {
+      expect(screen.getByText("Fare credited")).toBeTruthy();
+      expect(screen.getByText("₱96.00")).toBeTruthy();
+    } else {
+      expect(screen.getByText("Fare pending")).toBeTruthy();
+      expect(screen.queryByText("₱96.00")).toBeNull();
+    }
+  });
+
   it("shows the completed job and puts the latest HISTORY row first", async () => {
     await render(<PastJobScreen />);
 

@@ -155,12 +155,13 @@ function PastJobRow({
   const preview = useDesignPreview();
   const when = earningsDayLabel(entry.at);
   const failed = entry.state === "cancelled";
+  const amount = entry.feeMinor == null ? "" : `, ${api.formatPhp(entry.feeMinor)}`;
 
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${entry.title}${entry.deliveryPart ? `, ${entry.deliveryPart}` : ""}, ${entry.statusLabel}, ${when}, ${api.formatPhp(entry.feeMinor)}`}
+      accessibilityLabel={`${entry.title}${entry.deliveryPart ? `, ${entry.deliveryPart}` : ""}, ${entry.dropoff}, ${entry.statusLabel}, ${when}${amount}`}
       accessibilityHint="Opens this job's trail"
       className={
         last
@@ -174,7 +175,7 @@ function PastJobRow({
         <Text className="text-body-lg text-text-primary" numberOfLines={1}>
           {entry.title}
         </Text>
-        <Text className="text-body text-text-secondary" numberOfLines={1}>
+        <Text className="text-body text-text-secondary" numberOfLines={2}>
           {entry.pickup} → {entry.dropoff}
         </Text>
         <Text className="text-caption text-text-muted">
@@ -182,7 +183,7 @@ function PastJobRow({
         </Text>
       </View>
       <View className="items-end gap-0.5">
-        {failed ? (
+        {entry.feeMinor == null ? null : failed ? (
           <Text className="text-h3 text-text-primary">{api.formatPhp(entry.feeMinor)}</Text>
         ) : (
           <EarningAmount minor={entry.feeMinor} size="h3" />

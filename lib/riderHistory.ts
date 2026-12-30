@@ -1,3 +1,4 @@
+import { returnFare } from "@/lib/cash";
 import { tripDestination } from "@/lib/tripNav";
 import type { Order } from "@/lib/api";
 import {
@@ -28,7 +29,7 @@ export type PastJobEntry = {
   /** When this job last moved, newest event on the trail. */
   at: string;
   /** What the rider earns for this job — their share of the fee — in centavos. */
-  feeMinor: number;
+  feeMinor: number | null;
   state: string;
   statusLabel: string;
 };
@@ -60,16 +61,17 @@ export function listPastJobs(orders: Order[], riderId: string | null): PastJobEn
 
   for (const order of orders) {
     if (!isPastJob(order, riderId)) continue;
+    const fare = returnFare(order);
     entries.push({
       orderId: order.id,
       title: order.title,
       deliveryPart: deliveryPartLabel(order),
       pickup: pickupLabel(order),
-      dropoff: tripDestination(order).label,
+      dropoff: fare ? "GRIDGO Office" : tripDestination(order).label,
       at: pastJobAt(order),
-      feeMinor: riderPay(order).earnedMinor,
+      feeMinor: fare ? fare.minor : riderPay(order).earnedMinor,
       state: order.state,
-      statusLabel: orderStateLabel(order.state),
+      statusLabel: fare?.label ?? orderStateLabel(order.state),
     });
   }
 

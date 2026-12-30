@@ -98,6 +98,18 @@ export function walletHoldLine(amounts: CashAmounts, receiver: "client" | "host"
   return `Accepting holds ${formatPhp(amounts.gridgoMinor)} of your wallet as GRIDGO's share. It is taken when you collect the ${receiver}'s cash, and released if the job does not go ahead.`;
 }
 
+/** A returned advance and a credited fare are separate wallet entries. Never infer
+ * the rider's credit from the gross fee, a submitted repayment or a new leg. */
+export function returnFare(order: Pick<Order, "state" | "cash" | "activeTrip" | "cashAmounts">) {
+  if (!isCashTrip(order)) return null;
+  if (order.cash?.status === "no_show_repaid") {
+    return { label: "Fare credited", minor: cashAmountsOf(order)?.riderMinor ?? null };
+  }
+  if (order.cash?.status === "online_repayment_required") return { label: "Fare pending", minor: null };
+  if (order.state === "awaiting_collection") return { label: "Check Wallet", minor: null };
+  return null;
+}
+
 /** Where an assigned cash job stands, from `GET /orders/:id/cash`. */
 export type CashStage = "pay_shop" | "carry" | "collected" | "returned" | "none";
 

@@ -1,3 +1,5 @@
+import { formatPhp } from "@/lib/api";
+import { returnFare } from "@/lib/cash";
 import { tripDestination } from "@/lib/tripNav";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, Text, View } from "react-native";
@@ -34,8 +36,9 @@ export default function PastJobScreen() {
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error, reload } = useTripOrder(id);
 
-  const chip = order ? orderStateChip(order) : null;
-  const progress = order ? orderStage(order) : null;
+  const fare = order && returnFare(order);
+  const chip = order && !fare ? orderStateChip(order) : null;
+  const progress = order && !fare ? orderStage(order) : null;
   // Readable for a day after delivery, then the API removes it.
   const deliveryChat = deliveryChatOf(order);
   const pickupChat = pickupChatOf(order);
@@ -67,7 +70,7 @@ export default function PastJobScreen() {
                 </View>
                 {chip ? <StatusChip tone={chip.tone} label={chip.label} icon={chip.icon} /> : null}
               </View>
-              <Text className="text-body text-text-secondary">{progress?.summary}</Text>
+              <Text className="text-body text-text-secondary">{fare ? "Returned to GRIDGO Office" : progress?.summary}</Text>
             </View>
 
             {progress ? (
@@ -90,14 +93,21 @@ export default function PastJobScreen() {
 
             <View className="gg-card-flush px-4">
               <SpecRow label="Pickup" value={pickupLabel(order)} />
-              <SpecRow label="Drop-off" value={tripDestination(order).label} />
-              {/* A cancelled job paid nothing, so its share is neither called earnings nor marked. */}
-              <RiderPayRows
-                order={order}
-                label={order.state === "cancelled" ? "Your share" : "You earned"}
-                marked={order.state !== "cancelled"}
-                last
-              />
+              {fare ? (
+                <SpecRow label={fare.label} value={fare.minor != null ? formatPhp(fare.minor)
+                  : fare.label === "Fare pending" ? "Awaiting client repayment" : "See Wallet activity"} last />
+              ) : (
+                <>
+                  <SpecRow label="Drop-off" value={tripDestination(order).label} />
+                  {/* A cancelled job paid nothing, so its share is neither called earnings nor marked. */}
+                  <RiderPayRows
+                    order={order}
+                    label={order.state === "cancelled" ? "Your share" : "You earned"}
+                    marked={order.state !== "cancelled"}
+                    last
+                  />
+                </>
+              )}
             </View>
 
             <View className="gap-3">
