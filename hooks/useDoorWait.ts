@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 
 import { useApproval } from "@/hooks/useApproval";
@@ -8,7 +8,7 @@ import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useReadVersion } from "@/hooks/useReadVersion";
 import * as api from "@/lib/api";
 import { doorAssignment, doorWaitSeconds } from "@/lib/doorWait";
-import { tripProvedIdle, useActiveTrip } from "@/store/activeTrip";
+import { useActiveTrip } from "@/store/activeTrip";
 import { useSession } from "@/store/session";
 
 /** The preview grant comes from the signed-in account, never from the URL. */
@@ -26,14 +26,27 @@ type Check =
 export function useDoorWait(orderId: string, riderId: string, assignment: string) {
   const [check, setCheck] = useState<Check>({ status: "checking" });
   const nextRead = useReadVersion();
+  const arrival = useRef<Promise<api.Order | null> | null>(null);
+  // An invalidation means "check again". It cannot undo the last list's
+  // explicit removal of this job while a newer response is still in flight.
   const replaced = useActiveTrip((s) =>
-    s.order ? doorAssignment(s.order, riderId) !== assignment : tripProvedIdle(s, riderId),
+    s.order ? doorAssignment(s.order, riderId) !== assignment : s.loaded && s.reconciledRiderId === riderId,
   );
 
   const refresh = useCallback(async () => {
     const current = nextRead();
-    const cached = useActiveTrip.getState().order;
     try {
+      // Every refresh, including a live hint or resume during the write,
+      // waits for its result. Only the newest read may restore controls.
+      if (arrival.current) {
+        const updated = await arrival.current;
+        if (!current()) return;
+        if (updated && doorAssignment(updated, riderId) !== assignment) {
+          setCheck({ status: "gone" });
+          return;
+        }
+      }
+      const cached = useActiveTrip.getState();
       // The authenticated order's Date travels with the milestone. Polling
       // dispatch for its clock would also signal availability for new offers.
       let serverMs = NaN;
@@ -47,9 +60,10 @@ export function useDoorWait(orderId: string, riderId: string, assignment: string
       // assignment. Reconcile against the live jobs list, never copy the
       // route's answer over a trip that changed during this read.
       const trip = useActiveTrip.getState();
-      if (cached?.id === orderId && cached.riderId === riderId &&
-          cached === trip.order && doorAssignment(cached, riderId) !== assignment &&
-          !trip.reconciling && !trip.acceptingOffer) {
+      const needsList = cached.order
+        ? cached.order.id === orderId && cached.order.riderId === riderId && doorAssignment(cached.order, riderId) !== assignment
+        : cached.loaded && cached.reconciledRiderId === riderId;
+      if (needsList && cached.order === trip.order && !trip.reconciling && !trip.acceptingOffer) {
         void trip.refresh(riderId, "refresh");
       }
       setCheck({ status: "ready", order, serverMs, receivedAt: performance.now() });
@@ -95,20 +109,11 @@ export function useDoorWait(orderId: string, riderId: string, assignment: string
   const pending = order?.fulfillmentMode === "delivery" &&
     order.deliveryMilestones?.some((event) => event.code === "arrived" && event.status === "pending");
   async function arrive() {
-    if (!pending) return;
-    const current = nextRead();
+    if (!pending || arrival.current) return;
     setCheck({ status: "arriving" });
-    try {
-      const updated = await api.recordArrival(orderId);
-      if (!current()) return;
-      if (doorAssignment(updated, riderId) !== assignment) {
-        setCheck({ status: "gone" });
-        return;
-      }
-    } catch {
-      // Even a lost reply may have recorded the first arrival.
-    }
-    if (current()) await refresh();
+    // Even a lost reply may have recorded the first arrival.
+    arrival.current = api.recordArrival(orderId).catch(() => null).finally(() => { arrival.current = null; });
+    await refresh();
   }
 
   return { status: replaced ? "gone" : check.status, order, seconds, refresh, arrive: pending ? arrive : null };

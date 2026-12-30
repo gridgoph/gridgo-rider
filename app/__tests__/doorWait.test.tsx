@@ -176,6 +176,44 @@ it("addresses only the host on a group delivery", async () => {
   expect(screen.getByText("The host came")).toBeTruthy();
 });
 
+it("a jobs notification cannot restore client contact after an idle list", async () => {
+  let resolve!: (answer: ReturnType<typeof response>) => void;
+  fetchMock.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  const list = jest.spyOn(api, "listOrders").mockResolvedValue([]);
+  await render(view());
+  await act(async () => useActiveTrip.getState().refresh(rider.id));
+  await act(async () => resolve(response(job)));
+  expect(screen.queryByText("Message the client")).toBeNull();
+  await act(async () => {
+    useActiveTrip.getState().invalidateReconciliation();
+    invalidate("orders");
+  });
+  expect(screen.queryByText("Message the client")).toBeNull();
+  expect(screen.queryByRole("timer")).toBeNull();
+  list.mockResolvedValue([job]);
+  await act(async () => jest.advanceTimersByTime(100));
+  expect(screen.getByText("Message the client")).toBeTruthy();
+});
+
+it("live hints during the arrival write wait for a post-write order read", async () => {
+  const waiting: Order = { ...job, deliveryMilestones: [
+    { code: "arrived", label: "Arrived", status: "pending", at: null },
+  ] };
+  fetchMock.mockResolvedValue(response(waiting));
+  let resolve!: (value: Order) => void;
+  const write = jest.spyOn(api, "recordArrival").mockReturnValue(new Promise(done => { resolve = done; }));
+  await render(view());
+  await press("I'm at the client's door");
+  await act(async () => { invalidate("orders"); jest.advanceTimersByTime(100); });
+  expect(screen.queryByText("I'm at the client's door")).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fetchMock.mockResolvedValue(response(job, 32));
+  await act(async () => resolve(job));
+  expect(screen.getByText("4:28")).toBeTruthy();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
 it("reconciles a previous assignment of the same job before reopening the wait", async () => {
   useActiveTrip.getState().setOrder({ ...job, riderAssignedAt: "2026-12-12T06:00:00Z" });
   const list = jest.spyOn(api, "listOrders").mockResolvedValue([job]);
