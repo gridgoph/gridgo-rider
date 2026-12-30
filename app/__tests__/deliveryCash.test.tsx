@@ -1,6 +1,8 @@
 import { redelivery } from "@/test/redelivery";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
+import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import { useCashNoShow } from "@/store/cashNoShow";
 import { useSession } from "@/store/session";
 import { AppState } from "react-native";
@@ -257,6 +259,19 @@ async function liveRefresh() {
   });
 }
 
+async function focusDelivery(focused: boolean) {
+  await act(async () => {
+    mockFocused = focused;
+    mockFocusListeners.forEach((listener) => listener());
+  });
+}
+
+// A second screen reads a newer cash record while delivery is underneath it.
+function NoShowRead({ detail }: { detail: OrderCashDetail }) {
+  useCashNoShowRecord("ord_1", cashAtDoor(detail.version), detail);
+  return null;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockUploadEvidence.mockReset();
@@ -268,7 +283,7 @@ beforeEach(() => {
   useSession.setState({
     user: { id: "user_rider", email: "rider@example.test", name: "Rider", role: "rider", verificationStatus: "approved" },
   } as never);
-  useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+  useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {}, waits: {} });
   server = { order: cashAtDoor(2), cash: cashRecord(2), receipt: null };
   api.health.mockResolvedValue({});
   api.getOrder.mockImplementation(async () => server.order);
@@ -377,7 +392,7 @@ describe("a no-show report Operations rejected (cash review P1-2)", () => {
     useCashNoShow.setState({
       byOrder: { ord_1: { startedAtMs: Date.parse(STARTED), contactMethod: "call", reportedAtMs: Date.parse(REPORTED) } },
       hydrated: true,
-    serverVersion: {},
+      serverVersion: {},
     });
   });
 
@@ -441,6 +456,100 @@ describe("a no-show report Operations rejected (cash review P1-2)", () => {
     await fireEvent.press(record());
     expect(api.collectCashAtDoor).toHaveBeenCalledTimes(1);
     expect(api.collectCashAtDoor.mock.calls[0][1]).toEqual({ evidenceFileId: "fil_fresh", expectedVersion: version, amountReceivedMinor: 10_350 });
+  });
+
+  it.each([false, true])("drops cash proof when no-show alone observes rejection and starts another wait, preview %s", async (preview) => {
+    mockCamera = true;
+    useCashNoShow.setState({ byOrder: {} });
+    for (const fileId of ["fil_first", "fil_fresh"]) {
+      mockUploadEvidence.mockImplementationOnce(({ onPhase }) => {
+        onPhase({ phase: "stored", fileId });
+        return { cancel: jest.fn(), result: Promise.resolve({ delivery_photo: fileId }) };
+      });
+    }
+    const stack = (detail?: OrderCashDetail) => (
+      <DesignPreview.Provider value={preview}>
+        <DeliveryProofScreen />
+        {detail && <NoShowRead detail={detail} />}
+      </DesignPreview.Provider>
+    );
+    await render(stack());
+    const record = () => screen.getByRole("button", { name: RECORD });
+    const photo = () => fireEvent.press(screen.getByText("Take door photo"));
+    await screen.findByRole("button", { name: RECORD });
+    await photo();
+    await fireEvent.press(received());
+    expect(record()).toBeEnabled();
+    await fireEvent.press(screen.getByText("Client not here or won't pay"));
+    await focusDelivery(false);
+
+    const store = useCashNoShow.getState();
+    await act(async () => store.started("ord_1", "call", Date.parse(STARTED) + 500, 4));
+    // The report response (v5) is lost. Only no-show sees the rejection.
+    await screen.rerender(stack(cashRecord(6, { noShowStartedAt: null, noShowReportedAt: null })));
+    expect(useCashNoShow.getState().byOrder.ord_1).toBeUndefined();
+    const second = "2026-11-18T02:10:00.000Z";
+    await act(async () => store.started("ord_1", "message", Date.parse(second) + 500, 7));
+    server = { ...server, order: cashAtDoor(7), cash: cashRecord(7, { noShowStartedAt: second, noShowReportedAt: null }) };
+    await screen.rerender(stack());
+    await focusDelivery(true);
+    await liveRefresh();
+    await screen.findByRole("button", { name: RECORD });
+    await fireEvent.press(record());
+    expect(api.collectCashAtDoor).not.toHaveBeenCalled();
+    expect(received().props.accessibilityState.checked).toBe(false);
+    expect(received()).toBeDisabled();
+    expect(record()).toBeDisabled();
+    await photo();
+    expect(record()).toBeDisabled();
+    await fireEvent.press(received());
+    // Late replies for the first wait and changes on another order cannot
+    // consume or invalidate the newly confirmed proof.
+    await act(async () => {
+      store.reported("ord_1", Date.parse(REPORTED), 5);
+      store.replace("ord_1", null, 6);
+      store.started("other", "call", Date.parse(STARTED), 4);
+      store.replace("other", null, 6);
+    });
+    api.collectCashAtDoor.mockResolvedValueOnce({ cash: { version: 8, status: "collected" }, receipt: cashReceipt });
+    await fireEvent.press(record());
+    expect(api.collectCashAtDoor).toHaveBeenCalledTimes(1);
+    expect(api.collectCashAtDoor.mock.calls[0][1]).toEqual({ evidenceFileId: "fil_fresh", expectedVersion: 7, amountReceivedMinor: 10_350 });
+  });
+
+  it("cancels an upload and ignores its late completion across a batched rejection and restart", async () => {
+    mockCamera = true;
+    useCashNoShow.setState({ byOrder: {} });
+    let finish!: () => void;
+    const cancel = jest.fn();
+    mockUploadEvidence.mockImplementationOnce(({ onPhase }) => ({
+      cancel,
+      result: new Promise((resolve) => {
+        finish = () => {
+          onPhase({ phase: "stored", fileId: "fil_late" });
+          resolve({ delivery_photo: "fil_late" });
+        };
+      }),
+    }));
+    await render(<DeliveryProofScreen />);
+    await screen.findByRole("button", { name: RECORD });
+    await fireEvent.press(screen.getByText("Take door photo"));
+    await focusDelivery(false);
+    const store = useCashNoShow.getState();
+    const second = "2026-11-18T02:10:00.000Z";
+    await act(async () => {
+      store.started("ord_1", "call", Date.parse(STARTED), 4);
+      store.replace("ord_1", null, 6);
+      store.started("ord_1", "message", Date.parse(second), 7);
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    server = { ...server, order: cashAtDoor(7), cash: cashRecord(7, { noShowStartedAt: second, noShowReportedAt: null }) };
+    await focusDelivery(true);
+    await liveRefresh();
+    await act(async () => finish());
+    expect(received()).toBeDisabled();
+    expect(screen.getByRole("button", { name: RECORD })).toBeDisabled();
+    expect(api.collectCashAtDoor).not.toHaveBeenCalled();
   });
 
   it("resumes a lost upload and retries collection while the same wait stays active", async () => {

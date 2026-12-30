@@ -40,7 +40,7 @@ beforeEach(() => {
   useSession.setState({
     user: { id: "user_rider", email: "rider@example.test", name: "Rider", role: "rider", verificationStatus: "approved" },
   } as never);
-  useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
+  useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {}, waits: {} });
 });
 
 /*
@@ -82,4 +82,27 @@ it("ignores late start and report replies once the next wait is underway", () =>
   store.reported("ord_1", 20, 6);
   expect(useCashNoShow.getState().byOrder.ord_1).toEqual({ startedAtMs: 100, reportedAtMs: null, contactMethod: "call" });
   expect(useCashNoShow.getState().serverVersion.ord_1).toBe(8);
+});
+
+it("keeps proof for a reconciled start and successful collection, even after a late start reply", async () => {
+  const store = useCashNoShow.getState();
+  store.started("ord_1", "call", 1_000, 4);
+  const view = await render(<Probe detail={read(4, { noShowStartedAt: STARTED })} label="no-show" />);
+  store.started("ord_1", "call", 2_000, 4);
+  expect(useCashNoShow.getState().byOrder.ord_1.startedAtMs).toBe(Date.parse(STARTED));
+  expect(useCashNoShow.getState().waits.ord_1.proofRevision).toBe(0);
+  await view.rerender(<Probe detail={read(5, { collectedAt: "2026-11-18T08:21:00.000Z" })} label="no-show" />);
+  expect(useCashNoShow.getState().byOrder.ord_1).toBeUndefined();
+  expect(useCashNoShow.getState().waits.ord_1.proofRevision).toBe(0);
+});
+
+it("invalidates proof once when a new server wait replaces a confirmed one without an intervening read", async () => {
+  const store = useCashNoShow.getState();
+  store.started("ord_1", "call", Date.parse(STARTED), 4);
+  const view = await render(<Probe detail={read(4, { noShowStartedAt: STARTED })} label="no-show" />);
+  const replacement = { noShowStartedAt: "2026-11-18T08:30:00.000Z" };
+  await view.rerender(<Probe detail={read(7, replacement)} label="no-show" />);
+  expect(useCashNoShow.getState().waits.ord_1.proofRevision).toBe(7);
+  await view.rerender(<Probe detail={read(8, replacement)} label="no-show" />);
+  expect(useCashNoShow.getState().waits.ord_1.proofRevision).toBe(7);
 });
