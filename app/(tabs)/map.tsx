@@ -661,6 +661,7 @@ export default function MapHomeScreen() {
             pickupKind={shop?.kind ?? "shop"}
             dropoffKind={destination?.kind === "office" ? "office" : "client"}
             focus={heading?.cardKind ?? null}
+            returning={heading?.returning}
             routeCoordinates={shownRoute?.coordinates ?? []}
             routeUnavailable={Boolean(shownRoute && !shownRoute.routed)}
             rider={tripLocation.coords}

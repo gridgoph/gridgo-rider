@@ -430,6 +430,7 @@ export default function TripDetailsScreen() {
                 pickupKind={shop?.kind ?? "shop"}
                 dropoffKind={destination?.kind === "office" ? "office" : "client"}
                 focus={heading?.cardKind ?? null}
+                returning={heading?.returning}
                 {...map}
                 navTitle={heading?.navTitle ?? null}
                 onExpand={() =>

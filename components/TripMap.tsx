@@ -17,6 +17,8 @@ type Props = {
   pickupKind?: MapPinKind;
   dropoffKind?: MapPinKind;
   focus?: "pickup" | "dropoff" | null;
+  /** Refit the office return after the active delivery changed destination. */
+  returning?: boolean;
   /** GeoJSON [lon, lat] route coordinates. */
   routeCoordinates?: LonLat[];
   rider?: LatLng | null;
@@ -82,6 +84,7 @@ export function TripMap({
   pickupKind = "shop",
   dropoffKind = "client",
   focus = null,
+  returning = false,
   routeCoordinates = [],
   rider = null,
   riderAccuracy = null,
@@ -114,6 +117,7 @@ export function TripMap({
       pickupKind,
       dropoffKind,
       focus,
+      returning,
       routeCoordinates,
       routeColor: colors.actionYellow,
       rider: isValidLatLng(rider) ? rider : null,
@@ -141,6 +145,7 @@ export function TripMap({
       pickupKind,
       dropoffKind,
       focus,
+      returning,
       routeCoordinates,
       colors.actionYellow,
       rider,

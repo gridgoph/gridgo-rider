@@ -46,6 +46,8 @@ export type MapModel = {
   dropoffKind?: MapPinKind;
   /** Which stop the rider is heading to — that pin gets the live ring. */
   focus?: "pickup" | "dropoff" | null;
+  /** Refit the office return after the active delivery changed destination. */
+  returning?: boolean;
   /** GeoJSON LineString coordinates [lon, lat][]. */
   routeCoordinates: LonLat[];
   /** Route stroke — design system actionYellow. */
@@ -824,7 +826,7 @@ export function buildMapHtml(model: MapModel): string {
       var foot = typeof MODEL.fanInsetBottom === 'number' && MODEL.fanInsetBottom > 0
         ? MODEL.fanInsetBottom
         : (typeof MODEL.safeBottom === 'number' && MODEL.safeBottom > 0 ? MODEL.safeBottom : 0);
-      var credit = ART && document.querySelector('.leaflet-control-attribution');
+      var credit = (ART || MODEL.returning) && document.querySelector('.leaflet-control-attribution');
       return { width: size.x, height: size.y, top: top, bottom: size.y - foot - (credit ? credit.offsetHeight : 0) };
     }
 
@@ -903,7 +905,7 @@ export function buildMapHtml(model: MapModel): string {
 
     // The phone measures the host overlays. Leaflet measures its own controls
     // and the caption boxes here, where font scaling and attribution are known.
-    function previewInsets(m, top, bottom) {
+    function measuredInsets(m, top, bottom) {
       var size = map.getSize();
       var corner = document.querySelector('.leaflet-bottom.leaflet-right');
       if (corner) corner.style.bottom = bottom + 'px';
@@ -933,7 +935,7 @@ export function buildMapHtml(model: MapModel): string {
     // Only the two trip captions can move. Keep the pin tips on their true
     // coordinates, and give a crowded caption another side of its own pin.
     function placeCaptions() {
-      if (!ART || framing || !markers.length) return;
+      if ((!ART && !MODEL.returning) || framing || !markers.length) return;
       var heads = [], captions = [];
       markers.forEach(function (marker) {
         var el = marker.getElement();
@@ -973,7 +975,7 @@ export function buildMapHtml(model: MapModel): string {
 
     // Fit in projected pixels. A degree of latitude is not a fixed number of
     // pixels, and fitting the unpadded screen first cuts off the northern stop.
-    function framePreview(m, inset, viewKey, tripKey, hasRider) {
+    function frameStops(m, inset, viewKey, tripKey, hasRider) {
       var offer = Boolean(m.places);
       var stops = [m.pickup, m.dropoff].filter(Boolean);
       var key = stops.map(function (stop) { return stop.lat + ',' + stop.lng; }).join('|');
@@ -1042,6 +1044,14 @@ export function buildMapHtml(model: MapModel): string {
     }
 
     function applyModel(m) {
+      if (!ART && MODEL.returning && !m.returning) {
+        // Rejection restores the normal delivery camera and its own controls.
+        var corner = document.querySelector('.leaflet-bottom.leaflet-right');
+        if (corner) corner.style.bottom = '';
+        lastStops = lastFrame = '';
+        cameraReady = false;
+        followRider = true;
+      }
       MODEL = m;
       var isDark = m.theme === 'dark';
       document.body.className = (isDark ? 'dark-attr' : '') + (ART ? ' ticket-map' : '');
@@ -1087,10 +1097,10 @@ export function buildMapHtml(model: MapModel): string {
           map.boxZoom.disable();
           map.keyboard.disable();
         }
-        if (ART) {
-          // A pinch or zoom button also takes the camera out of follow mode.
-          map.on('zoomstart', function () { if (!framing && (MODEL.pickup || MODEL.dropoff)) followRider = false; });
-        }
+        // A pinch or zoom button also takes the camera out of follow mode.
+        map.on('zoomstart', function () {
+          if ((ART || MODEL.returning) && !framing && (MODEL.pickup || MODEL.dropoff)) followRider = false;
+        });
         // Zooming regroups the shop pins; any zoom out folds a fan.
         map.on('movestart zoomstart', function () { moving = true; });
         map.on('moveend', function () {
@@ -1109,7 +1119,7 @@ export function buildMapHtml(model: MapModel): string {
         });
         // A smaller map (a rotated phone) rechecks an open fan.
         map.on('resize', function () {
-          if (ART && (MODEL.pickup || MODEL.dropoff)) applyModel(MODEL);
+          if ((ART || MODEL.returning) && (MODEL.pickup || MODEL.dropoff)) applyModel(MODEL);
           else if (MODEL.places) drawPlaces(MODEL);
         });
         // A tap on the map itself (not a pin) folds a fan.
@@ -1271,11 +1281,11 @@ export function buildMapHtml(model: MapModel): string {
         + '|' + ((m.routeCoordinates && m.routeCoordinates.length) || 0);
       var shouldFitTrip = Boolean(m.pickup || m.dropoff || routeLayer) && tripKey !== lastTripKey;
       var hasRider = Boolean(m.rider) && isFinite(m.rider.lat) && isFinite(m.rider.lng);
-      if (ART) {
-        var inset = previewInsets(m, padTop, padBottom);
+      if (ART || m.returning) {
+        var inset = measuredInsets(m, padTop, padBottom);
         if (m.view && m.view.request) viewKey += ':' + m.view.request;
         if (m.pickup || m.dropoff) {
-          framePreview(m, inset, viewKey, tripKey, hasRider);
+          frameStops(m, inset, viewKey, tripKey, hasRider);
           placeCaptions();
           return;
         }

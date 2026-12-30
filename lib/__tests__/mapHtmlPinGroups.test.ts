@@ -81,6 +81,7 @@ function loadPage(model: MapModel): Page {
       done?.();
     },
     getZoom: () => map.zoom,
+    getBoundsZoom: () => 14, // Legacy opening zoom before host panel measurements.
     getSize: () => map.size,
     // As Leaflet does: movestart, then (after any animation) zoomend, moveend.
     setView: jest.fn((at: unknown, z?: number, options?: { animate?: boolean }): unknown => {
@@ -559,6 +560,19 @@ describe("preview framing with real projected coordinates", () => {
     const at = projectPoint(stop.lat, stop.lng, page.map.zoom);
     return { x: at.x - mid.x + page.map.size.x / 2, y: at.y - mid.y + page.map.size.y / 2 };
   };
+
+  it("fits the standard map again when a no-show replaces the client stop and the panel settles", () => {
+    const back = { ...trip, preview: false, focus: "dropoff" as const, returning: true,
+      dropoffKind: "office" as const, dropoff: pickup, pickup: dropoff };
+    const page = loadPage(back);
+    page.apply({ ...back, safeTop: 96, safeBottom: 400 });
+    expect(position(page, pickup).y).toBeGreaterThan(96 + 45);
+    expect(position(page, rider).y).toBeLessThan(HEIGHT - 400 - 18);
+    page.map.fire("dragstart");
+    const moves = page.map.setView.mock.calls.length;
+    page.apply({ ...back, safeBottom: 320 });
+    expect(page.map.setView.mock.calls.length).toBe(moves);
+  });
 
   it("does not leave an idle zoom running when a measured offer arrives", () => {
     const page = loadPage({ ...modelFor([], { rider }), preview: true });
