@@ -48,7 +48,10 @@ export function useCashPhoto(purpose: CashPhotoPurpose, source: "camera" | "libr
   );
 
   const take = useCallback(async () => {
+    // A status refresh can end the wait while the camera is open.
+    const opened = generation.current;
     const picked = await pickCashPhoto(source, purpose.replace(/_/g, "-"));
+    if (opened !== generation.current) return;
     if (!picked.ok) {
       const message = cashPickFailure(picked.reason, source);
       if (message) setError(message);

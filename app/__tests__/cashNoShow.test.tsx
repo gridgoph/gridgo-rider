@@ -34,9 +34,11 @@ jest.mock("@/hooks/useLiveRefresh", () => ({
 
 // Native pieces this screen only needs to exist.
 jest.mock("@/components/ContactBar", () => ({ ContactBar: () => null }));
-jest.mock("@/components/CashPhotoField", () => ({ CashPhotoField: () => null }));
-jest.mock("@/hooks/useCashPhoto", () => ({
-  useCashPhoto: () => ({ phase: "stored", fileId: "fil_wait", uri: null, error: null, take: jest.fn(), retry: jest.fn(), forget: jest.fn() }),
+const mockPick = jest.fn();
+const mockUpload = jest.fn();
+jest.mock("@/lib/cashEvidence", () => ({
+  pickCashPhoto: (...args: unknown[]) => mockPick(...args),
+  uploadCashPhoto: (...args: unknown[]) => mockUpload(...args),
 }));
 
 const api = jest.requireMock("@/lib/api") as {
@@ -76,6 +78,7 @@ let server: { order: Order; cash: OrderCashDetail };
 
 beforeEach(() => {
   jest.clearAllMocks();
+  api.reportCashNoShow.mockReset();
   useSession.setState({
     user: { id: "user_rider", email: "rider@example.test", name: "Rider", role: "rider", verificationStatus: "approved" },
   } as never);
@@ -96,6 +99,44 @@ beforeEach(() => {
   collect), not sit on a "reported" screen the phone remembers.
 */
 describe("a no-show report through rejection", () => {
+  it.each(["received", "lost"])("requires a new photograph on the second wait with the first reply %s", async reply => {
+    useCashNoShow.setState({ byOrder: {} });
+    server.cash = record(5, { noShowStartedAt: STARTED, noShowReportedAt: null });
+    mockPick.mockResolvedValueOnce({ ok: true, asset: { uri: "file:///first" } })
+      .mockResolvedValueOnce({ ok: true, asset: { uri: "file:///second" } });
+    mockUpload.mockImplementation(async asset => asset.uri.endsWith("first") ? "file_first" : "file_second");
+    api.reportCashNoShow.mockImplementationOnce(async () => {
+      server = { order: order(6), cash: record(6, { noShowStartedAt: STARTED, noShowReportedAt: REPORTED }) };
+      if (reply === "lost") throw new TypeError("Offline");
+      return { cash: { version: 6, status: "due" } };
+    }).mockResolvedValueOnce({ cash: { version: 9, status: "due" } });
+    await render(<CashNoShowScreen />);
+    await fireEvent.press(await screen.findByText("Take photo"));
+    await screen.findByText("Saved by GRIDGO");
+    await fireEvent.changeText(screen.getByLabelText("What happened at the door"), "First wait");
+    await fireEvent.press(screen.getByText("Report no-show"));
+    if (reply === "lost") await act(async () => { mockLiveRefresh?.(); });
+    await screen.findByText("No-show reported");
+    server = { order: order(7), cash: record(7, { noShowStartedAt: null, noShowReportedAt: null }) };
+    await act(async () => { mockLiveRefresh?.(); });
+    api.startCashNoShow.mockImplementationOnce(async () => {
+      server = { order: order(8), cash: record(8, { noShowStartedAt: new Date(Date.now() - 90000).toISOString(), noShowReportedAt: null }) };
+      return { cash: { version: 8, status: "due" } };
+    });
+    await fireEvent.press(await screen.findByText("Start the 1 minute wait"));
+    await screen.findByTestId("no-show-photo");
+    expect(screen.queryByText("Send again")).toBeNull();
+    expect(screen.queryByLabelText("Where you waited preview")).toBeNull();
+    expect(screen.getByLabelText("What happened at the door").props.value).toBe("");
+    await fireEvent.changeText(screen.getByLabelText("What happened at the door"), "Second wait");
+    expect(screen.getByRole("button", { name: "Report no-show" })).toBeDisabled();
+    await fireEvent.press(screen.getByText("Take photo"));
+    await screen.findByText("Saved by GRIDGO");
+    await fireEvent.press(screen.getByText("Report no-show"));
+    expect(api.reportCashNoShow.mock.calls.map(([, body]) => body.photoFileId)).toEqual(["file_first", "file_second"]);
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+  });
+
   it("shows the report while the server holds it", async () => {
     await render(<CashNoShowScreen />);
     expect(await screen.findByText("No-show reported")).toBeTruthy();

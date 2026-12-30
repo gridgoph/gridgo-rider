@@ -2,7 +2,7 @@ import { Sticker } from "@/components/Sticker";
 import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Timer } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { BlockingOverlay } from "@/components/BlockingOverlay";
@@ -85,6 +85,22 @@ export default function CashNoShowScreen() {
   const waiting = secondsLeft != null && secondsLeft > 0;
   const reported = cash.hold || cash.stage === "collected";
 
+  const clearPhoto = photo.clear;
+  const resetReport = useCallback(() => {
+    clearPhoto();
+    setReportAttempt(null);
+    setReason("");
+    setError(null);
+  }, [clearPhoto]);
+
+  // A report can reach Operations even when its reply never reaches this
+  // screen. A server-confirmed report or a replacement wait ends the draft.
+  // A transient read failure, on its own, must leave a retry intact.
+  const settled = cash.stage === "returning" || cash.stage === "returned" || cash.stage === "collected";
+  useEffect(() => {
+    resetReport();
+  }, [id, record?.startedAtMs, settled, resetReport]);
+
   useEffect(() => {
     if (!waiting) return;
     const handle = setInterval(() => setNow(Date.now()), 1000);
@@ -138,15 +154,14 @@ export default function CashNoShowScreen() {
     try {
       const result = await api.reportCashNoShow(order.id, attempt.body, attempt.key);
       markReported(order.id, Date.now(), result.cash?.version);
-      setReportAttempt(null);
-      setReason("");
-      photo.forget();
+      resetReport();
       void cash.reload();
     } catch (e) {
       const code = api.apiErrorCode(e);
       if (e instanceof api.ApiError && e.status < 500) setReportAttempt(null);
       if (code === "cash_stale") void cash.reload();
-      if (code === "cash_evidence_already_bound" || code === "cash_evidence_required") photo.forget();
+      if (code === "cash_evidence_already_bound") photo.clear();
+      else if (code === "cash_evidence_required") photo.forget();
       setError(api.tripRefusal(e, "The report was not sent. Stay at the door and try again.").message);
     } finally {
       setBusy(null);

@@ -64,8 +64,9 @@ jest.mock("@/lib/api", () => ({
 }));
 
 jest.mock("@/components/CashPhotoField", () => ({ CashPhotoField: () => null }));
+const mockClearPhoto = jest.fn();
 jest.mock("@/hooks/useCashPhoto", () => ({
-  useCashPhoto: () => ({ phase: "stored", fileId: "fil_wait", forget: jest.fn() }),
+  useCashPhoto: () => ({ phase: "stored", fileId: "fil_wait", forget: jest.fn(), clear: mockClearPhoto }),
 }));
 
 jest.mock("@/components/BrowseMap", () => {
