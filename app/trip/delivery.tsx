@@ -129,18 +129,39 @@ export default function DeliveryProofScreen() {
   const id = typeof orderId === "string" ? orderId : null;
   const trip = useTripOrder(id);
   const orderCash = useCashJourney(trip.order);
-  // A confirmed report ends this handover even if Operations later rejects it.
-  // A routine cash refresh must preserve the proof and any lost-reply retry key.
+  const proofRevision = useDoorProofRevision(id, orderCash);
   const reported = Boolean(orderCash.record?.reportedAtMs)
     || orderCash.stage === "returning" || orderCash.stage === "returned";
   return (
     <DeliveryProofForm
-      key={JSON.stringify([id, trip.order?.activeTrip?.id, reported])}
+      key={JSON.stringify([id, trip.order?.activeTrip?.id, reported, proofRevision])}
       id={id}
       trip={trip}
       orderCash={orderCash}
     />
   );
+}
+
+// A lost report reply can take the rider straight from waiting to rejection.
+// Reset proof before the collection button can render again. Neither a missing
+// read nor an unrelated version change should discard an upload or retry key.
+function useDoorProofRevision(id: string | null, cash: ReturnType<typeof useCashJourney>) {
+  const [wait, setWait] = useState({ id, active: false, serverStart: "", revision: 0 });
+  const started = cash.detail?.noShowStartedAt;
+  const ended = cash.stage === "carry" && started === null && cash.detail?.noShowReportedAt === null;
+
+  if (wait.id !== id) {
+    setWait({ id, active: false, serverStart: "", revision: 0 });
+  } else if (ended) {
+    if (wait.active) setWait({ id, active: false, serverStart: "", revision: wait.revision + 1 });
+  } else if (started && started !== wait.serverStart) {
+    // A different server start means the previous wait was rejected and
+    // another started. Reconciling a provisional phone time is the same wait.
+    setWait({ id, active: true, serverStart: started, revision: wait.revision + (wait.serverStart ? 1 : 0) });
+  } else if (!wait.active && cash.record?.startedAtMs != null) {
+    setWait({ ...wait, active: true });
+  }
+  return wait.revision;
 }
 
 function DeliveryProofForm({ id, trip, orderCash }: {
