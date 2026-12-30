@@ -84,3 +84,34 @@ it("keeps passive GPS watches from reopening Android accuracy settings on every 
     expect(options).toMatchObject({ accuracy: Location.Accuracy.Balanced, mayShowUserSettingsDialog: false });
   }
 });
+
+it("does not open a legacy watch if enrollment changes during a cached fix read", async () => {
+  location.getForegroundPermissionsAsync.mockResolvedValue({ status: "granted" } as never);
+  let finish!: () => void;
+  location.getLastKnownPositionAsync.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(null); }));
+  const { rerender } = await renderHook<ReturnType<typeof useRiderLocation>, { preview: boolean }>(
+    ({ preview }) => useRiderLocation({ avoidSettingsPrompt: preview }), { initialProps: { preview: false } },
+  );
+  await settle();
+  expect(location.getLastKnownPositionAsync).toHaveBeenCalledTimes(1);
+  await rerender({ preview: true });
+  await settle();
+  finish();
+  await settle();
+  expect(location.watchPositionAsync).toHaveBeenCalledTimes(1);
+  expect(location.watchPositionAsync.mock.calls[0][0].mayShowUserSettingsDialog).toBe(false);
+});
+
+it("does not open a late permission request after leaving the map", async () => {
+  let finish!: () => void;
+  location.getForegroundPermissionsAsync.mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ status: "undetermined" } as never);
+  }));
+  const { unmount } = await renderHook(() => useRiderLocation({ avoidSettingsPrompt: true }));
+  await settle();
+  await unmount();
+  finish();
+  await settle();
+  expect(location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  expect(location.watchPositionAsync).not.toHaveBeenCalled();
+});

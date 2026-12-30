@@ -90,6 +90,7 @@ export function useRiderLocation({ enabled = true, avoidSettingsPrompt = false }
     (async () => {
       try {
         const current = await Location.getForegroundPermissionsAsync();
+        if (cancelled) return;
         let status = current.status;
         if (status !== Location.PermissionStatus.GRANTED) {
           // Read now, not when this effect began: an offer may have come up meanwhile.
@@ -133,6 +134,7 @@ export function useRiderLocation({ enabled = true, avoidSettingsPrompt = false }
           // ignore — watch will fill in
         }
 
+        if (cancelled) return;
         const watcher = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
