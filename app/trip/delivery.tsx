@@ -37,11 +37,11 @@ import { useCashJourney } from "@/hooks/useCashJourney";
 import { useProofEvidence } from "@/hooks/useProofEvidence";
 import { useRefusalAction } from "@/hooks/useRefusalAction";
 import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
-import { useTripOrder } from "@/hooks/useTripOrder";
+import { useTripOrder, type TripOrderRead } from "@/hooks/useTripOrder";
 import { useCustodyNeedsUpdate } from "@/hooks/useUpdateRequired";
 import { receiptDeliveryHold, receiptStage } from "@/lib/acknowledgementReceipt";
 import * as api from "@/lib/api";
-import { doorAssignment } from "@/lib/doorWait";
+import { deliveryAssignment, doorAssignment } from "@/lib/doorWait";
 import { DELIVERY_TARGETS, PACKAGE_PHOTO_TARGETS, RECEIPT_SIGNATURE_TARGETS } from "@/lib/attachments";
 import {
   handoffReminderBlockReason,
@@ -69,6 +69,7 @@ import { pickupUpload, refusalText, riderRefusal, type RiderRefusal } from "@/li
 import { cashAmountsOf, isCashOrder, isCashTrip, newIdempotencyKey } from "@/lib/cash";
 import { groupOrderOf, receiverWord } from "@/lib/groupOrder";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useSession } from "@/store/session";
 
 const FILL = { flex: 1 } as const;
 const HIDDEN = { display: "none" } as const;
@@ -129,12 +130,29 @@ export default function DeliveryProofScreen() {
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const trip = useTripOrder(id);
-  const orderCash = useCashJourney(trip.order);
+  const router = useRouter();
+  const riderId = useSession((s) => s.user?.id);
+  const { order } = trip;
+  const mine = order?.id === id && !!order?.riderId && (!riderId || order.riderId === riderId);
+  const orderCash = useCashJourney(mine ? order : null);
+  // Unmount the draft on loss of custody. Both stages are accepted by the
+  // delivery endpoint, including older trips that still say picked_up.
+  const open = (order?.state === "picked_up" || order?.state === "out_for_delivery") && !order.deliveryEvidence?.recordedAt;
+  if (order && (!mine || (!open && orderCash.stage !== "returned"))) {
+    return (
+      <Screen edges={["bottom"]}>
+        <View className="gg-page gap-6 pt-6">
+          <InlineNotice tone="neutral" icon="info" title="This delivery is no longer available" />
+          <SecondaryButton label="Back to the map" onPress={() => router.dismissTo("/map")} />
+        </View>
+      </Screen>
+    );
+  }
   const reported = Boolean(orderCash.record?.reportedAtMs)
     || orderCash.stage === "returning" || orderCash.stage === "returned";
   return (
     <DeliveryProofForm
-      key={JSON.stringify([id, trip.order?.activeTrip?.id, reported, orderCash.proofRevision])}
+      key={JSON.stringify([id, order && deliveryAssignment(order), reported, orderCash.proofRevision])}
       id={id}
       trip={trip}
       orderCash={orderCash}
@@ -223,7 +241,9 @@ function DeliveryProofForm({ id, trip, orderCash }: {
 
   // Tell the rider up front when this server cannot hold files, rather than
   // letting them photograph a doorway and discover it on the upload.
+  const hasOrder = Boolean(order);
   useEffect(() => {
+    if (!hasOrder) return;
     let cancelled = false;
     void api
       .health()
@@ -234,7 +254,7 @@ function DeliveryProofForm({ id, trip, orderCash }: {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasOrder]);
 
   const evidence = useProofEvidence({
     orderId: id ?? "",
@@ -304,7 +324,29 @@ function DeliveryProofForm({ id, trip, orderCash }: {
     },
     [setOrder, setActiveOrder],
   );
-  const verifyOrder = useCallback(() => reload("refresh"), [reload]);
+  // Hide proof before the push. Native Back can bypass every button on the
+  // wait, including its stale-trip exit. Keep the draft mounted until a new
+  // order read confirms the assignment or replaces the form above.
+  const afterWait = useRef(false);
+  const waitRead = useRef<Promise<TripOrderRead> | null>(null);
+  const [waitCheck, setWaitCheck] = useState<"checking" | "failed" | null>(null);
+  const checkAfterWait = useCallback(() => {
+    setWaitCheck("checking");
+    const read = reload("refresh");
+    waitRead.current = read;
+    void read.then((result) => {
+      if (waitRead.current !== read) return;
+      waitRead.current = null;
+      afterWait.current = result !== "adopted";
+      setWaitCheck(afterWait.current ? "failed" : null);
+    });
+  }, [reload]);
+  useFocusEffect(useCallback(() => {
+    if (afterWait.current) checkAfterWait();
+    return () => { waitRead.current = null; };
+  }, [checkAfterWait]));
+  // The receipt rechecks ownership on focus too. Share the same fresh read.
+  const verifyOrder = useCallback(() => waitRead.current ?? reload("refresh"), [reload]);
   const reopenOrder = useCallback(() => void reload("refresh"), [reload]);
   // Hidden while the balance or the code holds the package: the rider has just
   // been told not to hand anything over, so the receipt is not held either.
@@ -690,6 +732,22 @@ function DeliveryProofForm({ id, trip, orderCash }: {
     );
   }
 
+  if (waitCheck) {
+    return (
+      <Screen edges={["bottom"]}>
+        <View className="gg-page gap-6 pt-6">
+          {waitCheck === "checking" ? <ProofStepSkeleton /> : (
+            <>
+              <InlineNotice tone="warning" icon="clock" title="Could not check this delivery" body="Keep the package with you." />
+              <SecondaryButton label="Check again" onPress={checkAfterWait} />
+              <SecondaryButton label="Contact GRIDGO" sticker="h-headset" onPress={() => router.push("/chat")} />
+            </>
+          )}
+        </View>
+      </Screen>
+    );
+  }
+
   if (order && noShowReported) {
     return (
       <Screen edges={[]}>
@@ -857,7 +915,11 @@ function DeliveryProofForm({ id, trip, orderCash }: {
                 <SecondaryButton
                   sticker="clock"
                   label={group ? "Host is not here" : "Client is not here"}
-                  onPress={() => router.push({ pathname: "/trip/door-wait", params: { orderId: order.id, assignment } })}
+                  onPress={() => {
+                    afterWait.current = true;
+                    setWaitCheck("checking");
+                    router.push({ pathname: "/trip/door-wait", params: { orderId: order.id, assignment } });
+                  }}
                   disabled={busy || escalating || receipt.arriving}
                 />
               ) : null}

@@ -246,29 +246,33 @@ export function useAcknowledgementReceipt(
     return () => clearTimeout(timer);
   }, [retryCheck, verifyFailures]);
 
+  // A different assignment unmounts the entire proof form, including this
+  // hook. A delayed arrival must not put the old order back on the parent.
+  const beginArrival = useReadVersion();
   const [arriving, setArriving] = useState(false);
   const [arrivalError, setArrivalError] = useState<string | null>(null);
   const arrive = useCallback(async () => {
     if (!orderId || arriving) return;
+    const current = beginArrival();
     const startedIn = latest.current.session;
     setArriving(true);
     setArrivalError(null);
     try {
       const next = await api.recordArrival(orderId);
       // Away in the meantime: the job is read again on the way back instead.
-      if (latest.current.session !== startedIn) return;
+      if (!current() || latest.current.session !== startedIn) return;
       latest.current.onOrder(next);
       setVerified(true);
       setVerifyFailures(0);
     } catch (e) {
-      if (latest.current.session !== startedIn) return;
+      if (!current() || latest.current.session !== startedIn) return;
       setArrivalError(
         api.tripRefusal(e, "Your arrival was not recorded. Check your connection and try again.").message,
       );
     } finally {
       setArriving(false);
     }
-  }, [orderId, arriving]);
+  }, [orderId, arriving, beginArrival]);
 
   // The rider asking sooner: the check or the read now, not at the next backoff.
   const retry = useCallback(() => {

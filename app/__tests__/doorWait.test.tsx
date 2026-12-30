@@ -196,3 +196,29 @@ it.each([
   await press("Contact GRIDGO");
   expect(mockRouter.push).toHaveBeenCalledWith("/chat");
 });
+
+it.each([true, false])("lets the rider retry arrival while final payment is held, lost reply %s", async (lost) => {
+  const held: Order = { ...job, payments: { final_online: {
+    status: "pending_confirmation", amountMinor: 100, method: "online",
+    submittedAt: null, confirmedAt: null, confirmationSource: null,
+  } } };
+  fetchMock.mockResolvedValueOnce(response({ ...held, deliveryMilestones: [
+    { code: "arrived", label: "Arrived", status: "pending", at: null },
+  ] }));
+  if (lost) fetchMock.mockRejectedValueOnce(new Error("lost arrival response"));
+  else fetchMock.mockResolvedValueOnce(response(held));
+  fetchMock.mockResolvedValue(response(held, 45));
+
+  await render(view());
+  expect(screen.getByText("Arrival not recorded")).toBeTruthy();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await press("I'm at the client's door");
+  expect(screen.getByText("4:15")).toBeTruthy();
+  expect(screen.queryByText("I'm at the client's door")).toBeNull();
+  const writes = fetchMock.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toMatch(/\/dispatch\/job\/milestones$/);
+  expect(JSON.parse(writes[0][1].body)).toEqual({ milestone: "arrived" });
+  await press("The client came");
+  expect(mockRouter.back).toHaveBeenCalled();
+});

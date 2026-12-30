@@ -42,19 +42,21 @@ function Unavailable() {
 
 function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: string; assignment: string }) {
   const router = useRouter();
-  const { status, order, seconds, refresh } = useDoorWait(orderId, riderId, assignment);
+  const { status, order, seconds, refresh, arrive } = useDoorWait(orderId, riderId, assignment);
   if (status === "gone") return <Unavailable />;
 
   const who = receiverWord(order);
   const expired = seconds === 0;
-  const pending = order?.deliveryMilestones?.some((event) => event.code === "arrived" && event.status === "pending");
+  const checking = status === "checking" || status === "arriving";
+  const statusLabel = status === "arriving" ? "Recording arrival…" : status === "checking" ? "Checking your arrival…"
+    : arrive ? "Arrival not recorded" : "Could not confirm the wait time";
   const contact = () => router.push("/chat");
   const back = () => router.canGoBack() ? router.back() : router.replace("/(tabs)/map");
 
   let guidance = "Keep the package with you. You can contact GRIDGO at any time.";
   if (expired) guidance = "Keep the package with you. Ask GRIDGO in chat where to bring it.";
   else if (seconds !== null) guidance = `Wait here and try to reach the ${who}. After 5 minutes from arrival, ask GRIDGO what to do.`;
-  else if (pending) guidance = "Go back to delivery proof to record your arrival. Keep the package with you.";
+  else if (arrive) guidance = `Record your arrival to let the ${who} know you’re here. Keep the package with you.`;
 
   return (
     <Screen edges={[]}>
@@ -63,7 +65,7 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
           <Sticker name={expired ? "h-headset" : "clock"} size={72} />
           {seconds === null ? (
             <Text className="text-center text-body-lg font-bold text-text-primary" accessibilityLiveRegion="polite">
-              {status === "checking" ? "Checking your arrival…" : "Could not confirm the wait time"}
+              {statusLabel}
             </Text>
           ) : expired ? (
             <Text className="text-center text-display text-text-primary" accessibilityRole="header" accessibilityLiveRegion="polite">
@@ -82,7 +84,10 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
           <Text className="text-center text-body-lg text-text-secondary">{guidance}</Text>
         </View>
 
-        {seconds === null && status !== "checking" ? (
+        {arrive ? (
+          <PrimaryButton label={`I'm at the ${who}'s door`} size="large" onPress={() => void arrive()} />
+        ) : null}
+        {seconds === null && !checking ? (
           <SecondaryButton label="Check again" onPress={() => void refresh()} />
         ) : null}
         {order && deliveryChatOf(order)?.status === "open" ? (
@@ -99,7 +104,7 @@ function DoorWait({ orderId, riderId, assignment }: { orderId: string; riderId: 
         ) : (
           <SecondaryButton sticker="h-headset" label="Contact GRIDGO" size="large" onPress={contact} />
         )}
-        <SecondaryButton label={order && !pending ? `The ${who} came` : "Back to proof"} size="large" onPress={back} />
+        <SecondaryButton label={order && !arrive ? `The ${who} came` : "Back to proof"} size="large" onPress={back} />
       </StickyActionBar>
     </Screen>
   );

@@ -24,6 +24,7 @@ jest.mock("@/lib/api", () => ({
   apiErrorMessage: (_error, fallback) => fallback,
   isTerminalRefusal: () => false,
 }));
+jest.mock("@/store/session", () => ({ useSession: (select) => select({ user: { id: "rider" } }) }));
 jest.mock("@/store/activeTrip", () => ({ useActiveTrip: () => jest.fn() }));
 jest.mock("@/hooks/useProofEvidence", () => ({ useProofEvidence: jest.fn(() => ({
   evidence: null, upload: { phase: "idle" }, stored: {},
@@ -62,7 +63,7 @@ jest.mock("@/lib/appIdentity", () => ({ appHeaders: () => ({}) }));
 
 function order(status) {
   return {
-    id: "order-test", state: "out_for_delivery", fulfillmentMode: "delivery",
+    id: "order-test", riderId: "rider", state: "out_for_delivery", fulfillmentMode: "delivery",
     payments: status ? {
       initial: { status: "confirmed", amountMinor: 41265 },
       final_online: { status, amountMinor: status === "not_required" ? 0 : 13755 },

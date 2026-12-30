@@ -314,6 +314,39 @@ describe("the acknowledgement receipt at the door", () => {
     useSession.setState({ user: null });
   });
 
+  it("keeps the final payment hold after recording arrival from the wait", async () => {
+    const payments = { final_online: { status: "pending_confirmation", amountMinor: 100 } };
+    useSession.setState({
+      user: { id: "user_rider", role: "rider", name: "Rider", email: "", designPreview: { enabled: true } },
+    });
+    api.getOrder.mockResolvedValue({ ...onTheWay, payments });
+    const tree = await render(<DesignPreview.Provider value><DeliveryProofScreen /></DesignPreview.Provider>);
+    await fireEvent.press(await screen.findByText("Client is not here"));
+    await setFocus(false);
+    api.getOrder.mockResolvedValue({ ...atDoor, payments });
+    await setFocus(true);
+    await screen.findByText("The client's balance is not confirmed yet");
+    expect(confirm()).toBeDisabled();
+    expect(api.getAcknowledgementReceipt).not.toHaveBeenCalled();
+    expect(api.prepareAcknowledgementReceipt).not.toHaveBeenCalled();
+    expect(api.recordDelivery).not.toHaveBeenCalled();
+    await tree.unmount();
+    useSession.setState({ user: null });
+  });
+
+  it("does not restore a closed assignment when the original arrival reply finally arrives", async () => {
+    const late = deferred<Order>();
+    api.recordArrival.mockReturnValueOnce(late.promise);
+    await render(<DeliveryProofScreen />);
+    await fireEvent.press(arrive());
+    api.getOrder.mockResolvedValue({ ...onTheWay, state: "cancelled" });
+    await act(async () => { await mockLiveRefresh?.(); });
+    await screen.findByText("This delivery is no longer available");
+    await act(async () => late.resolve(atDoor));
+    expect(screen.queryByText("Confirm delivery")).toBeNull();
+    expect(api.getAcknowledgementReceipt).not.toHaveBeenCalled();
+  });
+
   describe("before arrival", () => {
     it("offers the arrival step, shows no amounts, and asks the server for nothing", async () => {
       await render(<DeliveryProofScreen />);

@@ -11,12 +11,17 @@ function assignedAt(order: Order) {
   return order.riderAssignedAt ?? completedAt(order, "rider_assigned");
 }
 
+/** An order can return to the same rider with a new assignment or paid leg. */
+export function deliveryAssignment(order: Order): string {
+  return JSON.stringify([order.id, order.riderId, assignedAt(order), order.activeTrip?.id]);
+}
+
 /** Bind the pushed screen to the proof it came from, even on a second leg of the same order. */
 export function doorAssignment(order: Order, riderId: string | null): string | null {
   if (!riderId || order.riderId !== riderId || order.state !== "out_for_delivery" ||
       order.deliveryEvidence?.recordedAt || isCashTrip(order) || isOfficeDestination(order) ||
       order.fulfillmentMode === "pickup" || (order.activeTrip && !order.activeTrip.id)) return null;
-  return JSON.stringify([order.id, riderId, assignedAt(order), order.activeTrip?.id]);
+  return deliveryAssignment(order);
 }
 
 /** No guessed start for skipped events, legacy assignments or a missing server clock. */

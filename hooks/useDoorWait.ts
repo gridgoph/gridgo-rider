@@ -20,7 +20,7 @@ export function useDoorWaitRider() {
 }
 
 type Check =
-  | { status: "checking" | "failed" | "gone" }
+  | { status: "arriving" | "checking" | "failed" | "gone" }
   | { status: "ready"; order: api.Order; serverMs: number; receivedAt: number };
 
 export function useDoorWait(orderId: string, riderId: string, assignment: string) {
@@ -80,5 +80,26 @@ export function useDoorWait(orderId: string, riderId: string, assignment: string
     return () => clearInterval(timer);
   }, [waiting]);
 
-  return { status: replaced ? "gone" : check.status, order, seconds, refresh };
+  // Arrival is a progress notice, independent of the final payment. Never
+  // retry automatically or infer success from the map's local arrival flag.
+  const pending = order?.fulfillmentMode === "delivery" &&
+    order.deliveryMilestones?.some((event) => event.code === "arrived" && event.status === "pending");
+  async function arrive() {
+    if (!pending) return;
+    const current = nextRead();
+    setCheck({ status: "arriving" });
+    try {
+      const updated = await api.recordArrival(orderId);
+      if (!current()) return;
+      if (doorAssignment(updated, riderId) !== assignment) {
+        setCheck({ status: "gone" });
+        return;
+      }
+    } catch {
+      // Even a lost reply may have recorded the first arrival.
+    }
+    if (current()) await refresh();
+  }
+
+  return { status: replaced ? "gone" : check.status, order, seconds, refresh, arrive: pending ? arrive : null };
 }
