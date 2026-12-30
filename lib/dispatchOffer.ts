@@ -139,6 +139,11 @@ export type CargoLine = {
   packageQty?: number | null;
 };
 
+type OfferCargoOptions = {
+  /** Tester-only design preview flag (`useDesignPreview`). Ordinary accounts keep the released behavior. */
+  preview?: boolean;
+};
+
 function positiveSafeInt(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
@@ -170,23 +175,49 @@ function isSummaryLinePack(
   return matched ? isProductionItemPack(matched) : false;
 }
 
-/** What the rider will carry, line by line, with the order title as the fallback on legacy offers. */
-export function cargoLines(order: Order): CargoLine[] {
-  const summary = order.cargoSummary;
-  if (summary != null) {
-    const named: CargoLine[] = [];
-    for (const line of summary.lines ?? []) {
-      if (line.quantity === 0) continue;
-      const qty = positiveSafeInt(line.quantity);
-      const pkg = linePackageQty(line, order.productionItems);
-      named.push({
+/**
+ * Remove an exact trailing `(packs of N)` suffix only when trusted `packageQty === N`
+ * is already rendered beside the line, so the pack size is not printed twice.
+ * Never infers `packageQty` from prose.
+ */
+function cleanPackDescription(description: string, packageQty: number | null): string {
+  if (packageQty == null) return description;
+  const suffix = ` (packs of ${packageQty})`;
+  if (description.toLowerCase().endsWith(suffix)) {
+    const trimmed = description.slice(0, -suffix.length).trim();
+    if (trimmed) return trimmed;
+  }
+  return description;
+}
+
+/** What the rider will carry, line by line, with the order title as the fallback. */
+export function cargoLines(order: Order, options?: OfferCargoOptions): CargoLine[] {
+  if (!options?.preview) {
+    const lines = order.cargoSummary?.lines ?? [];
+    const named = lines
+      .filter((line) => typeof line.quantity === "number" && Number.isFinite(line.quantity) && line.quantity > 0)
+      .map((line) => ({
         key: line.lineItemId,
         description: line.description?.trim() || order.title,
+        quantity: line.quantity as number,
+      }));
+    if (named.length) return named;
+    return order.quantity > 0 ? [{ key: order.id, description: order.title, quantity: order.quantity }] : [];
+  }
+
+  const summary = order.cargoSummary;
+  if (summary != null) {
+    return (summary.lines ?? []).map((line, index) => {
+      const qty = positiveSafeInt(line.quantity);
+      const pkg = linePackageQty(line, order.productionItems);
+      const rawDesc = line.description?.trim() || order.title;
+      return {
+        key: line.lineItemId || `${order.id}-${index}`,
+        description: cleanPackDescription(rawDesc, pkg),
         quantity: qty,
         ...(pkg != null ? { packageQty: pkg } : {}),
-      });
-    }
-    return named;
+      };
+    });
   }
   const fallback = positiveSafeInt(order.quantity);
   if (fallback == null) return [];
@@ -195,81 +226,83 @@ export function cargoLines(order: Order): CargoLine[] {
   return [{ key: order.id, description: order.title, quantity: fallback, ...(pkg != null ? { packageQty: pkg } : {}) }];
 }
 
-type CargoCountState =
+type PreviewCargoCountState =
   | { status: "unavailable" }
   | { status: "empty" }
-  | { status: "ok"; quantity: number; unit: "pack" | "piece" | "item"; packageQty: number | null };
+  | { status: "ok"; packTotal: number; packSize: number | null; pieceTotal: number };
 
 function unitFromProductionItems(
   items: readonly ProductionItem[],
-): { unit: "pack" | "piece" | "item"; packageQty: number | null } {
-  if (!items.length) return { unit: "piece", packageQty: null };
+): { pack: boolean; packSize: number | null } {
+  if (!items.length) return { pack: false, packSize: null };
   const packItems = items.filter(isProductionItemPack);
-  if (!packItems.length) return { unit: "piece", packageQty: null };
-  if (packItems.length < items.length) return { unit: "item", packageQty: null };
+  if (packItems.length !== items.length) return { pack: false, packSize: null };
   const sizes = new Set(packItems.map((item) => positiveSafeInt(item.packageQty)));
   const uniform = sizes.size === 1 ? [...sizes][0] ?? null : null;
-  return { unit: "pack", packageQty: uniform };
+  return { pack: true, packSize: uniform };
 }
 
-function cargoCountState(
+function previewCargoCountState(
   order: Pick<Order, "quantity"> & Partial<Pick<Order, "cargoSummary" | "productionItems">>,
-): CargoCountState {
+): PreviewCargoCountState {
   const summary = order.cargoSummary;
   if (summary != null) {
     const lines = summary.lines ?? [];
     if (summary.totalQuantity === null) return { status: "unavailable" };
-    if (lines.some((line) => line.quantity === null || (line.quantity !== 0 && positiveSafeInt(line.quantity) == null))) {
+    if (summary.totalQuantity !== undefined && positiveSafeInt(summary.totalQuantity) == null) {
       return { status: "unavailable" };
     }
-    let total: number | null = null;
-    if (summary.totalQuantity !== undefined) {
-      total = positiveSafeInt(summary.totalQuantity);
-      if (total == null) return { status: "unavailable" };
-    } else {
-      let sum = 0;
+    if (lines.some((line) => positiveSafeInt(line.quantity) == null)) {
+      return { status: "unavailable" };
+    }
+    const summaryTotal = summary.totalQuantity !== undefined ? positiveSafeInt(summary.totalQuantity) : null;
+    if (lines.length) {
+      let packTotal = 0;
+      let pieceTotal = 0;
+      const packSizes = new Set<number | null>();
       for (const line of lines) {
-        const qty = positiveSafeInt(line.quantity);
-        if (qty == null) continue;
-        if (sum + qty > Number.MAX_SAFE_INTEGER) return { status: "unavailable" };
-        sum += qty;
+        const qty = positiveSafeInt(line.quantity)!;
+        if (isSummaryLinePack(line, order.productionItems)) {
+          if (packTotal + qty > Number.MAX_SAFE_INTEGER) return { status: "unavailable" };
+          packTotal += qty;
+          packSizes.add(linePackageQty(line, order.productionItems));
+        } else {
+          if (pieceTotal + qty > Number.MAX_SAFE_INTEGER) return { status: "unavailable" };
+          pieceTotal += qty;
+        }
       }
-      total = sum > 0 ? sum : null;
+      if (packTotal + pieceTotal > Number.MAX_SAFE_INTEGER) return { status: "unavailable" };
+      if (summaryTotal != null && summaryTotal !== packTotal + pieceTotal) {
+        return { status: "unavailable" };
+      }
+      const packSize = packSizes.size === 1 ? [...packSizes][0] ?? null : null;
+      return { status: "ok", packTotal, packSize, pieceTotal };
     }
-    if (total == null) return { status: "empty" };
-    const activeLines = lines.filter((line) => positiveSafeInt(line.quantity) != null);
-    if (activeLines.length) {
-      const packLines = activeLines.filter((line) => isSummaryLinePack(line, order.productionItems));
-      if (!packLines.length) return { status: "ok", quantity: total, unit: "piece", packageQty: null };
-      if (packLines.length < activeLines.length) return { status: "ok", quantity: total, unit: "item", packageQty: null };
-      const sizes = new Set(packLines.map((line) => linePackageQty(line, order.productionItems)));
-      const uniform = sizes.size === 1 ? [...sizes][0] ?? null : null;
-      return { status: "ok", quantity: total, unit: "pack", packageQty: uniform };
-    }
+    // Empty lines array with a summary object: only valid if a positive totalQuantity exists.
+    if (summaryTotal == null) return { status: "unavailable" };
     const fallbackUnit = unitFromProductionItems(order.productionItems ?? []);
-    return { status: "ok", quantity: total, ...fallbackUnit };
+    return fallbackUnit.pack
+      ? { status: "ok", packTotal: summaryTotal, packSize: fallbackUnit.packSize, pieceTotal: 0 }
+      : { status: "ok", packTotal: 0, packSize: null, pieceTotal: summaryTotal };
   }
   const fallback = positiveSafeInt(order.quantity);
   if (fallback == null) return { status: "empty" };
   const fallbackUnit = unitFromProductionItems(order.productionItems ?? []);
-  return { status: "ok", quantity: fallback, ...fallbackUnit };
+  return fallbackUnit.pack
+    ? { status: "ok", packTotal: fallback, packSize: fallbackUnit.packSize, pieceTotal: 0 }
+    : { status: "ok", packTotal: 0, packSize: null, pieceTotal: fallback };
 }
 
-function formatCargoCount(
-  quantity: number | null | undefined,
-  unit: "pack" | "piece" | "item" = "piece",
-  packageQty: number | null = null,
-): string | null {
-  const safe = positiveSafeInt(quantity);
-  if (safe == null) return null;
-  const formatted = safe.toLocaleString("en-PH");
-  const packOf = positiveSafeInt(packageQty);
-  if (unit === "pack") {
-    const base = safe === 1 ? "1 pack" : `${formatted} packs`;
-    return packOf != null ? `${base} of ${packOf.toLocaleString("en-PH")}` : base;
+function formatPreviewCargoCount(state: Extract<PreviewCargoCountState, { status: "ok" }>): string | null {
+  const parts: string[] = [];
+  if (state.packTotal > 0) {
+    const base = state.packTotal === 1 ? "1 pack" : `${state.packTotal.toLocaleString("en-PH")} packs`;
+    parts.push(state.packSize != null ? `${base} of ${state.packSize.toLocaleString("en-PH")}` : base);
   }
-  if (unit === "item") return safe === 1 ? "1 item" : `${formatted} items`;
-  return safe === 1 ? "1 piece" : `${formatted} pieces`;
+  if (state.pieceTotal > 0) {
+    parts.push(state.pieceTotal === 1 ? "1 piece" : `${state.pieceTotal.toLocaleString("en-PH")} pieces`);
+  }
+  return parts.length ? parts.join(" + ") : null;
 }
 
 /** One cargo line's count on `OfferSheet`: "3 packs of 100", "× 25", or "Quantity unavailable". */
@@ -283,34 +316,45 @@ export function cargoLineQuantityLabel(line: Pick<CargoLine, "quantity" | "packa
   return `× ${safe.toLocaleString("en-PH")}`;
 }
 
-/** "25 pieces", "3 packs of 100", "Quantity unavailable", or null when nothing is counted. */
-export function cargoTotalLabel(order: Order): string | null {
-  const state = cargoCountState(order);
+/** "12 pieces" (released) or tester-preview pack/piece breakdown ("14 packs + 25 pieces", "Quantity unavailable"). */
+export function cargoTotalLabel(order: Order, options?: OfferCargoOptions): string | null {
+  if (!options?.preview) {
+    const total = order.cargoSummary?.totalQuantity ?? cargoLines(order).reduce((sum, line) => sum + (line.quantity ?? 0), 0);
+    if (typeof total !== "number" || !Number.isFinite(total) || total <= 0) return null;
+    return total === 1 ? "1 piece" : `${total} pieces`;
+  }
+  const state = previewCargoCountState(order);
   if (state.status === "unavailable") return QUANTITY_UNAVAILABLE;
   if (state.status === "empty") return null;
-  return formatCargoCount(state.quantity, state.unit, state.packageQty);
+  return formatPreviewCargoCount(state);
 }
 
 /** "1 piece", "12 pieces", or null for no usable count. */
 export function piecesLabel(quantity: number | null | undefined): string | null {
-  return formatCargoCount(quantity, "piece");
+  const safe = positiveSafeInt(quantity);
+  if (safe == null) return null;
+  return safe === 1 ? "1 piece" : `${safe.toLocaleString("en-PH")} pieces`;
 }
 
 /**
  * The offer card's spec line: size, material and how many, with only the
- * parts the order has. Prefers a valid `cargoSummary` count (and trusted
- * `packageQty`) over placeholder `order.quantity` (e.g. whole-job `1`), surfaces
- * "Quantity unavailable" for any invalid/null summary count, and falls back to
- * `order.quantity` on older offers without `cargoSummary`.
+ * parts the order has. Ordinary accounts keep the released `order.quantity`
+ * behavior; tester preview (`options.preview`) reads `cargoSummary` with
+ * trusted `packageQty`, separate pack/piece subtotals, and `"Quantity unavailable"`.
  */
 export function offerSpecLine(
   order: Pick<Order, "size" | "material" | "quantity"> & Partial<Pick<Order, "cargoSummary" | "productionItems">>,
+  options?: OfferCargoOptions,
 ): string | null {
-  const state = cargoCountState(order);
+  if (!options?.preview) {
+    const parts = [order.size?.trim(), order.material?.trim(), piecesLabel(order.quantity)].filter(Boolean);
+    return parts.length ? parts.join(" · ") : null;
+  }
+  const state = previewCargoCountState(order);
   const count = state.status === "unavailable"
     ? QUANTITY_UNAVAILABLE
     : state.status === "ok"
-      ? formatCargoCount(state.quantity, state.unit, state.packageQty)
+      ? formatPreviewCargoCount(state)
       : null;
   const parts = [order.size?.trim(), order.material?.trim(), count].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;

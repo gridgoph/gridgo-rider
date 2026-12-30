@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { OfferCard } from "@/components/OfferCard";
 import { resetCommissionFreeForTests } from "@/hooks/useCommissionFree";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import type { Order } from "@/lib/api";
 import { useSession } from "@/store/session";
 
@@ -410,5 +411,44 @@ describe("OfferCard spec line", () => {
     await render(<OfferCard offer={{ ...offer, ...fields } as Order} onAccept={jest.fn()} />);
     expect(screen.getByText(line)).toBeTruthy();
     expect(screen.queryByText(/pcs|·\s*·|^\s*·/)).toBeNull();
+  });
+
+  it("keeps ordinary accounts on the released spec line and enables pack/unavailable copy only in DesignPreview", async () => {
+    const mixedOffer = {
+      ...offer,
+      size: "A5",
+      material: "matte",
+      quantity: 39,
+      productionItems: [],
+      cargoSummary: {
+        lines: [
+          { lineItemId: "li_1", description: "Calling Cards (packs of 100)", quantity: 10, packageQty: 100 },
+          { lineItemId: "li_2", description: "Stickers (packs of 250)", quantity: 4, packageQty: 250 },
+          { lineItemId: "li_3", description: "Flyers", quantity: 25 },
+        ],
+        totalQuantity: 39,
+        itemCount: 3,
+      },
+    } as unknown as Order;
+
+    const view = await render(<OfferCard offer={mixedOffer} onAccept={jest.fn()} />);
+    expect(screen.getByText("A5 · matte · 39 pieces")).toBeTruthy();
+
+    await view.rerender(
+      <DesignPreview.Provider value={true}>
+        <OfferCard offer={mixedOffer} onAccept={jest.fn()} />
+      </DesignPreview.Provider>,
+    );
+    expect(screen.getByText("A5 · matte · 14 packs + 25 pieces")).toBeTruthy();
+
+    await view.rerender(
+      <DesignPreview.Provider value={true}>
+        <OfferCard
+          offer={{ ...offer, size: "A5", material: "", quantity: 0, cargoSummary: { lines: [], totalQuantity: 0, itemCount: 0 } } as unknown as Order}
+          onAccept={jest.fn()}
+        />
+      </DesignPreview.Provider>,
+    );
+    expect(screen.getByText("A5 · Quantity unavailable")).toBeTruthy();
   });
 });

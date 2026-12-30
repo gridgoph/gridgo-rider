@@ -13,6 +13,7 @@ import { OrderReference } from "@/components/OrderReference";
 import { StopList } from "@/components/StopList";
 import { TripMap } from "@/components/TripMap";
 import { useCommissionFree } from "@/hooks/useCommissionFree";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useRoute } from "@/hooks/useRoute";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { Order } from "@/lib/api";
@@ -70,6 +71,7 @@ export function OfferCard({
   onAccept,
 }: Props) {
   const colors = useThemeColors();
+  const preview = useDesignPreview();
   const pickup = tripShop(offer);
   const redelivery = pickup.kind === "office";
   const destination = tripDestination(offer);
@@ -82,7 +84,7 @@ export function OfferCard({
   const payDetail = pay.detail;
   const routeNote = routeNoteBesideSummary(route);
   const readyLabel = redelivery ? null : pickupReadyLabel(offer);
-  const specLine = offerSpecLine(offer);
+  const specLine = offerSpecLine(offer, { preview });
   // A home printer's pin is not on the offer, so there is no route to draw:
   // say the server's rounded distance, or that the pin comes after Accept.
   const homePickup = homeOfferPickup(offer);

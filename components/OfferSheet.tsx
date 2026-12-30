@@ -86,8 +86,8 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
   const distance = offerDistanceLabel(offer);
   const homePickup = homeOfferPickup(offer);
   const roadTime = roadTimeEstimateLabel(offerRoad === undefined ? route : offerRoad);
-  const cargo = cargoLines(offer);
-  const cargoTotal = cargoTotalLabel(offer);
+  const cargo = cargoLines(offer, { preview });
+  const cargoTotal = cargoTotalLabel(offer, { preview });
   const hurry = secondsLeft != null && secondsLeft <= HURRY_SECONDS;
   const expired = secondsLeft === 0;
   // A cash offer is accepted only with its four figures on screen and the
@@ -211,24 +211,34 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
             dropoff={destination.label}
           />
 
-          {cargo.length ? (
+          {(preview ? cargo.length > 0 || cargoTotal != null : cargo.length > 0) ? (
             <View className="gap-2 rounded-field bg-surface-variant p-3" accessibilityRole="text">
               <View className="flex-row items-center gap-2">
                 <Package size={16} color={colors.textSecondary} strokeWidth={2} />
-                <Text className="shrink text-body font-bold text-text-primary">
+                <Text className="min-w-0 flex-1 text-body font-bold text-text-primary">
                   {cargoTotal ? `Cargo, ${cargoTotal}` : "Cargo"}
                 </Text>
               </View>
-              {cargo.slice(0, 3).map((line) => (
-                <View key={line.key} className="flex-row justify-between gap-3">
-                  <Text className="min-w-0 flex-1 text-body text-text-secondary" numberOfLines={1}>
-                    {line.description}
-                  </Text>
-                  <Text className="text-body text-text-primary">
-                    {cargoLineQuantityLabel(line)}
-                  </Text>
-                </View>
-              ))}
+              {cargo.slice(0, 3).map((line) =>
+                preview && largeType ? (
+                  <View key={line.key} className="gap-0.5">
+                    <Text className="text-body text-text-secondary">{line.description}</Text>
+                    <Text className="text-body text-text-primary">{cargoLineQuantityLabel(line)}</Text>
+                  </View>
+                ) : (
+                  <View key={line.key} className="flex-row items-start justify-between gap-3">
+                    <Text
+                      className="min-w-0 flex-1 text-body text-text-secondary"
+                      numberOfLines={preview ? 2 : 1}
+                    >
+                      {line.description}
+                    </Text>
+                    <Text className={preview ? "shrink-0 text-body text-text-primary" : "text-body text-text-primary"}>
+                      {preview ? cargoLineQuantityLabel(line) : `× ${line.quantity}`}
+                    </Text>
+                  </View>
+                ),
+              )}
               {cargo.length > 3 ? (
                 <Text className="text-caption text-text-secondary">{`and ${cargo.length - 3} more`}</Text>
               ) : null}
