@@ -21,6 +21,7 @@ import { offerPayLines } from "@/lib/commissionFree";
 import { receiverWord } from "@/lib/groupOrder";
 import { homeOfferPickup } from "@/lib/homePrinter";
 import {
+  cargoLineQuantityLabel,
   cargoLines,
   cargoTotalLabel,
   countdownLabel,
@@ -224,7 +225,7 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
                     {line.description}
                   </Text>
                   <Text className="text-body text-text-primary">
-                    {line.quantity != null ? `× ${line.quantity}` : "Qty unavailable"}
+                    {cargoLineQuantityLabel(line)}
                   </Text>
                 </View>
               ))}

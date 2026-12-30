@@ -1,5 +1,7 @@
 import type { Order } from "@/lib/api";
 import {
+  QUANTITY_UNAVAILABLE,
+  cargoLineQuantityLabel,
   cargoLines,
   cargoTotalLabel,
   countdownLabel,
@@ -160,129 +162,157 @@ describe("offerSpecLine", () => {
     expect(piecesLabel(null)).toBeNull();
   });
 
-  it("prefers valid cargoSummary over whole-job placeholder quantity and labels packs vs pieces", () => {
+  it("uses trusted cargoSummary.lines[].packageQty even on unassigned offers with productionItems: []", () => {
     const shirts = job({
       id: "ord_shirts",
       title: "Shirts",
       size: "",
       material: "",
       quantity: 1,
+      productionItems: [],
       cargoSummary: {
         lines: [{ lineItemId: "oli_1", description: "Shirts", quantity: 25 }],
         totalQuantity: 25,
       },
-      productionItems: [{
-        id: "oli_1",
-        itemName: "Shirts",
-        quantity: 1,
-        pricingUnit: "whole_job",
-        packageQty: null,
-        measurement: null,
-        structuredSpec: {},
-        options: [],
-        artworkFileId: null,
-        mockupFileId: null,
-      }],
     });
     expect(offerSpecLine(shirts)).toBe("25 pieces");
     expect(cargoTotalLabel(shirts)).toBe("25 pieces");
+    expect(cargoLineQuantityLabel(cargoLines(shirts)[0]!)).toBe("× 25");
 
-    const packs = job({
+    const threePacks = job({
       id: "ord_packs",
       title: "Stickers",
       size: "",
       material: "",
       quantity: 1,
+      productionItems: [],
       cargoSummary: {
-        lines: [{ lineItemId: "oli_pack", description: "Stickers (packs of 100)", quantity: 3 }],
+        lines: [{ lineItemId: "oli_pack", description: "Stickers", quantity: 3, packageQty: 100 }],
         totalQuantity: 3,
       },
       pickupCountItems: [{ lineItemId: "oli_pack", itemName: "Stickers", expectedQuantity: 300 }],
-      productionItems: [{
-        id: "oli_pack",
-        itemName: "Stickers",
-        quantity: 1,
-        pricingUnit: "whole_job",
-        packageQty: 100,
-        measurement: null,
-        structuredSpec: {},
-        options: [],
-        artworkFileId: null,
-        mockupFileId: null,
-      }],
     });
-    expect(offerSpecLine(packs)).toBe("3 packs");
-    expect(cargoTotalLabel(packs)).toBe("3 packs");
-    expect(cargoLines(packs)).toEqual([{ key: "oli_pack", description: "Stickers (packs of 100)", quantity: 3 }]);
+    expect(offerSpecLine(threePacks)).toBe("3 packs of 100");
+    expect(cargoTotalLabel(threePacks)).toBe("3 packs of 100");
+    expect(cargoLines(threePacks)).toEqual([{ key: "oli_pack", description: "Stickers", quantity: 3, packageQty: 100 }]);
+    expect(cargoLineQuantityLabel(cargoLines(threePacks)[0]!)).toBe("3 packs of 100");
 
-    const onePack = job({
-      ...packs,
+    const tenPacks = job({
+      ...threePacks,
+      id: "ord_ten_packs",
+      cargoSummary: {
+        lines: [{ lineItemId: "oli_pack", description: "Stickers", quantity: 10, packageQty: 100 }],
+        totalQuantity: 10,
+      },
+    });
+    expect(offerSpecLine(tenPacks)).toBe("10 packs of 100");
+    expect(cargoTotalLabel(tenPacks)).toBe("10 packs of 100");
+
+    const onePackThousands = job({
+      ...threePacks,
       id: "ord_one_pack",
       cargoSummary: {
-        lines: [{ lineItemId: "oli_pack", description: "Stickers (packs of 100)", quantity: 1 }],
+        lines: [{ lineItemId: "oli_pack", description: "Stickers", quantity: 1, packageQty: 1000 }],
         totalQuantity: 1,
       },
     });
-    expect(offerSpecLine(onePack)).toBe("1 pack");
-    expect(cargoTotalLabel(onePack)).toBe("1 pack");
+    expect(offerSpecLine(onePackThousands)).toBe("1 pack of 1,000");
+    expect(cargoTotalLabel(onePackThousands)).toBe("1 pack of 1,000");
+    expect(cargoLineQuantityLabel(cargoLines(onePackThousands)[0]!)).toBe("1 pack of 1,000");
 
+    // Different pack sizes across lines roll up cleanly to total packs without guessing one size.
+    const diffPacks = job({
+      id: "ord_diff_packs",
+      size: "",
+      material: "",
+      quantity: 1,
+      productionItems: [],
+      cargoSummary: {
+        lines: [
+          { lineItemId: "oli_a", description: "Small stickers", quantity: 2, packageQty: 50 },
+          { lineItemId: "oli_b", description: "Large stickers", quantity: 3, packageQty: 100 },
+        ],
+        totalQuantity: 5,
+      },
+    });
+    expect(offerSpecLine(diffPacks)).toBe("5 packs");
+    expect(cargoTotalLabel(diffPacks)).toBe("5 packs");
+    expect(cargoLines(diffPacks).map(cargoLineQuantityLabel)).toEqual(["2 packs of 50", "3 packs of 100"]);
+
+    // Mixed packs and pieces with productionItems: [] never mislabel packs as pieces.
     const mixed = job({
       id: "ord_mixed",
       size: "",
       material: "",
       quantity: 1,
+      productionItems: [],
       cargoSummary: {
         lines: [
           { lineItemId: "oli_1", description: "Shirts", quantity: 25 },
-          { lineItemId: "oli_pack", description: "Stickers (packs of 100)", quantity: 3 },
+          { lineItemId: "oli_pack", description: "Stickers", quantity: 3, packageQty: 100 },
         ],
         totalQuantity: 28,
       },
-      productionItems: [
-        ...(shirts.productionItems ?? []),
-        ...(packs.productionItems ?? []),
-      ],
     });
     expect(offerSpecLine(mixed)).toBe("28 items");
     expect(cargoTotalLabel(mixed)).toBe("28 items");
+    expect(cargoLines(mixed).map(cargoLineQuantityLabel)).toEqual(["× 25", "3 packs of 100"]);
+
+    // Never parses description text for pack sizes.
+    const descOnly = job({
+      id: "ord_desc_only",
+      size: "",
+      material: "",
+      quantity: 1,
+      productionItems: [],
+      cargoSummary: {
+        lines: [{ lineItemId: "oli_d", description: "Stickers (packs of 100)", quantity: 3 }],
+        totalQuantity: 3,
+      },
+    });
+    expect(offerSpecLine(descOnly)).toBe("3 pieces");
+    expect(cargoTotalLabel(descOnly)).toBe("3 pieces");
   });
 
-  it("never falls back to dummy order.quantity or partial totals on explicit null or unsafe cargoSummary quantities", () => {
+  it("shows Quantity unavailable on card and header for any bad/null line even outside the first 3", () => {
     const nullTotal = job({
       id: "ord_null_total",
       title: "Shirts",
       size: "",
       material: "",
       quantity: 1,
+      productionItems: [],
       cargoSummary: {
         lines: [{ lineItemId: "oli_1", description: "Shirts", quantity: null }],
         totalQuantity: null,
       },
     });
     expect(cargoLines(nullTotal)).toEqual([{ key: "oli_1", description: "Shirts", quantity: null }]);
-    expect(cargoTotalLabel(nullTotal)).toBeNull();
-    expect(offerSpecLine(nullTotal)).toBeNull();
+    expect(cargoLineQuantityLabel(cargoLines(nullTotal)[0]!)).toBe(QUANTITY_UNAVAILABLE);
+    expect(cargoTotalLabel(nullTotal)).toBe(QUANTITY_UNAVAILABLE);
+    expect(offerSpecLine(nullTotal)).toBe(QUANTITY_UNAVAILABLE);
 
-    const partialNull = job({
-      id: "ord_partial_null",
-      title: "Shirts",
+    // Fourth line (outside OfferSheet's first 3 lines) has null quantity: header and Jobs card must still show unavailable.
+    const badFourthLine = job({
+      id: "ord_bad_fourth",
+      title: "Mixed order",
       size: "2XL",
       material: "",
       quantity: 1,
+      productionItems: [],
       cargoSummary: {
         lines: [
           { lineItemId: "oli_1", description: "Shirts", quantity: 25 },
-          { lineItemId: "oli_2", description: "Mugs", quantity: null },
+          { lineItemId: "oli_2", description: "Mugs", quantity: 10 },
+          { lineItemId: "oli_3", description: "Caps", quantity: 5 },
+          { lineItemId: "oli_4", description: "Bags", quantity: null },
         ],
         totalQuantity: null,
       },
     });
-    expect(cargoLines(partialNull)).toEqual([
-      { key: "oli_1", description: "Shirts", quantity: 25 },
-      { key: "oli_2", description: "Mugs", quantity: null },
-    ]);
-    expect(cargoTotalLabel(partialNull)).toBeNull();
-    expect(offerSpecLine(partialNull)).toBe("2XL");
+    expect(cargoLines(badFourthLine)[3]).toEqual({ key: "oli_4", description: "Bags", quantity: null });
+    expect(cargoTotalLabel(badFourthLine)).toBe(QUANTITY_UNAVAILABLE);
+    expect(offerSpecLine(badFourthLine)).toBe(`2XL · ${QUANTITY_UNAVAILABLE}`);
 
     const unsafeQty = job({
       id: "ord_unsafe",
@@ -296,28 +326,39 @@ describe("offerSpecLine", () => {
       },
     });
     expect(cargoLines(unsafeQty)).toEqual([{ key: "oli_1", description: "Shirts", quantity: null }]);
-    expect(cargoTotalLabel(unsafeQty)).toBeNull();
-    expect(offerSpecLine(unsafeQty)).toBe("A5");
+    expect(cargoTotalLabel(unsafeQty)).toBe(QUANTITY_UNAVAILABLE);
+    expect(offerSpecLine(unsafeQty)).toBe(`A5 · ${QUANTITY_UNAVAILABLE}`);
+  });
 
-    const emptyProductionItems = job({
-      id: "ord_empty_items",
+  it("keeps legacy fallback when cargoSummary is absent and productionItems fallback for older APIs", () => {
+    const legacy = job({ id: "old", size: "A4", material: "gloss", quantity: 1200, cargoSummary: null });
+    expect(offerSpecLine(legacy)).toBe("A4 · gloss · 1,200 pieces");
+    expect(cargoTotalLabel(legacy)).toBe("1,200 pieces");
+    expect(cargoLines(legacy)).toEqual([{ key: "old", description: "Flyers", quantity: 1200 }]);
+
+    const olderApiPack = job({
+      id: "ord_old_pack",
       size: "",
       material: "",
       quantity: 1,
-      productionItems: [],
       cargoSummary: {
-        lines: [{ lineItemId: "oli_1", description: "Shirts", quantity: 25 }],
-        totalQuantity: 25,
+        lines: [{ lineItemId: "oli_pack", description: "Stickers", quantity: 3 }],
+        totalQuantity: 3,
       },
+      productionItems: [{
+        id: "oli_pack",
+        itemName: "Stickers",
+        quantity: 1,
+        pricingUnit: "whole_job",
+        packageQty: 100,
+        measurement: null,
+        structuredSpec: {},
+        options: [],
+        artworkFileId: null,
+        mockupFileId: null,
+      }],
     });
-    expect(offerSpecLine(emptyProductionItems)).toBe("25 pieces");
-    expect(cargoTotalLabel(emptyProductionItems)).toBe("25 pieces");
-  });
-
-  it("keeps legacy fallback when cargoSummary is absent", () => {
-    const legacy = job({ id: "old", size: "A4", material: "gloss", quantity: 50, cargoSummary: null });
-    expect(offerSpecLine(legacy)).toBe("A4 · gloss · 50 pieces");
-    expect(cargoTotalLabel(legacy)).toBe("50 pieces");
-    expect(cargoLines(legacy)).toEqual([{ key: "old", description: "Flyers", quantity: 50 }]);
+    expect(offerSpecLine(olderApiPack)).toBe("3 packs of 100");
+    expect(cargoTotalLabel(olderApiPack)).toBe("3 packs of 100");
   });
 });
