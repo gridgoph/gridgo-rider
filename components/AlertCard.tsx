@@ -9,7 +9,7 @@ import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeabl
 import { OrderStageBar } from "@/components/OrderStageBar";
 import { useThemeColors } from "@/hooks/useTheme";
 import { notificationImageUrl, type Notification, type Order } from "@/lib/api";
-import { isCashTrip, returnFare } from "@/lib/cash";
+import { currentNoShowReport, isCashTrip, returnFare } from "@/lib/cash";
 import { useCashNoShow } from "@/store/cashNoShow";
 import { orderStage } from "@/lib/orderStage";
 import { formatAlertAt } from "@/lib/riderOrder";
@@ -47,7 +47,7 @@ export function AlertCard({ alert, order, read, onMarkRead, onOpen }: Props) {
   const colors = useThemeColors();
   // Alerts carry only the order summary. The active map reads the cash
   // record, so avoid guessing a client destination from "due" alone.
-  const reported = useCashNoShow(s => Boolean(order && s.byOrder[order.id]?.reportedAtMs));
+  const reported = useCashNoShow(s => order && currentNoShowReport(order, s.byOrder[order.id], s.serverVersion[order.id]));
   const fare = order && returnFare(order);
   const riding = isCashTrip(order) && (order?.state === "out_for_delivery" || order?.state === "picked_up");
   const guidance = fare ? `Returned to GRIDGO Office. ${fare.label}.`

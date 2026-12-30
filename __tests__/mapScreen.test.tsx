@@ -1015,6 +1015,37 @@ describe("on a job", () => {
     }
   });
 
+  it.each([true, false])("rechecks a report after relaunch before routing or announcing, preview %s", async preview => {
+    function RelaunchedMap() {
+      useArrivalAlert();
+      return <DesignPreview.Provider value={preview}><MapScreen /></DesignPreview.Provider>;
+    }
+    resetArrivalMemory();
+    const job = atDoor(7);
+    useCashNoShow.setState({ byOrder: {}, hydrated: false, serverVersion: {} });
+    await AsyncStorage.setItem("gridgo.cashNoShow.v1", JSON.stringify({
+      [job.id]: { startedAtMs: Date.now() - 90000, reportedAtMs: Date.now() - 20000, contactMethod: "call" },
+    }));
+    useActiveTrip.setState({ order: job });
+    useTripLocation.setState({ coords: GRIDGO_OFFICE, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+    let fail!: (error: Error) => void;
+    const slow = new Promise((_, reject) => { fail = reject; });
+    api.getOrderCash.mockReturnValue(slow);
+    await renderMap(<RelaunchedMap />);
+    await waitFor(() => expect(useCashNoShow.getState().byOrder[job.id]?.reportedAtMs).toBeTruthy());
+    expect(mockTripMapProps.dropoff).toBeNull();
+    expect(mockSchedule).not.toHaveBeenCalled();
+    await act(async () => fail(new Error("Offline")));
+    expect(screen.getByText("Check trip status")).toBeTruthy();
+    expect(screen.queryByText(/Return to|Collect cash and sign/)).toBeNull();
+    expect(mockAskConfirm).not.toHaveBeenCalled();
+    api.getOrderCash.mockResolvedValue({ version: 7, shopPaidAt: SERVER_NOW, noShowStartedAt: null, noShowReportedAt: null });
+    await fireEvent.press(screen.getByText("Check trip status"));
+    expect(await screen.findByText("Collect cash and sign")).toBeTruthy();
+    expect(mockTripMapProps).toMatchObject({ dropoffLabel: "North gate" });
+    expect(mockSchedule).not.toHaveBeenCalled();
+  });
+
   it("offers a retry without client directions when the current cash record is missing", async () => {
     useCashNoShow.setState({ byOrder: {}, hydrated: true, serverVersion: {} });
     useActiveTrip.setState({ order: atDoor(6) });

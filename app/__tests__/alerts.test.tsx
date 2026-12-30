@@ -79,6 +79,18 @@ describe("AlertsScreen", () => {
     expect(screen.getByRole("button", { name: new RegExp(summary) })).toBeTruthy();
   });
 
+  it.each([undefined, 5])("never speaks office directions for an unreconciled report at version %s", async version => {
+    useCashNoShow.setState({
+      byOrder: { ord_1: { startedAtMs: 1, reportedAtMs: 2, contactMethod: "call" } },
+      serverVersion: version == null ? {} : { ord_1: version },
+      hydrated: true,
+    });
+    api.listOrders.mockResolvedValue([{ id: "ord_1", state: "out_for_delivery", cash: { method: "cash", status: "due", version: 6 } }]);
+    await render(<AlertsScreen />);
+    expect(await screen.findByRole("button", { name: /Check the map for your next stop/ })).toBeTruthy();
+    expect(screen.queryByText(/GRIDGO Office/)).toBeNull();
+  });
+
   it("reads a reported return aloud and drops the instruction on rejection", async () => {
     api.listOrders.mockResolvedValue([{ id: "ord_1", state: "out_for_delivery", cash: { method: "cash", status: "due" } }]);
     useCashNoShow.getState().replace("ord_1", { startedAtMs: 1, reportedAtMs: 2, contactMethod: "message" }, 6);

@@ -29,7 +29,10 @@ export function useCashNoShowRecord(orderId: string | null, order: api.Order | n
 
   const current = Boolean(detail) && (applied == null || (detail?.version ?? -1) >= applied);
   const verdict = hydrated && orderId && order?.id === orderId && current ? noShowFromServer(record, order, detail, riderId) : null;
-  const version = detail?.version ?? null;
+  // A legacy read without the report field cannot validate a cached
+  // return. Keep the timestamps, without upgrading their version.
+  const unconfirmed = record?.reportedAtMs && detail?.noShowReportedAt === undefined && verdict?.kind !== "clear";
+  const version = unconfirmed ? null : detail?.version ?? null;
   const kind = verdict?.kind ?? null;
   const next = verdict?.kind === "adopt" ? verdict.record : null;
   const startedAtMs = next?.startedAtMs ?? null;

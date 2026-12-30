@@ -93,6 +93,17 @@ export function shopCashConfirmLabel(amounts: CashAmounts): string {
   return `I have ${formatPhp(amounts.shopMinor)} in cash to pay the shop`;
 }
 
+/** Only this session's accepted report or reconciled read can redirect a
+ * rider. The stored timestamps alone cannot rule out a later rejection. */
+export function currentNoShowReport(
+  order: Pick<Order, "cash">,
+  record: CashNoShowLike | undefined,
+  applied: number | undefined,
+): boolean {
+  return Boolean(record?.reportedAtMs) && order.cash?.status !== "collected"
+    && applied != null && applied >= (order.cash?.version ?? 0);
+}
+
 /** What accepting does to the wallet, said before the tap. */
 export function walletHoldLine(amounts: CashAmounts, receiver: "client" | "host" = "client"): string {
   return `Accepting holds ${formatPhp(amounts.gridgoMinor)} of your wallet as GRIDGO's share. It is taken when you collect the ${receiver}'s cash, and released if the job does not go ahead.`;

@@ -1,7 +1,7 @@
 import { useCashNoShowRecord } from "@/hooks/useCashNoShowRecord";
 import { useOrderCash } from "@/hooks/useOrderCash";
 import type { Order } from "@/lib/api";
-import { cashStage, isCashTrip, type CashStage } from "@/lib/cash";
+import { cashStage, currentNoShowReport, isCashTrip, type CashStage } from "@/lib/cash";
 import { useCashNoShow } from "@/store/cashNoShow";
 
 /** A report changes the route without changing the order state. The POST
@@ -17,11 +17,10 @@ export function useCashJourney(order: Order | null) {
   let stage: CashStage = cashStage(job, current);
   const riding = job?.state === "out_for_delivery" || job?.state === "picked_up";
   if (riding && stage !== "returned" && stage !== "collected" && job.cash?.status !== "collected") {
-    // A newer order version may be a rejection. Reusing the old report
-    // with that version would announce a second arrival at the office.
-    if (!current && applied != null && applied < minimum) stage = "checking";
-    else if (record?.reportedAtMs) stage = "returning";
-    else if (!current) stage = "checking";
+    // Current detail can confirm the report before the store updates.
+    // Otherwise only a versioned report can stand in for a delayed read.
+    if (currentNoShowReport(job, record, applied)) stage = "returning";
+    else if (!current || (record?.reportedAtMs && !current.noShowReportedAt)) stage = "checking";
   }
   return {
     ...cash, detail: current, record, stage,

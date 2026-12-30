@@ -392,13 +392,14 @@ describe("a no-show report Operations rejected (cash review P1-2)", () => {
     expect(api.collectCashAtDoor.mock.calls[0][1].expectedVersion).toBe(6);
   });
 
-  it("on a projection without the no-show fields, keeps what it saw rather than guess", async () => {
+  it("on a projection without the no-show fields, holds the saved report without directing the rider", async () => {
     server = { ...server, order: cashAtDoor(6), cash: cashRecord(6) };
     await render(<DeliveryProofScreen />);
     await waitFor(() => expect(api.getOrderCash).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: RECORD })).toBeNull();
-    expect(await screen.findByText("No-show reported")).toBeTruthy();
-    expect(screen.getByLabelText("Navigate in your maps app").props.accessibilityHint).toMatch(/GRIDGO Office/);
+    expect(await screen.findByText("Checking this job")).toBeTruthy();
+    expect(screen.queryByLabelText("Navigate in your maps app")).toBeNull();
+    expect(useCashNoShow.getState().serverVersion.ord_1).toBeUndefined();
     expect(screen.getByText("Back to the map")).toBeTruthy();
     expect(useCashNoShow.getState().byOrder.ord_1?.reportedAtMs).toBe(Date.parse(REPORTED));
   });
