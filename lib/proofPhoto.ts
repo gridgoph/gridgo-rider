@@ -31,6 +31,31 @@ function cacheFileReady(file: File): boolean {
   }
 }
 
+function removeIfExists(file: File): void {
+  try {
+    if (file.exists) file.delete();
+  } catch {
+    // Best-effort cleanup before or after a copy attempt.
+  }
+}
+
+const inFlightByDest = new Map<string, Promise<unknown>>();
+
+function serializedByDest<T>(destUri: string, work: () => Promise<T>): Promise<T> {
+  const previous = inFlightByDest.get(destUri);
+  const run = (previous ? previous.catch(() => {}) : Promise.resolve()).then(work);
+  const settled = run.then(
+    () => {
+      if (inFlightByDest.get(destUri) === settled) inFlightByDest.delete(destUri);
+    },
+    () => {
+      if (inFlightByDest.get(destUri) === settled) inFlightByDest.delete(destUri);
+    },
+  );
+  inFlightByDest.set(destUri, settled);
+  return run;
+}
+
 /**
  * Copy a capture into app cache as a real `file://` the upload stack can open.
  *
@@ -39,6 +64,10 @@ function cacheFileReady(file: File): boolean {
  * either. Returning the original URI made the send fail on the phone while the
  * rider was told the connection dropped. `copyAsync` opens the grant through
  * the system content resolver.
+ *
+ * In Expo SDK 57 `File.copy()` returns a `Promise<void>`: always await it before
+ * falling back to `copyAsync`, and serialize concurrent writes to the same cache
+ * path so two copies never race into `Destination already exists`.
  */
 export async function persistCaptureUri(uri: string, fileName: string): Promise<string> {
   const dest = new File(Paths.cache, fileName);
@@ -48,26 +77,34 @@ export async function persistCaptureUri(uri: string, fileName: string): Promise<
   }
   if (uri === destUri && cacheFileReady(dest)) return destUri;
 
-  try {
-    const source = new File(uri);
-    if (source.exists) {
-      if (dest.exists) dest.delete();
-      source.copy(dest);
-      if (cacheFileReady(dest)) return dest.uri;
+  return serializedByDest(destUri, async () => {
+    if (uri === destUri && cacheFileReady(dest)) return destUri;
+
+    try {
+      const source = new File(uri);
+      if (source.exists) {
+        removeIfExists(dest);
+        await source.copy(dest);
+        if (cacheFileReady(dest)) return dest.uri;
+        removeIfExists(dest);
+      }
+    } catch {
+      removeIfExists(dest);
+      // content:// or a failed File.copy falls through to the resolver copy.
     }
-  } catch {
-    // content:// throws on File.copy — the resolver copy is next.
-  }
 
-  try {
-    if (dest.exists) dest.delete();
-    await copyAsync({ from: uri, to: destUri });
-    if (cacheFileReady(dest)) return dest.uri;
-  } catch {
-    // The URI could not be opened for a native copy.
-  }
+    try {
+      removeIfExists(dest);
+      await copyAsync({ from: uri, to: destUri });
+      if (cacheFileReady(dest)) return dest.uri;
+      removeIfExists(dest);
+    } catch {
+      removeIfExists(dest);
+      // The URI could not be opened for a native copy.
+    }
 
-  throw new Error("unreadable_capture");
+    throw new Error("unreadable_capture");
+  });
 }
 
 /**
