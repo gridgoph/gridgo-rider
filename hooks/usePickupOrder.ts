@@ -11,16 +11,12 @@ export function usePickupOrder(id: string | null) {
   const riderId = useSession((s) => s.user?.id ?? null);
   const key = order && order.id === id ? pickupDraftKey(order, riderId) : null;
   const hydrated = useTripProof((s) => s.hydrated);
-  const migrate = useTripProof((s) => Boolean(
-    key && order?.state === "rider_assigned" && !order.activeTrip && s.checklists[order.id],
-  ));
 
   useEffect(() => {
     if (!hydrated) void useTripProof.getState().hydrate();
-    else if (migrate && order) useTripProof.getState().migrateOriginal(order, riderId);
-  }, [hydrated, migrate, order, riderId]);
+  }, [hydrated]);
 
-  const draftKey = hydrated && !migrate ? key : null;
+  const draftKey = hydrated ? key : null;
   return {
     ...trip,
     id,

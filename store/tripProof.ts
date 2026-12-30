@@ -49,6 +49,21 @@ export function pickupDraftKey(order: Order, riderId: string | null): string | n
   return JSON.stringify([order.id, riderId, order.activeTrip?.id, order.riderAssignedAt]);
 }
 
+// An order-only draft has no owner. Even a recent edit can come from the
+// previous rider's stale screen. Keep only the tuples written by pickupDraftKey.
+function isScopedKey(key: string): boolean {
+  try {
+    const scope: unknown = JSON.parse(key);
+    if (!Array.isArray(scope) || scope.length !== 4) return false;
+    const [order, rider, leg, assigned] = scope;
+    return typeof order === "string" && !!order && typeof rider === "string" && !!rider
+      && (leg === null || (typeof leg === "string" && !!leg))
+      && (assigned === null || typeof assigned === "string");
+  } catch {
+    return false;
+  }
+}
+
 type Persisted = {
   checklists: Record<string, ChecklistDraft>;
 };
@@ -56,7 +71,6 @@ type Persisted = {
 type TripProofState = Persisted & {
   hydrated: boolean;
   hydrate: () => Promise<void>;
-  migrateOriginal: (order: Order, riderId: string | null) => void;
   getChecklist: (draftKey: string) => ChecklistDraft | null;
   answerCheck: (draftKey: string, code: PickupCheckCode, passed: boolean) => void;
   saveFailureNote: (draftKey: string, note: string) => void;
@@ -111,30 +125,18 @@ export const useTripProof = create<TripProofState>((set, get) => {
       if (get().hydrated) return;
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) {
+        if (raw && !get().hydrated) {
           const parsed = JSON.parse(raw) as Partial<Persisted>;
-          set({ checklists: parsed.checklists ?? {} });
+          const drafts = Object.entries(parsed.checklists ?? {});
+          const scoped = drafts.filter(([key]) => isScopedKey(key));
+          set({ checklists: Object.fromEntries(scoped) });
+          if (scoped.length !== drafts.length) persist();
         }
       } catch {
         // Corrupt or absent store — start clean rather than crash at the counter.
       } finally {
         set({ hydrated: true });
       }
-    },
-
-    migrateOriginal: (order, riderId) => {
-      const key = pickupDraftKey(order, riderId);
-      const legacy = get().checklists[order.id];
-      if (!key || !legacy || order.activeTrip || order.state !== "rider_assigned") return;
-      const next = { ...get().checklists };
-      // The old key names no rider. Only carry forward work from the
-      // current original assignment. Older or undated checks need a recount.
-      if (!next[key] && order.riderAssignedAt && Date.parse(legacy.updatedAt) >= Date.parse(order.riderAssignedAt)) {
-        next[key] = legacy;
-      }
-      delete next[order.id];
-      set({ checklists: next });
-      persist();
     },
 
     getChecklist: (draftKey) => get().checklists[draftKey] ?? null,

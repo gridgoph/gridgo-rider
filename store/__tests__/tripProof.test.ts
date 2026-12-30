@@ -4,7 +4,10 @@ import type { Order } from "@/lib/api";
 import { redelivery } from "@/test/redelivery";
 import { pickupDraftKey, useTripProof } from "@/store/tripProof";
 
-const ORDER = "ord_1";
+const shop = {
+  id: "ord_1", riderId: "rider", riderAssignedAt: "2020-01-01T00:00:00Z", state: "rider_assigned",
+} as Order;
+const ORDER = pickupDraftKey(shop, "rider")!;
 
 async function flush() {
   // Persistence is queued behind a promise chain; let it drain.
@@ -18,13 +21,9 @@ beforeEach(async () => {
 });
 
 describe("the pickup checklist draft", () => {
-  it("migrates an original draft once and keeps the office signature separate on disk", async () => {
+  it("discards order-only proof on restart and preserves both scoped drafts", async () => {
     const store = useTripProof.getState();
-    const shop = {
-      id: ORDER, riderId: "rider", riderAssignedAt: "2020-01-01T00:00:00Z", state: "rider_assigned",
-    } as Order;
     const office = { ...shop, ...redelivery };
-    const shopKey = pickupDraftKey(shop, "rider")!;
     const officeKey = pickupDraftKey(office, "rider")!;
     expect(pickupDraftKey(shop, null)).toBeNull();
     expect(pickupDraftKey(office, "other")).toBeNull();
@@ -32,15 +31,18 @@ describe("the pickup checklist draft", () => {
 
     store.saveCount(ORDER, "pieces", 193);
     store.saveSignature(ORDER, { storedFileId: "shop_file" });
-    store.migrateOriginal(office, "rider");
+    store.saveCount(shop.id, "pieces", 200);
+    store.saveSignature(shop.id, { signerName: "Previous counter", storedFileId: "old_file" });
     expect(store.getChecklist(officeKey)).toBeNull();
     store.saveSignature(officeKey, { storedFileId: "office_file" });
-    store.migrateOriginal(shop, "rider");
     await flush();
     useTripProof.setState({ checklists: {}, hydrated: false });
     await store.hydrate();
-    expect(store.getChecklist(ORDER)).toBeNull();
-    expect(store.getChecklist(shopKey)).toMatchObject({ counts: { pieces: 193 }, signature: { storedFileId: "shop_file" } });
+    expect(store.getChecklist(shop.id)).toBeNull();
+    await flush();
+    const raw = await AsyncStorage.getItem("gridgo.tripProof.v2");
+    expect(raw).not.toContain("old_file");
+    expect(store.getChecklist(ORDER)).toMatchObject({ counts: { pieces: 193 }, signature: { storedFileId: "shop_file" } });
     expect(store.getChecklist(officeKey)?.counts).toBeUndefined();
     expect(store.getChecklist(officeKey)?.signature?.storedFileId).toBe("office_file");
   });
