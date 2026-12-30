@@ -1,4 +1,5 @@
 import { formatPhp } from "@/lib/api";
+import { isPastJob } from "@/lib/riderHistory";
 import { returnFare } from "@/lib/cash";
 import { tripDestination } from "@/lib/tripNav";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -34,7 +35,10 @@ export default function PastJobScreen() {
   const router = useRouter();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
-  const { order, loading, error, reload } = useTripOrder(id);
+  const { order: latest, loading, error, reload } = useTripOrder(id);
+  // A redelivery can reuse this order ID and be readable as a new offer
+  // while this screen stays open. Recheck the same eligibility as the list.
+  const order = latest && isPastJob(latest, user?.id ?? null) ? latest : null;
 
   const fare = order && returnFare(order);
   const chip = order && !fare ? orderStateChip(order) : null;
@@ -56,6 +60,17 @@ export default function PastJobScreen() {
             body={error}
             actionLabel="Try again"
             onAction={() => void reload()}
+          />
+        ) : null}
+
+        {!loading && latest && !order && !error ? (
+          <InlineNotice
+            tone="info"
+            icon="info"
+            title="This job is no longer in your past jobs"
+            body="Check Wallet for any earlier payments."
+            actionLabel="Back to past jobs"
+            onAction={() => router.dismissTo("/past-jobs")}
           />
         ) : null}
 

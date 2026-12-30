@@ -1,5 +1,6 @@
-import { act, render, renderHook, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react-native";
 
+import { redelivery } from "@/test/redelivery";
 import type { Order } from "@/lib/api";
 import { useSession } from "@/store/session";
 
@@ -7,10 +8,11 @@ import { useTripOrder } from "@/hooks/useTripOrder";
 import { invalidate } from "@/lib/live";
 import PastJobScreen from "@/app/past-job";
 
+const mockDismissTo = jest.fn();
 jest.mock("expo-router", () => ({
   useFocusEffect: (callback: () => void) => { jest.requireActual<typeof import("react")>("react").useEffect(callback, [callback]); },
   useLocalSearchParams: () => ({ orderId: "ord_done" }),
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), dismissTo: mockDismissTo }),
 }));
 
 jest.mock("@/lib/api", () => ({
@@ -99,6 +101,24 @@ describe("a past job", () => {
       expect(screen.getByText("Fare pending")).toBeTruthy();
       expect(screen.queryByText("₱96.00")).toBeNull();
     }
+  });
+
+  it.each([
+    ["ready_for_dispatch", null],
+    ["rider_assigned", rider.id],
+    ["delivered", "another_rider"],
+  ])("withdraws the trail when the refreshed delivery is %s for %s", async (state, riderId) => {
+    jest.useFakeTimers();
+    try {
+      api.getOrder.mockResolvedValueOnce({ ...completed, cash: redelivery.cash, state: "awaiting_collection", cashAmounts: redelivery.cashAmounts });
+      await render(<PastJobScreen />);
+      expect(screen.getByText("Fare credited")).toBeTruthy();
+      api.getOrder.mockResolvedValue({ ...completed, ...redelivery, riderId, state });
+      await act(async () => { invalidate("orders"); await jest.advanceTimersByTimeAsync(100); });
+      expect(screen.queryAllByText(/You earned|₱71.20|Fare credited|HISTORY/)).toHaveLength(0);
+      await fireEvent.press(screen.getByText("Back to past jobs"));
+      expect(mockDismissTo).toHaveBeenCalledWith("/past-jobs");
+    } finally { jest.useRealTimers(); }
   });
 
   it("shows the completed job and puts the latest HISTORY row first", async () => {
