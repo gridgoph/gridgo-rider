@@ -2,7 +2,7 @@ import { Sticker } from "@/components/Sticker";
 import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Timer } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { BlockingOverlay } from "@/components/BlockingOverlay";
@@ -54,13 +54,25 @@ const CONTACT = [
  * the wait again. If the client turns up, the rider collects as normal.
  */
 export default function CashNoShowScreen() {
+  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
+  const id = typeof orderId === "string" ? orderId : null;
+  const trip = useTripOrder(id);
+  const cash = useCashJourney(trip.order);
+  // Keep the screen and its live reads mounted. The photo, reason and retry
+  // keys belong to just one wait, even if the report reply was lost.
+  const settled = cash.stage === "returning" || cash.stage === "returned" || cash.stage === "collected";
+  const attempt = [id, cash.record?.startedAtMs, settled].join(":");
+  return <NoShowForm key={attempt} trip={trip} cash={cash} />;
+}
+
+function NoShowForm({ trip, cash }: {
+  trip: ReturnType<typeof useTripOrder>;
+  cash: ReturnType<typeof useCashJourney>;
+}) {
   const preview = useDesignPreview();
   const router = useRouter();
   const colors = useThemeColors();
-  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
-  const id = typeof orderId === "string" ? orderId : null;
-  const { order, loading, error: loadError, reload } = useTripOrder(id);
-  const cash = useCashJourney(order);
+  const { order, loading, error: loadError, reload } = trip;
   const record = cash.record;
   const markStarted = useCashNoShow((s) => s.started);
   const markReported = useCashNoShow((s) => s.reported);
@@ -84,22 +96,6 @@ export default function CashNoShowScreen() {
   const secondsLeft = noShowSecondsLeft(record?.startedAtMs ?? null, waitSeconds, now);
   const waiting = secondsLeft != null && secondsLeft > 0;
   const reported = cash.hold || cash.stage === "collected";
-
-  const clearPhoto = photo.clear;
-  const resetReport = useCallback(() => {
-    clearPhoto();
-    setReportAttempt(null);
-    setReason("");
-    setError(null);
-  }, [clearPhoto]);
-
-  // A report can reach Operations even when its reply never reaches this
-  // screen. A server-confirmed report or a replacement wait ends the draft.
-  // A transient read failure, on its own, must leave a retry intact.
-  const settled = cash.stage === "returning" || cash.stage === "returned" || cash.stage === "collected";
-  useEffect(() => {
-    resetReport();
-  }, [id, record?.startedAtMs, settled, resetReport]);
 
   useEffect(() => {
     if (!waiting) return;
@@ -154,7 +150,9 @@ export default function CashNoShowScreen() {
     try {
       const result = await api.reportCashNoShow(order.id, attempt.body, attempt.key);
       markReported(order.id, Date.now(), result.cash?.version);
-      resetReport();
+      photo.clear();
+      setReportAttempt(null);
+      setReason("");
       void cash.reload();
     } catch (e) {
       const code = api.apiErrorCode(e);

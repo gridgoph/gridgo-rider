@@ -137,6 +137,36 @@ describe("a no-show report through rejection", () => {
     expect(mockUpload).toHaveBeenCalledTimes(2);
   });
 
+  it("ignores a late camera result after the server ends the wait", async () => {
+    useCashNoShow.setState({ byOrder: {} });
+    server.cash = record(5, { noShowStartedAt: STARTED, noShowReportedAt: null });
+    let finish!: () => void;
+    mockPick.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ ok: true, asset: { uri: "file:///late" } });
+    }));
+    await render(<CashNoShowScreen />);
+    await fireEvent.press(await screen.findByText("Take photo"));
+    expect(mockPick).toHaveBeenCalledTimes(1);
+    server = { order: order(6), cash: record(6, { noShowStartedAt: null, noShowReportedAt: null }) };
+    await act(async () => { mockLiveRefresh?.(); });
+    await screen.findByText("Start the 1 minute wait");
+    await act(async () => { finish(); });
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it("can resend a failed upload during the same wait", async () => {
+    useCashNoShow.setState({ byOrder: {} });
+    server.cash = record(5, { noShowStartedAt: STARTED, noShowReportedAt: null });
+    mockPick.mockResolvedValueOnce({ ok: true, asset: { uri: "file:///current" } });
+    mockUpload.mockRejectedValueOnce(new TypeError("Offline")).mockResolvedValueOnce("file_current");
+    await render(<CashNoShowScreen />);
+    await fireEvent.press(await screen.findByText("Take photo"));
+    await fireEvent.press(await screen.findByText("Send again"));
+    expect(await screen.findByText("Saved by GRIDGO")).toBeTruthy();
+    expect(mockPick).toHaveBeenCalledTimes(1);
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+  });
+
   it("shows the report while the server holds it", async () => {
     await render(<CashNoShowScreen />);
     expect(await screen.findByText("No-show reported")).toBeTruthy();

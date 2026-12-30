@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import * as api from "@/lib/api";
 import {
@@ -26,6 +26,9 @@ export function useCashPhoto(purpose: CashPhotoPurpose, source: "camera" | "libr
   const [fileId, setFileId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
+  useEffect(() => () => {
+    ++generation.current;
+  }, []);
 
   const send = useCallback(
     async (next: CashPhotoAsset) => {
