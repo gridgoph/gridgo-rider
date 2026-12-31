@@ -4,13 +4,15 @@ import { Text, View } from "react-native";
 import { useThemeColors } from "@/hooks/useTheme";
 import type { JobStepStatus } from "@/lib/jobProgress";
 
-/** Disc diameter: five steps and their labels fit a 320dp screen at 1.3× text. */
+/** Disc diameter. */
 const DISC = 28;
 
 type Props = {
   steps: readonly { key: string; label: string; status: JobStepStatus }[];
   /** The whole rail in one sentence for a screen reader. */
   accessibilityLabel: string;
+  /** One step per line, for text too large to fit side by side. */
+  stacked?: boolean;
 };
 
 /**
@@ -21,10 +23,32 @@ type Props = {
  * Done is a filled disc with a tick, upcoming an outline with its number, and
  * a step held by a failed check an error outline with a cross: nothing on it
  * can be performed, so it gives the yellow back. Each reads in greyscale.
+ *
+ * `stacked` turns the same rail on its side, with labels at full text size.
  */
-export function StepRail({ steps, accessibilityLabel }: Props) {
-  const colors = useThemeColors();
+export function StepRail({ steps, accessibilityLabel, stacked = false }: Props) {
   const reached = steps.reduce((last, item, index) => (item.status === "upcoming" ? last : index), -1);
+
+  if (stacked) {
+    return (
+      <View accessibilityRole="progressbar" accessibilityLabel={accessibilityLabel}>
+        {steps.map((item, index) => {
+          const last = index === steps.length - 1;
+          return (
+            <View key={item.key} className="flex-row gap-3">
+              <View className="items-center">
+                <StepDisc status={item.status} number={index + 1} />
+                {last ? null : <View className={index < reached ? "w-0.5 flex-1 bg-accent" : "w-0.5 flex-1 bg-outline"} />}
+              </View>
+              <View style={{ minHeight: DISC }} className={last ? "min-w-0 flex-1 justify-center" : "mb-3 min-w-0 flex-1 justify-center"}>
+                <Text className={LABEL[item.status]}>{item.label}</Text>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -33,10 +57,6 @@ export function StepRail({ steps, accessibilityLabel }: Props) {
       accessibilityLabel={accessibilityLabel}
     >
       {steps.map((item, index) => {
-        const done = item.status === "done";
-        const now = item.status === "now";
-        const held = item.status === "held";
-
         return (
           <View key={item.key} className="flex-1 items-center gap-2">
             <View style={{ height: DISC }} className="w-full items-center justify-center">
@@ -56,54 +76,66 @@ export function StepRail({ steps, accessibilityLabel }: Props) {
                 />
               </View>
 
-              <View
-                style={{
-                  width: DISC,
-                  height: DISC,
-                  ...(now ? { backgroundColor: colors.actionYellow } : null),
-                }}
-                className={
-                  done
-                    ? "items-center justify-center rounded-pill bg-accent"
-                    : now
-                      ? "items-center justify-center rounded-pill"
-                      : held
-                        ? "items-center justify-center rounded-pill border-2 border-error bg-surface"
-                        : "items-center justify-center rounded-pill border border-outline bg-surface"
-                }
-              >
-                {done ? (
-                  <Check size={14} color={colors.accentOn} strokeWidth={3} />
-                ) : held ? (
-                  <X size={14} color={colors.error} strokeWidth={3} />
-                ) : (
-                  <Text
-                    maxFontSizeMultiplier={1.2}
-                    className={now ? "text-caption font-bold" : "text-caption font-bold text-text-muted"}
-                    style={now ? { color: colors.actionYellowOn } : undefined}
-                  >
-                    {index + 1}
-                  </Text>
-                )}
-              </View>
+              <StepDisc status={item.status} number={index + 1} />
             </View>
 
             <Text
               numberOfLines={2}
               maxFontSizeMultiplier={1.4}
-              className={
-                now || held
-                  ? "text-center text-caption font-bold text-text-primary"
-                  : done
-                    ? "text-center text-caption text-text-secondary"
-                    : "text-center text-caption text-text-muted"
-              }
+              className={`text-center ${LABEL[item.status]}`}
             >
               {item.label}
             </Text>
           </View>
         );
       })}
+    </View>
+  );
+}
+
+const LABEL = {
+  now: "text-caption font-bold text-text-primary",
+  held: "text-caption font-bold text-text-primary",
+  done: "text-caption text-text-secondary",
+  upcoming: "text-caption text-text-muted",
+} as const satisfies Record<JobStepStatus, string>;
+
+function StepDisc({ status, number }: { status: JobStepStatus; number: number }) {
+  const colors = useThemeColors();
+  const done = status === "done";
+  const now = status === "now";
+  const held = status === "held";
+
+  return (
+    <View
+      style={{
+        width: DISC,
+        height: DISC,
+        ...(now ? { backgroundColor: colors.actionYellow } : null),
+      }}
+      className={
+        done
+          ? "items-center justify-center rounded-pill bg-accent"
+          : now
+            ? "items-center justify-center rounded-pill"
+            : held
+              ? "items-center justify-center rounded-pill border-2 border-error bg-surface"
+              : "items-center justify-center rounded-pill border border-outline bg-surface"
+      }
+    >
+      {done ? (
+        <Check size={14} color={colors.accentOn} strokeWidth={3} />
+      ) : held ? (
+        <X size={14} color={colors.error} strokeWidth={3} />
+      ) : (
+        <Text
+          maxFontSizeMultiplier={1.2}
+          className={now ? "text-caption font-bold" : "text-caption font-bold text-text-muted"}
+          style={now ? { color: colors.actionYellowOn } : undefined}
+        >
+          {number}
+        </Text>
+      )}
     </View>
   );
 }

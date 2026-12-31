@@ -16,6 +16,7 @@ import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { GroupOrderTag } from "@/components/GroupOrderTag";
 import { JobHeader } from "@/components/JobHeader";
+import { JobTitle } from "@/components/JobTitle";
 import { Screen } from "@/components/Screen";
 import { ActiveTripSkeleton } from "@/components/SkeletonScreens";
 import { LocationHealthCard } from "@/components/LocationHealthCard";
@@ -24,7 +25,6 @@ import { NextStopCard } from "@/components/NextStopCard";
 import { NavigateButton } from "@/components/NavigateButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
 import { RiderPayRows } from "@/components/RiderPayRows";
-import { StatusChip } from "@/components/StatusChip";
 import { TripMap } from "@/components/TripMap";
 import { TripActionNotice, useMissingHandoff } from "@/components/TripActionNotice";
 import { TripContacts } from "@/components/TripContacts";
@@ -454,10 +454,7 @@ export default function TripDetailsScreen() {
 
             {/* The job itself — reference, not the headline. */}
             <View className="gap-3">
-              <View className="flex-row items-start justify-between gap-3">
-                <Text className="min-w-0 flex-1 text-h3 text-text-primary">{trip.title}</Text>
-                {chip && !returning ? <StatusChip tone={chip.tone} label={chip.label} icon={chip.icon} /> : null}
-              </View>
+              <JobTitle title={trip.title} chip={returning ? null : chip} />
 
               <DeliveryPart order={trip} />
 

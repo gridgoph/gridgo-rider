@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
 import { PrimaryButton } from "@/components/PrimaryButton";
@@ -7,6 +7,11 @@ import { StepRail } from "@/components/StepRail";
 import { StopList } from "@/components/StopList";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import type { JobProgress } from "@/lib/jobProgress";
+
+/** "unpacked", the widest word on the rail, in bold caption at normal text size. */
+const RAIL_WORD = 56;
+/** Screen gutters, card padding and card border around the rail. */
+const RAIL_INSET = 66;
 
 type Props = {
   pickup: string;
@@ -31,6 +36,9 @@ type Props = {
  */
 export function JobHeader({ pickup, officePickup, dropoff, progress, action, children }: Props) {
   const reducedMotion = useReducedMotion();
+  const { width, fontScale } = useWindowDimensions();
+  // Enlarged words must not split or spill over the next step.
+  const stackRail = fontScale > 1 && (width - RAIL_INSET) / progress.steps.length < RAIL_WORD * fontScale;
   const spoken = progress.steps.map((step) => `${step.label}: ${SPOKEN[step.status]}`).join(". ");
 
   return (
@@ -47,7 +55,7 @@ export function JobHeader({ pickup, officePickup, dropoff, progress, action, chi
             <Text className="text-overline text-text-muted">{progress.overline}</Text>
             <Text className="text-h3 text-text-primary">{progress.title}</Text>
           </View>
-          <StepRail steps={progress.steps} accessibilityLabel={`${progress.overline}. ${spoken}`} />
+          <StepRail steps={progress.steps} accessibilityLabel={`${progress.overline}. ${spoken}`} stacked={stackRail} />
         </View>
       </View>
 
