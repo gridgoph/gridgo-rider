@@ -15,6 +15,10 @@ type Props = {
   last?: boolean;
   /** Mark the share as earned (`EarningAmount`). A cancelled job was not paid, so it passes false. */
   marked?: boolean;
+  /** State the percentage beside the label. False while the share may still change. */
+  showShare?: boolean;
+  /** Put each label over its value, for large text (`SpecRow`). */
+  stacked?: boolean;
 };
 
 /**
@@ -23,7 +27,7 @@ type Props = {
  * whole fee (older orders, or an API without the split) there is one line.
  * Only the share carries the earnings mark; the gross is the client's money.
  */
-export function RiderPayRows({ order, label, last = false, marked = true }: Props) {
+export function RiderPayRows({ order, label, last = false, marked = true, showShare = true, stacked = false }: Props) {
   const pay = riderPay(order);
   const earned = marked ? (
     <EarningAmount minor={pay.earnedMinor} size="body" />
@@ -32,15 +36,16 @@ export function RiderPayRows({ order, label, last = false, marked = true }: Prop
   );
 
   if (!pay.split) {
-    return <SpecRow label={label} value={earned} last={last} />;
+    return <SpecRow label={label} value={earned} last={last} stacked={stacked} />;
   }
   return (
     <>
-      <SpecRow label="Delivery fee" value={formatPhp(pay.deliveryFeeMinor)} />
+      <SpecRow label="Delivery fee" value={formatPhp(pay.deliveryFeeMinor)} stacked={stacked} />
       <SpecRow
-        label={pay.shareBps === null ? label : `${label} (${shareLabel(pay.shareBps)})`}
+        label={pay.shareBps === null || !showShare ? label : `${label} (${shareLabel(pay.shareBps)})`}
         value={earned}
         last={last}
+        stacked={stacked}
       />
     </>
   );
