@@ -7,11 +7,13 @@ import {
   arrivalCopy,
   claimArrivalNotice,
   claimArrivalSheet,
+  dropoffAlertWaits,
   shouldAnnounceArrival,
 } from "@/lib/arrival";
 import { presentArrivalNotification } from "@/lib/arrivalNotify";
 import { classifyLocation } from "@/lib/locationFreshness";
 import { useActiveTrip } from "@/store/activeTrip";
+import { useSession } from "@/store/session";
 import { askConfirm, useSheets } from "@/store/sheets";
 
 /** How often a live fix is re-aged so a parked phone cannot keep saying "arrived". */
@@ -28,9 +30,16 @@ const FRESHNESS_TICK_MS = 5_000;
  * notification covers the phone-in-pocket case; while GRIDGO is in front the
  * existing foreground handler stays silent so a banner does not sit on top of
  * the sheet. Each stop is announced once per leg, even on a return visit.
+ *
+ * In the preview the drop-off waits for Start delivery, or a shop beside the
+ * door uses up the alert before the ride. `departing` is the Set off sheet still
+ * on screen: the pop-out waits for it to leave. Both waits hold for the rest of
+ * the leg if a failed account read drops `preview` (`dropoffAlertWaits`).
  */
-export function useArrivalAlert(): void {
+export function useArrivalAlert({ preview = false, departing = false } = {}): void {
   const trip = useActiveTrip((s) => s.order);
+  const jobKnown = useActiveTrip((s) => s.loaded && !s.loading && !s.error);
+  const riderId = useSession((s) => s.user?.id);
   const { phase, heading, cashVersion } = useRiderAction();
 
   const needsGps = Boolean(trip) && phase !== "complete" && phase !== "idle";
@@ -71,7 +80,15 @@ export function useArrivalAlert(): void {
   );
 
   useEffect(() => {
+    // Before any early return: the leg is noted while the preview is there to see.
+    const waits = dropoffAlertWaits({
+      riderId,
+      leg: trip ? JSON.stringify([trip.id, trip.activeTrip?.id]) : null,
+      preview,
+      jobKnown,
+    });
     if (!needsGps || !heading || !trip) return;
+    if (waits && phase === "start_delivery" && !heading.returning) return;
 
     const verdict = shouldAnnounceArrival({
       orderId: trip.id,
@@ -95,7 +112,7 @@ export function useArrivalAlert(): void {
     }
 
     if (appState !== "active") return;
-    if (presenting.current || confirmBusy) return;
+    if (presenting.current || confirmBusy || (waits && departing)) return;
     if (!claimArrivalSheet(verdict.key)) return;
 
     presenting.current = true;
@@ -111,9 +128,14 @@ export function useArrivalAlert(): void {
     appState,
     cashVersion,
     confirmBusy,
+    departing,
     freshness.level,
     heading,
+    jobKnown,
     needsGps,
+    phase,
+    preview,
+    riderId,
     riderLocation.accuracy,
     riderLocation.coords,
     trip,

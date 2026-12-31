@@ -5,6 +5,8 @@ describe("Arrival at the next stop", () => {
   it("is wired from the root shell so it still fires off the Active tab", () => {
     const layout = readFileSync(join(__dirname, "../app/_layout.tsx"), "utf8");
     expect(layout).toContain("useArrivalAlert");
+    // The trial's wait for Start delivery needs both facts from the shell.
+    expect(layout).toMatch(/useArrivalAlert\(\{\s*preview: useSession\(\(s\) => riderPreview\(s\.user\)\),\s*departing: segments\.join\("\/"\) === "trip\/start",/);
   });
 
   it("pops GRIDGO's confirmation sheet, never a Modal", () => {

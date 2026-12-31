@@ -24,7 +24,7 @@ import { homeOfferPickup } from "@/lib/homePrinter";
 import { routeNoteBesideSummary, routeSummaryLabel } from "@/lib/osrm";
 import { pickupReadyLabel } from "@/lib/pickupReady";
 import { feeDistanceLabel } from "@/lib/riderOrder";
-import { tripDestination, tripShop } from "@/lib/tripNav";
+import { sharingBeforeAccept, tripDestination, tripShop } from "@/lib/tripNav";
 
 /** Small enough to keep the whole decision on one screen, big enough to orient. */
 const CARD_MAP_HEIGHT = 120;
@@ -184,9 +184,13 @@ export function OfferCard({
         that pushed Accept under the tab bar on a 390 x 844 phone.
       */}
       <Text className="text-body text-text-secondary">
-        {redelivery
-          ? "Accepting shares your position with the shop until pickup. Run the pickup checks at GRIDGO Office. No cash to pay or collect."
-          : "Accepting shares your position with the shop until pickup. There, run all six pickup checks with the supplier before carrying the package."}
+        {preview
+          ? `${sharingBeforeAccept(offer)} ${redelivery
+            ? "Run the pickup checks at GRIDGO Office. No cash to pay or collect."
+            : "Run all six pickup checks before you carry the package."}`
+          : redelivery
+            ? "Accepting shares your position with the shop until pickup. Run the pickup checks at GRIDGO Office. No cash to pay or collect."
+            : "Accepting shares your position with the shop until pickup. There, run all six pickup checks with the supplier before carrying the package."}
       </Text>
 
       {/*

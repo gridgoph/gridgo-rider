@@ -673,6 +673,22 @@ describe("a rider_packs job: the shop signs after the unpacked check and the pac
     expect(screen.getByRole("button", { name: "Open the pickup checks" })).toBeTruthy();
   });
 
+  it.each([
+    ["delivery", null, /Once this is signed, the client and GRIDGO can see your position until delivery/],
+    ["pickup", null, /Once this is signed, only GRIDGO can see your position, until drop-off/],
+    ["delivery", { id: "grp_1", memberCount: 5, hostName: "Host" }, /Once this is signed, the whole group and GRIDGO can see your position until delivery/],
+    ["pickup", { id: "grp_1", memberCount: 5, hostName: "Host" }, /Once this is signed, only GRIDGO can see your position, until drop-off/],
+  ] as const)("tells a trial rider who sees them after a %s job is signed over, group %j", async (fulfillmentMode, groupOrder, line) => {
+    const job = { ...packedJob, fulfillmentMode, groupOrder };
+    api.getOrder.mockResolvedValue(job);
+    const view = await render(<DesignPreview.Provider value><HandoffSignatureScreen /></DesignPreview.Provider>);
+    expect(await screen.findByText(line)).toBeTruthy();
+    await view.unmount();
+    await render(<HandoffSignatureScreen />);
+    await screen.findByText("Supplier signs here");
+    expect(screen.queryByText(/Once this is signed/)).toBeNull();
+  });
+
   it("says why the shop's signature was refused instead of a bare 'not recorded'", async () => {
     // The production report: pickup-confirm refused for operating hours, and
     // the rider read only "The handoff was not recorded … try again".

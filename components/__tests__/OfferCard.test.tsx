@@ -111,6 +111,33 @@ describe("OfferCard decision copy", () => {
     expect(screen.getAllByText("Matina Crossing, Davao City").length).toBeGreaterThan(0);
   });
 
+  it("names both watchers to a trial rider before Accept", async () => {
+    await render(<DesignPreview.Provider value><OfferCard offer={offer} onAccept={jest.fn()} /></DesignPreview.Provider>);
+
+    expect(screen.getByText(/The shop can see your position until pickup, then the client until delivery\. GRIDGO can see it throughout\. Run all six pickup checks/)).toBeTruthy();
+    expect(screen.queryByText(/Accepting shares/)).toBeNull();
+  });
+
+  it("tells a trial rider GRIDGO can see them before pickup too on an office drop-off", async () => {
+    const office = { ...offer, fulfillmentMode: "pickup" } as typeof offer;
+    const view = await render(<DesignPreview.Provider value><OfferCard offer={office} onAccept={jest.fn()} /></DesignPreview.Provider>);
+    expect(screen.getByText(/The shop and GRIDGO can see your position until pickup, then only GRIDGO until drop-off\. Run all six pickup checks/)).toBeTruthy();
+    await view.unmount();
+    await render(<OfferCard offer={office} onAccept={jest.fn()} />);
+    expect(screen.queryByText(/The shop and GRIDGO can see/)).toBeNull();
+    expect(screen.getByText(/Accepting shares your position with the shop until pickup/)).toBeTruthy();
+  });
+
+  it("names the whole group to a trial rider on a group door delivery", async () => {
+    const group = { ...offer, fulfillmentMode: "delivery", groupOrder: { id: "grp_1", memberCount: 5, hostName: "Host" } } as typeof offer;
+    const view = await render(<DesignPreview.Provider value><OfferCard offer={group} onAccept={jest.fn()} /></DesignPreview.Provider>);
+    expect(screen.getByText(/then the whole group until delivery\./)).toBeTruthy();
+    await view.unmount();
+    await render(<OfferCard offer={group} onAccept={jest.fn()} />);
+    expect(screen.queryByText(/whole group/)).toBeNull();
+    expect(screen.getByText(/Accepting shares your position with the shop until pickup/)).toBeTruthy();
+  });
+
   it("shortens the older-order pin note to one line", async () => {
     await render(<OfferCard offer={offer} onAccept={jest.fn()} />);
 

@@ -7,21 +7,25 @@ import { CashReturnNotice } from "@/components/CashReturnNotice";
 import { InlineNotice } from "@/components/InlineNotice";
 import { ConfirmSheetSkeleton } from "@/components/SkeletonScreens";
 import { useCashJourney } from "@/hooks/useCashJourney";
+import { useDesignPreview } from "@/hooks/useDesignPreview";
 import { useTripOrder } from "@/hooks/useTripOrder";
 import { useTripSheetYield } from "@/hooks/useTripSheetYield";
 import * as api from "@/lib/api";
-import { isOfficePickup, tripDestination } from "@/lib/tripNav";
+import { doorWatchers, isOfficePickup, tripDestination } from "@/lib/tripNav";
 import { clearTripActionFailure, runTripAction, useTripAction } from "@/store/tripActions";
 
 /**
  * Leaving the shop with the package.
  *
  * This used to fire straight off a button with no confirmation, which is the
- * one step in the trip that starts location sharing and tells the client to
- * expect a rider. A sheet is the right weight for it: content-sized, dismissed
- * by dragging down or the back gesture, and cancelling costs nothing.
+ * one step in the trip that tells the client to expect a rider. The client may
+ * already see the rider by then: that is allowed from pickup, not from here, and
+ * depends on this phone's location, which this sheet does not know. A sheet is
+ * the right weight for it: content-sized, dismissed by dragging down or the
+ * back gesture, and cancelling costs nothing.
  */
 export default function StartDeliverySheet() {
+  const preview = useDesignPreview();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const id = typeof orderId === "string" ? orderId : null;
   const { order, loading, error: loadError } = useTripOrder(id);
@@ -80,12 +84,15 @@ export default function StartDeliverySheet() {
 
   const destination = tripDestination(order);
   const toOffice = destination.kind === "office";
+  const watchers = doorWatchers(order);
   return (
     <ConfirmSheetBody
       question={toOffice ? "Set off for GRIDGO Office?" : "Set off for the client?"}
       body={toOffice
         ? "Take the package to the GRIDGO counter. The client will collect it there."
-        : `GRIDGO starts sharing your position with the client and tells them you are on the way to ${destination.label}.`}
+        : preview
+          ? `GRIDGO tells ${watchers} you are on the way to ${destination.label}. ${watchers === "the client" ? "The client" : "They"} may already see your location.`
+          : `GRIDGO starts sharing your position with the client and tells them you are on the way to ${destination.label}.`}
       confirmLabel="Yes, I am leaving now"
       cancelLabel="Not yet"
       busy={busy}
