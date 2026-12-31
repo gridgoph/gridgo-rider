@@ -10,8 +10,16 @@ import {
 } from "@/lib/commissionFree";
 import { useSession } from "@/store/session";
 
-/** How often a stale answer is read again. */
+/** How often to check whether a read is due. */
 const TICK_MS = 5_000;
+/**
+ * Read again this long after an answer, while it can still be trusted
+ * (`COMMISSION_FREE_FRESH_MS`). The gap leaves room for a slow answer and one
+ * retry, so a screen left open never drops to the unknown wording in between.
+ */
+const REFRESH_MS = 40_000;
+/** The retry after a failed read, while the answer before it still stands. */
+const RETRY_MS = 5_000;
 /** The longest delay `setTimeout` honours; a later instant is rescheduled by a newer read. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
@@ -24,13 +32,17 @@ function passedAt(read: CommissionFreeRead | null, nowMs: number): Passed {
   return { stale: view.stale ? staleAtMs : null, ended: view.ended ? endsAtMs : null };
 }
 
-type Held = CommissionFreeRead & { userId: string };
+type Held = CommissionFreeRead & { userId: string; nextReadAtMs: number };
 
 let last: Held | null = null;
 let pending: { userId: string; promise: Promise<Held> } | null = null;
 
-function fresh(read: Held | null, userId: string, nowMs: number): read is Held {
-  return read != null && read.userId === userId && nowMs - read.atMs <= COMMISSION_FREE_FRESH_MS;
+/** What a failed read leaves behind: the last answer until it is too old, then nothing known. */
+function afterFailure(userId: string, nowMs: number): Held {
+  if (last?.ok && last.userId === userId && nowMs - last.atMs <= COMMISSION_FREE_FRESH_MS) {
+    return { ...last, nextReadAtMs: nowMs + RETRY_MS };
+  }
+  return { userId, ok: false, perk: null, atMs: nowMs, nextReadAtMs: nowMs + COMMISSION_FREE_FRESH_MS };
 }
 
 function readFor(userId: string): Promise<Held> {
@@ -38,11 +50,15 @@ function readFor(userId: string): Promise<Held> {
   const promise = Promise.resolve()
     .then(() => api.getRiderCommissionFree())
     .then(
-      (perk): Held => ({ userId, ok: true, perk, atMs: Date.now() }),
-      (): Held => ({ userId, ok: false, perk: null, atMs: Date.now() }),
+      (perk): Held => {
+        const atMs = Date.now();
+        return { userId, ok: true, perk, atMs, nextReadAtMs: atMs + REFRESH_MS };
+      },
+      () => afterFailure(userId, Date.now()),
     )
     .then((read) => {
-      last = read;
+      // A late answer for someone who signed out never replaces the current rider's.
+      if (pending?.promise === promise) last = read;
       return read;
     })
     .finally(() => {
@@ -62,8 +78,9 @@ function readFor(userId: string): Promise<Held> {
  * old and `ended` at the instant the week ends, and both are rescheduled when
  * a new answer arrives. The React Compiler memoises the pay calculation on its
  * inputs, so these flags are what makes a countdown render of the same offer
- * drop a line that stopped being true (review of gridgo-rider#254). A stale
- * answer is also read again, on a five-second check.
+ * drop a line that stopped being true (review of gridgo-rider#254). An answer
+ * is read again before it turns stale, on a five-second check, so only failed
+ * or very slow reads ever reach the stale wording.
  */
 export function useCommissionFree(enabled = true): CommissionFreeView {
   const userId = useSession((s) => s.user?.id ?? null);
@@ -95,7 +112,7 @@ export function useCommissionFree(enabled = true): CommissionFreeView {
     if (!enabled || !userId) return;
     let cancelled = false;
     const check = () => {
-      if (fresh(last, userId, Date.now())) {
+      if (last?.userId === userId && Date.now() < last.nextReadAtMs) {
         setHeld(last);
         return;
       }

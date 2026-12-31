@@ -24,6 +24,7 @@ import { LocationSharingBanner } from "@/components/LocationSharingBanner";
 import { NextStopCard } from "@/components/NextStopCard";
 import { NavigateButton } from "@/components/NavigateButton";
 import { SecondaryButton } from "@/components/SecondaryButton";
+import { LiveTripPayRows } from "@/components/LiveTripPayRows";
 import { RiderPayRows } from "@/components/RiderPayRows";
 import { TripMap } from "@/components/TripMap";
 import { TripActionNotice, useMissingHandoff } from "@/components/TripActionNotice";
@@ -462,7 +463,11 @@ export default function TripDetailsScreen() {
 
               <View className="gap-3">
                 <ProductionSpecifications order={trip} />
-                {!returning ? <RiderPayRows order={trip} label="You earn" last /> : null}
+                {returning ? null : preview && phase !== "complete" && phase !== "idle" ? (
+                  <LiveTripPayRows order={trip} focused={focused} />
+                ) : (
+                  <RiderPayRows order={trip} label="You earn" last />
+                )}
               </View>
             </View>
 

@@ -201,12 +201,12 @@ describe("OfferCard earnings", () => {
 
     it("stops trusting an 'off' answer the moment it is over a minute old", async () => {
       jest.setSystemTime(new Date("2026-12-03T04:00:00.000Z"));
-      api.getRiderCommissionFree.mockResolvedValueOnce({ ...activeWeek, enabled: false }).mockResolvedValue(activeWeek);
+      api.getRiderCommissionFree.mockResolvedValueOnce({ ...activeWeek, enabled: false }).mockReturnValue(new Promise(() => {}));
       const view = await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
       await advance(10);
       expect(screen.getByText("80% of the ₱89.00 delivery fee")).toBeTruthy();
 
-      // 61 seconds after the answer, before the tick that would read it again.
+      // 61 seconds after the answer, with the read that would replace it still out.
       await act(async () => {
         jest.advanceTimersByTime(60_990);
       });
@@ -224,10 +224,10 @@ describe("OfferCard earnings", () => {
       expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
       await first.unmount();
 
-      await advance(58_000);
+      await advance(38_000);
       await render(<OfferCard offer={weekOffer} onAccept={jest.fn()} />);
       await advance(10);
-      // 58 seconds old and still "on": no promise is made from it either way.
+      // 38 seconds old and still "on": no promise is made from it either way.
       expect(screen.getByText("YOU EARN AT LEAST")).toBeTruthy();
       expect(screen.queryByText(/commission-free/i)).toBeNull();
 
