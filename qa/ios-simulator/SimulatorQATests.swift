@@ -3,26 +3,43 @@ import XCTest
 
 /// Opens the installed app signed out, in light and in dark, and proves it got
 /// past the splash and the opening animation to screens that work.
+///
+/// run.sh sets the phone to light or dark before each test. The test never sets
+/// it: it checks the phone first, so a wrong app theme can only be the app's.
 final class SimulatorQATests: XCTestCase {
   private struct Problem: Error, CustomStringConvertible {
     let description: String
   }
 
-  @MainActor func testLight() throws { try openApp(in: .light, named: "light") }
+  @MainActor func testLight() throws { try openApp(dark: false, named: "light") }
 
-  @MainActor func testDark() throws { try openApp(in: .dark, named: "dark") }
+  @MainActor func testDark() throws { try openApp(dark: true, named: "dark") }
 
-  @MainActor private func openApp(in appearance: XCUIDevice.Appearance, named name: String) throws {
-    XCUIDevice.shared.appearance = appearance
+  @MainActor private func openApp(dark: Bool, named name: String) throws {
+    try checkPhone(dark: dark, named: name)
     let app = XCUIApplication(bundleIdentifier: try setting("QA_BUNDLE_ID"))
     app.launch()
     defer { app.terminate() }
     do {
-      try checkScreens(of: app, dark: appearance == .dark, named: name)
+      try checkScreens(of: app, dark: dark, named: name)
     } catch {
       keepPicture("failure-\(name)")
       throw error
     }
+  }
+
+  /// Apple's Settings always follows the phone, so it shows the mode in effect.
+  @MainActor private func checkPhone(dark: Bool, named name: String) throws {
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    settings.launch()
+    defer { settings.terminate() }
+    try require(settings.wait(for: .runningForeground, timeout: 60), "Settings did not open, so the phone's mode is unknown")
+    _ = waitUntil(20) { (try? edgeBrightness(of: XCUIScreen.main.screenshot())).map { matches($0, dark: dark) } ?? false }
+    settle()
+    let brightness = try edgeBrightness(of: keepPicture("phone-\(name)"))
+    try require(
+      matches(brightness, dark: dark),
+      "the phone is not in \(name) mode: Settings brightness is \(brightness). The app was not checked")
   }
 
   @MainActor private func checkScreens(of app: XCUIApplication, dark: Bool, named name: String) throws {
@@ -57,7 +74,7 @@ final class SimulatorQATests: XCTestCase {
     try require(problem.waitForExistence(timeout: 10), "the empty form was not checked")
 
     let brightness = try edgeBrightness(of: picture)
-    try require(dark ? brightness < 0.25 : brightness > 0.75, "wrong theme: background brightness is \(brightness)")
+    try require(matches(brightness, dark: dark), "wrong theme: background brightness is \(brightness)")
     try require(app.state == .runningForeground, "the app closed")
   }
 
@@ -100,6 +117,10 @@ final class SimulatorQATests: XCTestCase {
     attachment.lifetime = .keepAlways
     add(attachment)
     return screenshot
+  }
+
+  private func matches(_ brightness: Double, dark: Bool) -> Bool {
+    dark ? brightness < 0.25 : brightness > 0.75
   }
 
   /// 0 is black and 1 is white, read from the page margin halfway down.

@@ -1,14 +1,15 @@
 // Copies the named pictures out of an exported Xcode result, and nothing else.
-// Usage: node collect.mjs <exported attachments> <output folder>
+// Usage: node collect.mjs <exported attachments> <output folder> <light|dark>
 import { Buffer } from "node:buffer";
 import { copyFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-export const REQUIRED = ["waiting-light", "sign-up-light", "waiting-dark", "sign-up-dark"];
-const ALLOWED = [...REQUIRED, "failure-light", "failure-dark"];
+const [from, to, theme] = process.argv.slice(2);
+// "phone" is Apple's Settings, showing which mode the simulator was in.
+const REQUIRED = ["phone", "waiting", "sign-up"].map((screen) => `${screen}-${theme}`);
+const ALLOWED = [...REQUIRED, `failure-${theme}`];
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-const [from, to] = process.argv.slice(2);
 const found = new Set();
 for (const test of JSON.parse(readFileSync(join(from, "manifest.json"), "utf8"))) {
   for (const { exportedFileName, suggestedHumanReadableName } of test.attachments ?? []) {

@@ -1,5 +1,5 @@
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -81,9 +81,11 @@ describe("the simulator scripts", () => {
     expect(script).toContain("'clerk.qa.invalid$' | base64");
   });
 
-  it("leave the simulator's settings, launching and tapping to the Xcode tests", () => {
+  it("set only light or dark, and leave launching and tapping to the Xcode tests", () => {
     const used = [...script.matchAll(/^[^#\n]*?simctl (\w+)/gm)].map((match) => match[1]);
-    expect([...new Set(used)].sort()).toEqual(["bootstatus", "create", "delete", "get_app_container", "install", "list", "shutdown"]);
+    expect([...new Set(used)].sort()).toEqual(["bootstatus", "create", "delete", "get_app_container", "install", "list", "shutdown", "ui"]);
+    // A theme set from inside the test was never confirmed, so a light phone looked like a light app.
+    expect(read("qa", "ios-simulator", "SimulatorQATests.swift")).not.toContain("XCUIDevice.shared.appearance");
   });
 
   it.each([
@@ -100,7 +102,7 @@ describe("the simulator scripts", () => {
 
   describe("collect.mjs", () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
-    const all = ["waiting-light", "sign-up-light", "waiting-dark", "sign-up-dark"];
+    const all = ["phone-light", "waiting-light", "sign-up-light"];
     let work: string;
     beforeEach(() => { work = mkdtempSync(join(tmpdir(), "qa-ios-")); });
     afterEach(() => rmSync(work, { recursive: true, force: true }));
@@ -116,17 +118,137 @@ describe("the simulator scripts", () => {
         return { exportedFileName: `${index}.bin`, suggestedHumanReadableName: name };
       });
       writeFileSync(join(from, "manifest.json"), JSON.stringify([{ attachments }]));
-      const run = spawnSync(process.execPath, [join(folder, "collect.mjs"), from, to], { encoding: "utf8" });
+      const run = spawnSync(process.execPath, [join(folder, "collect.mjs"), from, to, "light"], { encoding: "utf8" });
       return { status: run.status, kept: readdirSync(to).sort() };
     }
 
-    it("keeps the four pictures and drops everything else Xcode attached", () => {
-      const result = collect(all, [["Debug description_0_ABC.txt", Buffer.from("host name")], ["failure-dark_0_ABC.png", Buffer.from("text")]]);
+    it("keeps one mode's pictures and drops everything else Xcode attached", () => {
+      const result = collect(all, [["Debug description_0_ABC.txt", Buffer.from("host name")], ["failure-light_0_ABC.png", Buffer.from("text")], ["failure-dark_0_ABC.png", png]]);
       expect(result).toEqual({ status: 0, kept: all.map((name) => `${name}.png`).sort() });
     });
 
-    it("fails when a picture is missing", () => {
-      expect(collect(all.slice(1)).status).toBe(1);
+    it.each(all)("fails when %s is missing", (missing) => {
+      expect(collect(all.filter((name) => name !== missing)).status).toBe(1);
     });
+  });
+});
+
+/**
+ * run.sh's own test step, with Apple's tools replaced by stand-ins that
+ * remember the simulator's theme. The app stand-in is pinned by its Info.plist.
+ */
+describe("light and dark on the simulator", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+  let work: string;
+  beforeEach(() => { work = mkdtempSync(join(tmpdir(), "qa-ios-run-")); });
+  afterEach(() => rmSync(work, { recursive: true, force: true }));
+
+  const TOOLS = {
+    plutil: `case "$2" in
+      CFBundleIdentifier) echo "$QA_BUNDLE_ID" ;; CFBundleDisplayName) echo "$QA_APP_NAME" ;;
+      UIUserInterfaceStyle) echo "$FAKE_STYLE" ;; *) echo false ;; esac`,
+    xcrun: `[ "$1" = simctl ] || {
+      out="$7"; mkdir -p "$out"; theme="\${5##*/qa-}"; theme="\${theme%.xcresult}"; rows=""
+      for name in $FAKE_PICTURES; do
+        cp "$FAKE/png" "$out/$name"; rows="$rows,{\\"exportedFileName\\":\\"$name\\",\\"suggestedHumanReadableName\\":\\"$name-\${theme}_0_A.png\\"}"
+      done
+      echo "[{\\"attachments\\":[\${rows#,}]}]" > "$out/manifest.json"; exit 0; }
+      shift
+      case "$1" in
+        list) echo '{"runtimes":[{"isAvailable":true,"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-2","version":"26.2","supportedDeviceTypes":[{"name":"iPhone 17","identifier":"p"}]}]}' ;;
+        create) echo UDID ;;
+        get_app_container) echo "$FAKE_APP" ;;
+        ui) if [ -n "\${4:-}" ]; then echo "set $4" >> "$FAKE/log"; [ "$4" = "$FAKE_STUCK" ] || echo "$4" > "$FAKE/theme"; else cat "$FAKE/theme"; fi ;;
+      esac`,
+    xcodebuild: `case "$1" in
+      test-without-building)
+        for arg in "$@"; do case "$arg" in -only-testing:*) test="\${arg##*/}" ;; *.xcresult) mkdir -p "$arg" ;; esac; done
+        echo "$test in $(cat "$FAKE/theme")" >> "$FAKE/log"
+        [ "$test" != "$FAKE_DRIFT" ] || echo light > "$FAKE/theme"
+        [ "$test" != "$FAKE_FAIL" ] || exit 65 ;;
+      *) echo "Xcode 26.6" ;; esac`,
+  };
+
+  function check(fake: Partial<Record<"FAKE_STYLE" | "FAKE_STUCK" | "FAKE_DRIFT" | "FAKE_FAIL", string>> = {}) {
+    const bin = join(work, "bin");
+    mkdirSync(bin);
+    for (const [name, body] of Object.entries(TOOLS)) {
+      writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    const app = join(work, "qa-app", "Build", "Products", "Release-iphonesimulator", "App.app");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, "main.jsbundle"), "https://api.qa.invalid");
+    writeFileSync(join(app, "Expo.plist"), "");
+    writeFileSync(join(work, "png"), png);
+    writeFileSync(join(work, "theme"), "light\n");
+    writeFileSync(join(work, "log"), "");
+    const settings = Object.fromEntries([...code.matchAll(/^ {6}(QA_\w+): (.+)$/gm)].map((match) => [match[1], match[2]]));
+    const run = spawnSync("bash", [join(folder, "run.sh"), "test"], {
+      encoding: "utf8",
+      env: {
+        ...settings, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: work, QA_THEME_WAIT: "0",
+        GITHUB_ACTIONS: "true", GITHUB_REF: `refs/heads/${BRANCH}`,
+        FAKE: work, FAKE_APP: app, FAKE_STYLE: "Automatic", FAKE_STUCK: "", FAKE_DRIFT: "", FAKE_FAIL: "",
+        FAKE_PICTURES: "phone waiting sign-up", ...fake,
+      } as unknown as NodeJS.ProcessEnv,
+    });
+    const summary = join(work, "qa-out", "summary.md");
+    return {
+      status: run.status, said: run.stderr, did: readFileSync(join(work, "log"), "utf8").trim().split("\n"),
+      summary: existsSync(summary) ? readFileSync(summary, "utf8") : "",
+    };
+  }
+
+  it("opens the app once in each, with the simulator already in that mode", () => {
+    const run = check();
+    expect(run.said).toBe("");
+    expect(run.status).toBe(0);
+    expect(run.did).toEqual(["set light", "testLight in light", "set dark", "testDark in dark"]);
+    expect(run.summary).toContain("Light: passed. Dark: passed.");
+  });
+
+  it("blames the simulator, and never opens the app, when dark does not take", () => {
+    const run = check({ FAKE_STUCK: "dark" });
+    expect(run.status).toBe(1);
+    expect(run.said).toContain("the simulator would not switch to dark (it says light)");
+    expect(run.did).not.toContainEqual(expect.stringMatching(/^testDark/));
+    expect(run.summary).toContain("Light: passed. Dark: FAILED.");
+  });
+
+  it("does not count a dark test the simulator left halfway", () => {
+    const run = check({ FAKE_DRIFT: "testDark" });
+    expect(run.status).toBe(1);
+    expect(run.said).toContain("the simulator left dark during its test");
+  });
+
+  it("still checks dark when light fails, and fails the run", () => {
+    const run = check({ FAKE_FAIL: "testLight" });
+    expect(run.status).toBe(1);
+    expect(run.did).toContain("testDark in dark");
+    expect(run.summary).toContain("Light: FAILED. Dark: passed.");
+  });
+
+  it.each(["Light", "Dark", ""])("refuses a built app pinned to %j", (style) => {
+    const run = check({ FAKE_STYLE: style });
+    expect(run.status).toBe(1);
+    expect(run.said).toContain("does not follow the phone's light or dark setting");
+    expect(run.did).toEqual([""]);
+  });
+
+  it("asks iOS to follow the phone in the app's own settings", () => {
+    const { expo } = JSON.parse(read("app.json"));
+    expect(expo.userInterfaceStyle).toBe("automatic");
+    expect(expo.ios.userInterfaceStyle).toBeUndefined();
+    expect(expo.ios.infoPlist ?? {}).not.toHaveProperty("UIUserInterfaceStyle");
+  });
+
+  it("keeps the brightness limits, and looks at the phone before the app", () => {
+    const swift = read("qa", "ios-simulator", "SimulatorQATests.swift");
+    expect(swift).toContain("dark ? brightness < 0.25 : brightness > 0.75");
+    expect(swift).toContain('matches(brightness, dark: dark), "wrong theme: background brightness');
+    expect(swift.indexOf("try checkPhone(dark: dark")).toBeLessThan(swift.indexOf("app.launch()"));
+    expect(swift).toContain("testLight() throws { try openApp(dark: false");
+    expect(swift).toContain("testDark() throws { try openApp(dark: true");
   });
 });

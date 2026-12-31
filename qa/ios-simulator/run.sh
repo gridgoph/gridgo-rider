@@ -31,6 +31,8 @@ check_app() {
   local app="$1"
   [ "$(plist "$app/Info.plist" CFBundleIdentifier)" = "$QA_BUNDLE_ID" ] || fail "wrong bundle identifier"
   [ "$(plist "$app/Info.plist" CFBundleDisplayName)" = "$QA_APP_NAME" ] || fail "wrong app name"
+  # "Light" or "Dark" here pins the app, whatever the phone says.
+  [ "$(plist "$app/Info.plist" UIUserInterfaceStyle)" = "Automatic" ] || fail "the built app does not follow the phone's light or dark setting"
   [ -s "$app/main.jsbundle" ] || fail "the app carries no JavaScript bundle"
   grep -aqF "$api" "$app/main.jsbundle" || fail "the bundle does not use the made-up API address"
 }
@@ -77,6 +79,21 @@ pick_simulator() {
   '
 }
 
+# Sets light or dark the way a person does, before the app opens, and reads it
+# back. The Xcode test then checks it on screen in Apple's Settings.
+phone_theme() { xcrun simctl ui "$udid" appearance; }
+set_phone_theme() {
+  local want="$1" now="" try
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    xcrun simctl ui "$udid" appearance "$want" || true
+    sleep "${QA_THEME_WAIT:-2}"
+    now="$(phone_theme)" || now=""
+    [ "$now" != "$want" ] || return 0
+  done
+  echo "::error::the simulator would not switch to $want (it says ${now:-nothing}); the app was not checked in $want" >&2
+  return 1
+}
+
 udid=""
 remove_simulator() {
   [ -n "$udid" ] || return 0
@@ -86,9 +103,10 @@ remove_simulator() {
 
 run_tests() {
   cd "$here"
-  local app picked type runtime label code=0 result="$RUNNER_TEMP/qa.xcresult"
+  local app picked type runtime label theme test ran code=0 light=FAILED dark=FAILED
+  local log="$RUNNER_TEMP/xcodebuild-test.log" result attachments
   app="$(built_app)"
-  rm -rf "$out" "$result" "$RUNNER_TEMP/qa-attachments"
+  rm -rf "$out" "$log" "$RUNNER_TEMP"/qa-light.xcresult "$RUNNER_TEMP"/qa-dark.xcresult "$RUNNER_TEMP"/qa-attachments-*
   mkdir -p "$out"
 
   picked="$(pick_simulator)"
@@ -96,8 +114,7 @@ run_tests() {
   trap remove_simulator EXIT
   udid="$(xcrun simctl create "GRIDGO QA" "$type" "$runtime")"
   xcrun simctl bootstatus "$udid" -b
-  # Only installed here. The Xcode tests set light or dark, open the app, tap
-  # and take the pictures.
+  # Only installed here. The Xcode tests open the app, tap and take the pictures.
   xcrun simctl install "$udid" "$app"
   # Checked again as installed: this is the copy the tests open.
   check_app "$(xcrun simctl get_app_container "$udid" "$QA_BUNDLE_ID" app)"
@@ -107,22 +124,39 @@ run_tests() {
     TEST_RUNNER_QA_WAITING_TEXT="$QA_WAITING_TEXT" TEST_RUNNER_QA_SIGN_UP_LINK="$QA_SIGN_UP_LINK" \
     TEST_RUNNER_QA_SIGN_UP_TEXT="$QA_SIGN_UP_TEXT" TEST_RUNNER_QA_SIGN_UP_BUTTON="$QA_SIGN_UP_BUTTON" \
     TEST_RUNNER_QA_SIGN_UP_PROBLEM="$QA_SIGN_UP_PROBLEM"
-  xcodebuild test -project SimulatorQA.xcodeproj -scheme SimulatorQA \
-    -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$RUNNER_TEMP/qa-tests" \
-    -resultBundlePath "$result" -parallel-testing-enabled NO \
-    -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 \
-    CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1 || code=$?
-  grep -E "error:|Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)" "$RUNNER_TEMP/xcodebuild-test.log" | tail -40 || true
+  local xcode=(-project SimulatorQA.xcodeproj -scheme SimulatorQA
+    -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$RUNNER_TEMP/qa-tests")
+  xcodebuild build-for-testing "${xcode[@]}" CODE_SIGN_IDENTITY=- > "$log" 2>&1 \
+    || { grep -E 'error:' "$log" | tail -40 || true; fail "the check itself did not build"; }
 
-  if [ -d "$result" ]; then
-    xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/qa-attachments" > /dev/null || true
-    node "$here/collect.mjs" "$RUNNER_TEMP/qa-attachments" "$out" || code=1
-  fi
+  # One cold launch in each, both always tried. A mode counts only if the phone
+  # was in it before and after its test.
+  for theme in light dark; do
+    [ "$theme" = light ] && test=testLight || test=testDark
+    result="$RUNNER_TEMP/qa-$theme.xcresult"
+    attachments="$RUNNER_TEMP/qa-attachments-$theme"
+    ran=0
+    set_phone_theme "$theme" || { code=1; continue; }
+    xcodebuild test-without-building "${xcode[@]}" -only-testing:"SimulatorQA/SimulatorQATests/$test" \
+      -resultBundlePath "$result" -parallel-testing-enabled NO \
+      -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 > "$log" 2>&1 || ran=$?
+    grep -E "error:|Test Case .*(passed|failed)|TEST (EXECUTE )?(SUCCEEDED|FAILED)" "$log" | tail -40 || true
+    if [ "$(phone_theme || true)" != "$theme" ]; then
+      echo "::error::the simulator left $theme during its test" >&2
+      ran=1
+    fi
+    if [ -d "$result" ]; then
+      xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" > /dev/null || true
+    fi
+    node "$here/collect.mjs" "$attachments" "$out" "$theme" || ran=1
+    if [ "$ran" -eq 0 ]; then printf -v "$theme" passed; else code=1; fi
+  done
   {
     echo "### iPhone simulator check: $([ "$code" -eq 0 ] && echo passed || echo FAILED)"
     echo
     echo "- App: $QA_APP_NAME (\`$QA_BUNDLE_ID\`), release build of \`${GITHUB_SHA:-unknown}\`"
     echo "- Simulator: $label, $(xcodebuild -version | head -1)"
+    echo "- Light: $light. Dark: $dark. A mode passes only when the phone itself was seen in it"
     echo "- Covers: launch, the signed-out wait and the first sign-up step, light and dark"
     echo "- Not covered: welcome and sign-in, anything after sign-in, and everything that needs a real iPhone"
   } > "$out/summary.md"

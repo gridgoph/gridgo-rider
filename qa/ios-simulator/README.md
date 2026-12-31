@@ -7,11 +7,17 @@ Builds the release app on a GitHub-hosted Mac (`macos-26`, Xcode 26.6), opens it
 - The app builds, installs and stays open, with the right name and bundle identifier.
 - It gets past the splash and the opening animation without a system prompt.
 - The sign-up step opens from its link, has its name, mobile, email and password fields, and checks an empty form on the phone.
-- Light and dark follow the phone.
+- Light and dark follow the phone. The built app must say `UIUserInterfaceStyle` is `Automatic`. The script sets the simulator before each cold launch, reads the setting back before and after, and the test checks Apple’s Settings on screen first.
 
 The run is one pass with a time limit. It uses no repository secret, signing account, GRIDGO server or rider data. The sign-in key and API address are made up when it builds and point at `.invalid`, so every request fails. Nothing is typed or sent.
 
 The `qa-ios-simulator` artifact holds only the pictures and `summary.md`, for 3 days. If the check fails, `failure-light.png` or `failure-dark.png` shows the screen it stopped on.
+
+If dark fails, the message says whose fault it is:
+
+- **“would not switch”, “left dark” or “the phone is not in dark mode”:** the simulator. It says nothing about the app.
+- **“does not follow the phone’s light or dark setting”:** the build is pinned to one mode.
+- **“wrong theme”:** the app. `phone-dark.png` shows the phone was dark when it opened.
 
 ## What it does not prove
 
