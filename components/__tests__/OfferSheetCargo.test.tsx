@@ -1,5 +1,5 @@
 import { Dimensions } from "react-native";
-import { render, screen } from "@testing-library/react-native";
+import { render, screen, within } from "@testing-library/react-native";
 
 import { OfferSheet } from "@/components/OfferSheet";
 import { DesignPreview } from "@/hooks/useDesignPreview";
@@ -191,5 +191,43 @@ describe("OfferSheet cargo display", () => {
     expect(description.props.numberOfLines).toBeUndefined();
     expect(screen.getByText("Cargo, 10 packs of 100")).toBeTruthy();
     expect(screen.getByText("10 packs of 100")).toBeTruthy();
+  });
+});
+
+describe("OfferSheet location sharing", () => {
+  const line = /can see your position until pickup, then/;
+  afterEach(() => jest.restoreAllMocks());
+
+  it("tells a trial rider who sees them, beside Accept and not in the scrolling details", async () => {
+    await renderSheet({ ...baseOffer, fulfillmentMode: "delivery" } as Order, true);
+    expect(screen.getByText("The shop can see your position until pickup, then the client until delivery. GRIDGO can see it throughout.")).toBeTruthy();
+    expect(within(screen.getByTestId("offer-details")).queryByText(line)).toBeNull();
+  });
+
+  it("names the whole group on a group door delivery, once at large text", async () => {
+    jest.spyOn(Dimensions, "get").mockReturnValue({ width: 390, height: 844, scale: 2, fontScale: 2 });
+    await renderSheet({ ...baseOffer, fulfillmentMode: "delivery", groupOrder: { id: "grp_1", memberCount: 5, hostName: "Host" } } as Order, true);
+    const shown = screen.getAllByText(line);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toHaveTextContent(/then the whole group until delivery/);
+    // It scrolls with the details and is never cut short.
+    expect(within(screen.getByTestId("offer-details")).getByText(line).props.numberOfLines).toBeUndefined();
+  });
+
+  it("never says the client can track a trip to the office", async () => {
+    await renderSheet({ ...baseOffer, fulfillmentMode: "pickup" } as Order, true);
+    expect(screen.getByText("The shop and GRIDGO can see your position until pickup, then only GRIDGO until drop-off.")).toBeTruthy();
+  });
+
+  it("puts the line first in the details at large text, once", async () => {
+    jest.spyOn(Dimensions, "get").mockReturnValue({ width: 390, height: 844, scale: 2, fontScale: 2 });
+    await renderSheet(baseOffer, true);
+    expect(screen.getAllByText(line)).toHaveLength(1);
+    expect(within(screen.getByTestId("offer-details")).getByText(line)).toBeTruthy();
+  });
+
+  it("leaves the ordinary sheet as it was", async () => {
+    await renderSheet(baseOffer, false);
+    expect(screen.queryByText(line)).toBeNull();
   });
 });

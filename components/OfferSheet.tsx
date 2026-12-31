@@ -29,7 +29,7 @@ import {
   offerDistanceLabel,
 } from "@/lib/dispatchOffer";
 import { roadTimeEstimateLabel, type RouteResult } from "@/lib/osrm";
-import { tripDestination, tripShop } from "@/lib/tripNav";
+import { sharingBeforeAccept, tripDestination, tripShop } from "@/lib/tripNav";
 
 type Props = {
   offer: Order;
@@ -106,6 +106,7 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
       {pay.detail ? <Text className="text-caption text-text-secondary">{pay.detail}</Text> : null}
     </View>
   );
+  const sharing = preview ? <Text className="text-caption text-text-secondary">{sharingBeforeAccept(offer)}</Text> : null;
   const cashReady = !cash || (amounts != null && haveCash.id === offer.id && haveCash.value);
 
   return (
@@ -163,6 +164,9 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
         className="-mx-1 shrink"
       >
         <View className="gap-4 px-1">
+          {/* Large text needs the pinned space for the two buttons. */}
+          {largeType ? sharing : null}
+
           {/* A group job says so first: one person receives for everyone. */}
           <GroupOrderTag order={offer} variant="compact" />
 
@@ -259,6 +263,8 @@ export function OfferSheet({ offerRoad, offer, maxHeight, secondsLeft, fractionL
           ) : null}
         </View>
       </ScrollView>
+
+      {largeType ? null : sharing}
 
       <View className="flex-row flex-wrap gap-3">
         <View className={largeType ? "grow" : "flex-1"}>

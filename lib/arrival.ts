@@ -51,6 +51,8 @@ export type ArrivalVerdict =
 
 const notifiedKeys = new Set<string>();
 const sheetedKeys = new Set<string>();
+/** Whose drop-off alert waits for the ride, and on which leg. Null leg: no job read yet. */
+let waiting: { riderId: string; leg: string | null } | null = null;
 
 export function arrivalKey(orderId: string, kind: NextStopKind, legId?: string): string {
   return legId ? `${orderId}:redelivery:${legId}:${kind}` : `${orderId}:${kind}`;
@@ -60,6 +62,36 @@ export function arrivalKey(orderId: string, kind: NextStopKind, legId?: string):
 export function resetArrivalMemory(): void {
   notifiedKeys.clear();
   sheetedKeys.clear();
+  waiting = null;
+}
+
+/**
+ * Whether this leg's drop-off alert waits for Start delivery.
+ *
+ * One failed account read takes the preview away until the next one, so the
+ * answer is remembered for the rider and the leg it was seen on. It is only
+ * about the alert, never access, and is not written to the phone. Another rider
+ * or another leg starts again. If the preview goes before the first job read
+ * answers, the first job found keeps the wait; a read that finds no job ends it.
+ */
+export function dropoffAlertWaits(input: {
+  riderId: string | null | undefined;
+  leg: string | null;
+  preview: boolean;
+  /** The latest job read answered, so no leg means no job. */
+  jobKnown: boolean;
+}): boolean {
+  const { riderId, leg, preview, jobKnown } = input;
+  if (!riderId) return preview;
+  if (waiting && waiting.riderId !== riderId) waiting = null;
+  if (!leg) {
+    if (jobKnown) waiting = null;
+    else if (preview) waiting ??= { riderId, leg: null };
+    return preview;
+  }
+  if (preview || waiting?.leg === null) waiting = { riderId, leg };
+  else if (waiting?.leg !== leg) waiting = null;
+  return waiting !== null;
 }
 
 export function claimArrivalNotice(key: string): boolean {

@@ -10,6 +10,8 @@ import {
   nextStop,
   snapRouteOrigin,
   tripDestination,
+  sharingAfterHandoff,
+  sharingBeforeAccept,
   tripLocationAudience,
   tripShop,
 } from "@/lib/tripNav";
@@ -243,4 +245,35 @@ it("names the location audience without changing the sharing window for office t
     expect(tripLocationAudience({ fulfillmentMode: "delivery", dropoff: GRIDGO_OFFICE, state })).toBe("client");
   }
   expect(tripLocationAudience({ ...hub, state: "awaiting_collection" })).toBeNull();
+});
+
+it("says who sees the rider on each leg, before accepting and before the handoff", () => {
+  const door = { fulfillmentMode: "delivery" as const };
+  const hub = { fulfillmentMode: "pickup" as const };
+  const toClient = "The shop can see your position until pickup, then the client until delivery. GRIDGO can see it throughout.";
+  expect(sharingBeforeAccept(door)).toBe(toClient);
+  expect(sharingBeforeAccept(redelivery)).toBe(toClient);
+  // A client beside the office is still a door delivery.
+  expect(sharingBeforeAccept({ ...door, dropoff: GRIDGO_OFFICE })).toBe(toClient);
+  expect(sharingBeforeAccept(hub)).toBe("The shop and GRIDGO can see your position until pickup, then only GRIDGO until drop-off.");
+  expect(sharingBeforeAccept({ ...door, printerType: "home" })).toMatch(/^The printer can see/);
+  expect(sharingBeforeAccept({ ...hub, printerType: "home" })).toBe("The printer and GRIDGO can see your position until pickup, then only GRIDGO until drop-off.");
+  expect(sharingAfterHandoff(door)).toMatch(/the client and GRIDGO can see your position until delivery/);
+  expect(sharingAfterHandoff(redelivery)).toMatch(/the client and GRIDGO can see/);
+  expect(sharingAfterHandoff(hub)).toMatch(/only GRIDGO can see/);
+  expect(sharingAfterHandoff(hub)).not.toMatch(/client/);
+});
+
+it("names the whole group on a group door delivery, and never on an office drop-off", () => {
+  const group = { groupOrder: { id: "grp_1", memberCount: 5, hostName: "Host" } };
+  const door = { ...group, fulfillmentMode: "delivery" as const };
+  const hub = { ...group, fulfillmentMode: "pickup" as const };
+  expect(sharingBeforeAccept(door)).toBe("The shop can see your position until pickup, then the whole group until delivery. GRIDGO can see it throughout.");
+  expect(sharingAfterHandoff(door)).toBe("Once this is signed, the whole group and GRIDGO can see your position until delivery.");
+  expect(sharingBeforeAccept({ ...redelivery, ...group })).toMatch(/then the whole group until delivery/);
+  for (const line of [sharingBeforeAccept(door), sharingAfterHandoff(door)]) expect(line).not.toMatch(/client|host/);
+  expect(sharingBeforeAccept(hub)).toBe(sharingBeforeAccept({ fulfillmentMode: "pickup" }));
+  expect(sharingAfterHandoff(hub)).toBe(sharingAfterHandoff({ fulfillmentMode: "pickup" }));
+  // A field the app cannot read is an ordinary job, as everywhere else.
+  expect(sharingAfterHandoff({ ...door, groupOrder: null })).toMatch(/the client/);
 });

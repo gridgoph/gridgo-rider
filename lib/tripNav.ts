@@ -9,6 +9,7 @@
  * owner constant — never a guessed address. Missing GPS means no invented
  * origin: the destination still pins, and the route waits for a fix.
  */
+import { groupOrderOf } from "@/lib/groupOrder";
 import { isHomePrinter } from "@/lib/homePrinter";
 import type { CashStage } from "@/lib/cash";
 import type { Order } from "@/lib/api";
@@ -42,7 +43,7 @@ export function isGridgoOfficePoint(point: LatLng | null | undefined): boolean {
 
 /** Stop identity for guidance only. Proof and money follow the server's stored terms. */
 export type TripStopFields = Pick<
-  Order, "activeTrip" | "printerType" | "supplierContact" | "fulfillmentMode" | "deliveryPin" | "dropoffConfirmation" | "dropoff"
+  Order, "activeTrip" | "printerType" | "supplierContact" | "fulfillmentMode" | "deliveryPin" | "dropoffConfirmation" | "dropoff" | "groupOrder"
 >;
 
 export function isOfficePickup(order: Pick<Order, "activeTrip">): order is { activeTrip: NonNullable<Order["activeTrip"]> } {
@@ -65,6 +66,26 @@ export type LocationAudience = "shop" | "client" | "gridgo";
 export function tripLocationAudience(order: Pick<Order, "state"> & TripStopFields): LocationAudience | null {
   const audience = locationAudience(order.state);
   return audience === "client" && isOfficeDestination(order) ? "gridgo" : audience;
+}
+
+/** Who may see the rider on the way to a door. Every active member of a group can, not only its host. Never for office drop-offs. */
+export function doorWatchers(order: Pick<Order, "groupOrder">): "the whole group" | "the client" {
+  return groupOrderOf(order) ? "the whole group" : "the client";
+}
+
+/** Who is allowed to see the rider, said before they accept. Copy only, like the audience above. "Can", never a promise that they do: location may be off. */
+export function sharingBeforeAccept(order: TripStopFields): string {
+  const first = isHomePrinter(order) ? "The printer" : "The shop";
+  return isOfficeDestination(order)
+    ? `${first} and GRIDGO can see your position until pickup, then only GRIDGO until drop-off.`
+    : `${first} can see your position until pickup, then ${doorWatchers(order)} until delivery. GRIDGO can see it throughout.`;
+}
+
+/** The same change of audience, said before the handoff signature makes it. */
+export function sharingAfterHandoff(order: TripStopFields): string {
+  return isOfficeDestination(order)
+    ? "Once this is signed, only GRIDGO can see your position, until drop-off."
+    : `Once this is signed, ${doorWatchers(order)} and GRIDGO can see your position until delivery.`;
 }
 
 /**

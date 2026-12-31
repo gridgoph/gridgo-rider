@@ -5,6 +5,7 @@ import { AppState } from "react-native";
 
 import { ShellOffer } from "@/components/ShellOffer";
 import { TripActionNotice } from "@/components/TripActionNotice";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 import type { Order } from "@/lib/api";
 import { invalidate } from "@/lib/live";
 import { resetOfferAnswersForTests } from "@/lib/offerActions";
@@ -13,6 +14,7 @@ import { useActiveTrip } from "@/store/activeTrip";
 import { resetLiveOfferForTests, setShellShownOffer } from "@/store/liveOffer";
 import { resetRiderOnlineForTests } from "@/store/riderOnline";
 import { useSession } from "@/store/session";
+import { emptyTripLocation, useTripLocation } from "@/store/tripLocation";
 import { resetTripActionsForTests, useTripActions } from "@/store/tripActions";
 
 /*
@@ -139,6 +141,44 @@ it("confirms departure for the counter without promising client tracking on a hu
   expect(screen.getByText(/GRIDGO receives your location until drop-off/)).toBeTruthy();
   expect(screen.queryByText(/sharing your position with the client|Bajada/)).toBeNull();
   expect(setOff()).toBeTruthy();
+});
+
+it.each([
+  ["on", { permission: "granted" as const, coords: { lat: 7.07, lng: 125.61 }, fixAtMs: Date.now(), accuracy: 8 }],
+  ["denied", { permission: "denied" as const, coords: null, fixAtMs: null }],
+  ["on with no fix yet", { permission: "granted" as const, coords: null, fixAtMs: null }],
+])("tells a trial rider who may see them, never that the client does, with location %s", async (_, location) => {
+  useTripLocation.setState({ ...emptyTripLocation, ...location });
+  await render(<DesignPreview.Provider value><StartDeliverySheet /></DesignPreview.Provider>);
+  expect(screen.getByText("Set off for the client?")).toBeTruthy();
+  expect(screen.getByText(/tells the client you are on the way to Bajada.*The client may already see your location/)).toBeTruthy();
+  expect(screen.queryByText(/can already see|sees you/)).toBeNull();
+  expect(screen.getByText(/Sharing stops the moment the delivery is closed/)).toBeTruthy();
+  expect(screen.queryByText(/starts sharing/)).toBeNull();
+});
+
+it("tells a trial rider the whole group may see them, and leaves ordinary and office wording alone", async () => {
+  const group = { ...atShop, groupOrder: { id: "grp_1", memberCount: 5, hostName: "Host" } };
+  mockTrip.order = group;
+  const view = await render(<DesignPreview.Provider value><StartDeliverySheet /></DesignPreview.Provider>);
+  expect(screen.getByText("GRIDGO tells the whole group you are on the way to Bajada. They may already see your location.")).toBeTruthy();
+  await view.unmount();
+  const ordinary = await render(<StartDeliverySheet />);
+  expect(screen.getByText(/GRIDGO starts sharing your position with the client/)).toBeTruthy();
+  await ordinary.unmount();
+  mockTrip.order = { ...group, fulfillmentMode: "pickup" };
+  await render(<DesignPreview.Provider value><StartDeliverySheet /></DesignPreview.Provider>);
+  expect(screen.queryByText(/whole group|see your/)).toBeNull();
+});
+
+it("keeps the ordinary departure wording, and the office wording in the trial", async () => {
+  const view = await render(<StartDeliverySheet />);
+  expect(screen.getByText(/GRIDGO starts sharing your position with the client/)).toBeTruthy();
+  await view.unmount();
+  mockTrip.order = { ...atShop, fulfillmentMode: "pickup" };
+  await render(<DesignPreview.Provider value><StartDeliverySheet /></DesignPreview.Provider>);
+  expect(screen.getByText(/client will collect it there/)).toBeTruthy();
+  expect(screen.queryByText(/see your (position|location)/)).toBeNull();
 });
 
 it("steps aside at once for an offer already showing as it opens", async () => {

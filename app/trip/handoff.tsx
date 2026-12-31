@@ -57,6 +57,7 @@ import { currentInspectionId, packedPhotoStored, ridersPack } from "@/lib/shopHa
 import type { SignatureStroke } from "@/lib/signature";
 import { useActiveTrip } from "@/store/activeTrip";
 import { useTripSignatureUpload } from "@/hooks/useTripSignatureUpload";
+import { sharingAfterHandoff } from "@/lib/tripNav";
 import { useSession } from "@/store/session";
 import { useTripProof } from "@/store/tripProof";
 
@@ -342,6 +343,8 @@ function HandoffSignatureForm({ trip }: { trip: ReturnType<typeof usePickupOrder
         {order && ready ? (
           <>
             <TripStepHeader order={order} stopKind="pickup" stopLabel={pickupLabel(order)} />
+
+            {preview ? <Text className="text-body text-text-secondary">{sharingAfterHandoff(order)}</Text> : null}
 
             {packs ? <HandoverSteps current="sign" home={home} office={office} /> : null}
 

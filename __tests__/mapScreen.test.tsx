@@ -2,7 +2,7 @@ import { redelivery } from "@/test/redelivery";
 import { useArrivalAlert } from "@/hooks/useArrivalAlert";
 import { resetArrivalMemory } from "@/lib/arrival";
 import { GRIDGO_OFFICE } from "@/lib/gridgoOffice";
-import { DesignPreview } from "@/hooks/useDesignPreview";
+import { DesignPreview, riderPreview } from "@/hooks/useDesignPreview";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -47,6 +47,7 @@ jest.mock("expo-router", () => ({
 
 jest.mock("@/lib/api", () => ({
   ...jest.requireActual("@/lib/api"),
+  me: jest.fn(),
   listDispatchOffers: jest.fn(),
   listOrders: jest.fn(),
   listRiderPickupShops: jest.fn(),
@@ -973,9 +974,9 @@ describe("on a job", () => {
     expect(api.recordArrival).not.toHaveBeenCalled();
   });
 
-  it("sends one office arrival to the sheet and notification, then resumes the client leg on rejection", async () => {
+  it.each([true, false])("sends one office arrival to the sheet and notification, then resumes the client leg on rejection, preview %s", async preview => {
     function MapWithArrival() {
-      useArrivalAlert();
+      useArrivalAlert({ preview });
       return <MapScreen />;
     }
     resetArrivalMemory();
@@ -1013,6 +1014,187 @@ describe("on a job", () => {
       Object.defineProperty(AppState, "currentState", { value: previous, configurable: true });
       resetArrivalMemory();
     }
+  });
+
+  describe("arrival at a drop-off beside the shop", () => {
+    const door = { lat: 7.07, lng: 125.61, label: "North gate" };
+    const job = (state: Order["state"], over: Partial<Order> = {}): Order => ({
+      ...assigned, state, fulfillmentMode: "delivery", pickup: { ...door, label: "Shop" }, dropoff: door, ...over,
+    });
+    const kinds = () => (mockSchedule.mock.calls as unknown as [{ content: { data: { kind: string } } }][])
+      .map(([call]) => call.content.data.kind);
+    function Alert(props: { preview?: boolean; departing?: boolean }) {
+      useArrivalAlert(props);
+      return null;
+    }
+    const at = async (coords: { lat: number; lng: number }, order: Order) => act(async () => {
+      useActiveTrip.setState({ order });
+      useTripLocation.setState({ coords, fixAtMs: Date.now(), permission: "granted", accuracy: 8 });
+    });
+    const previous = AppState.currentState;
+
+    beforeEach(() => {
+      resetArrivalMemory();
+      mockAskConfirm.mockResolvedValue(false);
+      Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
+    });
+    afterEach(() => {
+      Object.defineProperty(AppState, "currentState", { value: previous, configurable: true });
+      resetArrivalMemory();
+    });
+
+    it("announces the shop, stays quiet until Start delivery, then announces the client once", async () => {
+      await at(door, job("rider_assigned"));
+      const view = await render(<Alert preview />);
+      expect(kinds()).toEqual(["shop"]);
+      expect(mockAskConfirm).toHaveBeenCalledTimes(1);
+
+      await at(door, job("picked_up"));
+      expect(kinds()).toEqual(["shop"]);
+      expect(mockAskConfirm).toHaveBeenCalledTimes(1);
+
+      // The server has answered, but the Set off sheet is still sliding away.
+      await view.rerender(<Alert preview departing />);
+      await at(door, job("out_for_delivery"));
+      expect(mockAskConfirm).toHaveBeenCalledTimes(1);
+
+      await view.rerender(<Alert preview />);
+      expect(mockAskConfirm).toHaveBeenCalledTimes(2);
+      expect(mockAskConfirm).toHaveBeenLastCalledWith(expect.objectContaining({
+        consequence: expect.stringContaining("Hand the package to the client"),
+      }));
+      await at({ ...door }, job("out_for_delivery"));
+      expect(kinds()).toEqual(["shop", "client"]);
+      expect(mockAskConfirm).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits the same way for a GRIDGO Office drop-off", async () => {
+      const hub = { fulfillmentMode: "pickup" as const, dropoff: { ...GRIDGO_OFFICE, label: "GRIDGO Office" } };
+      await at(GRIDGO_OFFICE, job("picked_up", hub));
+      await render(<Alert preview />);
+      expect(kinds()).toEqual([]);
+      await at(GRIDGO_OFFICE, job("out_for_delivery", hub));
+      expect(kinds()).toEqual(["office"]);
+      expect(mockAskConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it("announces the office pickup of a redelivery, then its client only after setting off", async () => {
+      const again = redelivery as unknown as Partial<Order>;
+      const client = redelivery.activeTrip.dropoff;
+      await at(GRIDGO_OFFICE, job("rider_assigned", again));
+      await render(<Alert preview />);
+      expect(kinds()).toEqual(["office"]);
+      await at(client, job("picked_up", again));
+      expect(kinds()).toEqual(["office"]);
+      await at(client, job("out_for_delivery", again));
+      expect(kinds()).toEqual(["office", "client"]);
+    });
+
+    describe("when the preview drops", () => {
+      const other = { ...rider, id: "user_other_rider" };
+
+      it.each(["rider_assigned", "picked_up"] as const)("still waits for Start delivery and its sheet when it goes while %s", async state => {
+        await at(door, job(state));
+        const view = await render(<Alert preview />);
+        const before = state === "rider_assigned" ? ["shop"] : [];
+        await view.rerender(<Alert />);
+        await at({ ...door }, job("picked_up"));
+        expect(kinds()).toEqual(before);
+        await view.rerender(<Alert departing />);
+        await at(door, job("out_for_delivery"));
+        expect(mockAskConfirm).toHaveBeenCalledTimes(before.length);
+        await view.rerender(<Alert />);
+        expect(kinds()).toEqual([...before, "client"]);
+        expect(mockAskConfirm).toHaveBeenCalledTimes(before.length + 1);
+        // The next good read brings the preview back and changes nothing.
+        await view.rerender(<Alert preview />);
+        expect(kinds()).toEqual([...before, "client"]);
+      });
+
+      it("keeps waiting through a real failed account read", async () => {
+        const seen = { ...rider, designPreview: { enabled: true } };
+        function Shell() {
+          useArrivalAlert({ preview: useSession(s => riderPreview(s.user)) });
+          return null;
+        }
+        useSession.setState({ user: seen });
+        await at(door, job("picked_up"));
+        await render(<Shell />);
+        api.me.mockRejectedValueOnce(new Error("Network request failed"));
+        await act(async () => useSession.getState().refreshUser());
+        // Access still goes at once. Only the alert remembers.
+        expect(riderPreview(useSession.getState().user)).toBe(false);
+        expect(kinds()).toEqual([]);
+        api.me.mockResolvedValueOnce(seen);
+        await act(async () => useSession.getState().refreshUser());
+        expect(kinds()).toEqual([]);
+        await at(door, job("out_for_delivery"));
+        expect(kinds()).toEqual(["client"]);
+      });
+
+      it("keeps waiting when the job is cleared and read again, and the shell mounts again", async () => {
+        await at(door, job("picked_up"));
+        const view = await render(<Alert preview />);
+        await view.rerender(<Alert />);
+        await act(async () => useActiveTrip.getState().clear());
+        await at(door, job("picked_up"));
+        expect(kinds()).toEqual([]);
+        await view.unmount();
+        await render(<Alert />);
+        expect(kinds()).toEqual([]);
+      });
+
+      it("waits when it went before the first job read answered", async () => {
+        await act(async () => useActiveTrip.getState().clear());
+        const view = await render(<Alert preview />);
+        await view.rerender(<Alert />);
+        await act(async () => useActiveTrip.setState({ loaded: true, error: "Offline" }));
+        await at(door, job("picked_up"));
+        expect(kinds()).toEqual([]);
+        await at(door, job("out_for_delivery"));
+        expect(kinds()).toEqual(["client"]);
+      });
+
+      it("does not carry the wait to a job taken after a read found none", async () => {
+        await act(async () => useActiveTrip.getState().clear());
+        const view = await render(<Alert preview />);
+        await view.rerender(<Alert />);
+        await act(async () => useActiveTrip.setState({ order: null, loaded: true, error: null }));
+        await at(door, job("picked_up"));
+        expect(kinds()).toEqual(["client"]);
+      });
+
+      it.each([
+        ["order", { id: "ord_next" }],
+        ["paid leg", redelivery as unknown as Partial<Order>],
+      ])("does not carry the wait to another %s", async (_, over) => {
+        await at(door, job("picked_up"));
+        const view = await render(<Alert preview />);
+        await view.rerender(<Alert />);
+        const next = job("picked_up", over);
+        await at(next.activeTrip?.dropoff ?? door, next);
+        expect(kinds()).toEqual(["client"]);
+      });
+
+      it("does not carry the wait to another rider", async () => {
+        await at(door, job("picked_up"));
+        const view = await render(<Alert preview />);
+        await view.rerender(<Alert />);
+        await act(async () => useSession.setState({ user: other }));
+        await at(door, job("picked_up", { riderId: other.id }));
+        expect(kinds()).toEqual(["client"]);
+      });
+    });
+
+    it("leaves ordinary accounts as they were", async () => {
+      await at(door, job("picked_up"));
+      const view = await render(<Alert departing />);
+      expect(kinds()).toEqual(["client"]);
+      expect(mockAskConfirm).toHaveBeenCalledTimes(1);
+      await view.rerender(<Alert />);
+      await at(door, job("out_for_delivery"));
+      expect(kinds()).toEqual(["client"]);
+    });
   });
 
   it.each([true, false])("rechecks a report after relaunch before routing or announcing, preview %s", async preview => {

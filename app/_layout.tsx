@@ -17,7 +17,7 @@ import {
   type Theme,
 } from "expo-router/react-navigation";
 import Constants from "expo-constants";
-import { Stack } from "expo-router";
+import { Stack, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
@@ -134,7 +134,13 @@ function AppShell() {
   // back to it before the trip's service stops (lib/onlineKeepAlive.ts).
   useOnlineKeepAlive();
   useTripTracking();
-  useArrivalAlert();
+  // The grant itself, not `preview`: a session re-read must not lift the wait.
+  // A failed one removes the grant, so the hook remembers the wait for the leg.
+  const segments = useSegments();
+  useArrivalAlert({
+    preview: useSession((s) => riderPreview(s.user)),
+    departing: segments.join("/") === "trip/start",
+  });
   // The Android delivery bubble over the rider's map app (lib/tripBubble.ts).
   useTripBubble();
   // Whether this build is too old to carry a job: the published minimum,
