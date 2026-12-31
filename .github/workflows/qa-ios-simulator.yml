@@ -1,0 +1,76 @@
+name: QA iPhone simulator (temporary)
+
+# Internal check on a throwaway branch: builds the app, opens it on a clean
+# simulator and photographs it in light and dark. Never merge this branch.
+#
+# It runs only for a push to the branch below. A copy that reached dev or main
+# would match no trigger, and the job's own condition refuses any other branch.
+# It uses no repository secret, no signing account and no GRIDGO server: the
+# sign-in key and API address are made up in qa/ios-simulator/run.sh and point
+# at the reserved ".invalid" domain, which can never resolve.
+
+on:
+  push:
+    branches: [qa/ios-simulator-rider]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-ios-simulator
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Launch on a clean simulator
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/ios-simulator-rider'
+    runs-on: macos-26
+    # A clean build is about half an hour; the rest is setup and a slow Mac.
+    timeout-minutes: 80
+    env:
+      XCODE_APP: /Applications/Xcode_26.6.app
+      # What this app must be, and what its signed-out screens must say.
+      QA_BRANCH: qa/ios-simulator-rider
+      QA_APP_NAME: GRIDGO Rider
+      QA_BUNDLE_ID: ph.gridgo.rider
+      QA_WAITING_TEXT: Signing you in
+      QA_SIGN_UP_LINK: gridgorider://apply/about
+      QA_SIGN_UP_TEXT: About you
+      QA_SIGN_UP_BUTTON: Next
+      QA_SIGN_UP_PROBLEM: Enter your full name.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: npm ci
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Build the app for the simulator
+        timeout-minutes: 50
+        run: bash qa/ios-simulator/run.sh build
+
+      - name: Open it in light and dark
+        timeout-minutes: 25
+        run: bash qa/ios-simulator/run.sh test
+
+      # Pictures and a short summary only: no app, log or result bundle.
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-ios-simulator
+          path: |
+            ${{ runner.temp }}/qa-out/*.png
+            ${{ runner.temp }}/qa-out/summary.md
+          retention-days: 3
+          if-no-files-found: ignore
