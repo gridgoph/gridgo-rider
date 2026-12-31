@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { BrandIntro } from "@/components/BrandIntro";
+import { colors } from "@/constants/theme";
+import { DesignPreview } from "@/hooks/useDesignPreview";
 
 /**
  * The opening is motion, and motion is not what a test can read. What it can
@@ -10,7 +13,7 @@ import { BrandIntro } from "@/components/BrandIntro";
  * dismissed is the one way this could keep someone out of the app.
  */
 
-function renderIntro(onDone: () => void = jest.fn()) {
+function renderIntro(onDone: () => void = jest.fn(), preview = false) {
   return render(
     <SafeAreaProvider
       initialMetrics={{
@@ -18,7 +21,7 @@ function renderIntro(onDone: () => void = jest.fn()) {
         insets: { top: 47, left: 0, right: 0, bottom: 34 },
       }}
     >
-      <BrandIntro onDone={onDone} />
+      <DesignPreview.Provider value={preview}><BrandIntro onDone={onDone} /></DesignPreview.Provider>
     </SafeAreaProvider>,
   );
 }
@@ -37,6 +40,19 @@ describe("BrandIntro", () => {
   it("names which of the three apps just opened", async () => {
     await renderIntro();
     expect(screen.getByText("RIDER")).toBeTruthy();
+  });
+
+  it.each([false, true])("opens in two dark tones on yellow for every rider (preview: %s)", async (preview) => {
+    const view = await renderIntro(jest.fn(), preview);
+    const hidden = { includeHiddenElements: true };
+    expect(screen.getByText(/^GRID/, hidden).props.className).toContain("text-action-yellow-on");
+    for (const text of ["GO", "RIDER", "MAPPING THE FUTURE OF PRINTING"]) {
+      expect(screen.getByText(text, hidden).props.className).toContain("text-action-yellow-on-muted");
+    }
+    const fills = view.container
+      .queryAll((node) => node.type === "View")
+      .map((node) => StyleSheet.flatten(node.props.style)?.backgroundColor);
+    expect(fills).toContain(colors.light.brandLogo);
   });
 
   // Presses last: a second render in this file after one comes back empty
