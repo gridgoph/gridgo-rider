@@ -235,6 +235,12 @@ export type ProductionItem = {
   options: { groupName: string; label: string }[];
   artworkFileId: string | null;
   mockupFileId: string | null;
+  /**
+   * `true` only for a line with a valid confirmed trial product. Older servers omit
+   * it, which means the same as `false`. Never infer it from `pricingUnit`
+   * (gridgo-api `docs/PREVIEW_PRODUCTS_API.md`).
+   */
+  confirmedProduct?: boolean;
 };
 
 export type DropoffConfirmation =
