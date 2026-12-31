@@ -210,3 +210,54 @@ describe("JobHeader on other jobs", () => {
     expect(primaryLabels()).toEqual(["Confirm drop-off"]);
   });
 });
+
+describe("JobHeader at large text", () => {
+  const LABELS = ["Check unpacked", "Packed photo", "Shop signs", "Set off", "Hand over"];
+  const railText = (label: string) => screen.getAllByText(label).at(-1)!;
+
+  async function renderAt(width: number, fontScale: number, overrides: Partial<Order> = {}) {
+    const dimensions = jest.spyOn(jest.requireActual("react-native"), "useWindowDimensions")
+      .mockReturnValue({ width, height: 800, scale: 2, fontScale });
+    try {
+      await renderJob(overrides);
+    } finally {
+      dimensions.mockRestore();
+    }
+  }
+
+  it.each([[360, 2], [390, 2], [360, 1.3], [390, 1.3]])("puts every step on its own line at %i dp and %fx", async (width, fontScale) => {
+    await renderAt(width, fontScale, { pickupChecklist: INSPECTED });
+
+    for (const label of LABELS) {
+      const text = railText(label);
+      // Full text size, no line limit, and the row's whole width to wrap in.
+      expect(text.props.maxFontSizeMultiplier).toBeUndefined();
+      expect(text.props.numberOfLines).toBeUndefined();
+      expect(text.props.className).not.toContain("text-center");
+      expect(text.parent?.props.className).toContain("min-w-0 flex-1");
+      expect(text.parent?.parent?.props.className).toContain("flex-row");
+    }
+    // One step done, so its number gives way to a tick; the other four keep theirs.
+    expect(screen.queryByText("1")).toBeNull();
+    for (const number of ["2", "3", "4", "5"]) expect(screen.getByText(number)).toBeTruthy();
+    expect(railLabel()).toBe(
+      "NEXT STEP · 2 OF 5. Check unpacked: done. Packed photo: next. Shop signs: to do. Set off: to do. Hand over: to do",
+    );
+    expect(primaryLabels()).toEqual(["Photograph the packed job"]);
+  });
+
+  it.each([[320, 1], [360, 1], [390, 1], [1440, 2]])("keeps the steps side by side at %i dp and %fx", async (width, fontScale) => {
+    await renderAt(width, fontScale);
+
+    for (const label of LABELS) expect(railText(label).props.className).toContain("text-center");
+  });
+
+  it("keeps a held step marked when stacked", async () => {
+    await renderAt(360, 2, { pickupChecklist: checklist("failed_escalated", { escalationId: "esc_1" }) });
+
+    expect(railLabel()).toContain("Check unpacked: on hold");
+    expect(screen.getByText("Check unpacked").props.className).toContain("font-bold");
+    expect(screen.queryByText("1")).toBeNull();
+    expect(primaryLabels()).toEqual([]);
+  });
+});
